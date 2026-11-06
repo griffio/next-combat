@@ -57,7 +57,10 @@ const CAT = {
 const NO = ' No music, no voices.';
 // id, category, seconds asked for, one prompt per take; cc0: Tarawa recordings to fall back on, take by take;
 // keep: a CC0 recording used as it is (mastered, not generated); xfade: loop crossfade in seconds; hits: the number
-// of shots that must be heard in it; tonal: a whistle, whose wave looks clipped to the flatness test and is not
+// of shots that must be heard in it; tonal: a whistle, whose wave looks clipped to the flatness test and is not;
+// level: its own level (dBFS) instead of its category's; lp: a low-pass (Hz) applied in mastering, for a duller sound;
+// rush: the take must be a steady rush of noise (shape(): not a tone, not a rumble, its level even) and mastering
+// raises it over its whole length (amplitude as time to the power 1.5), so it swells from nothing and stops
 const SOUNDS = [
   { id: 'rifle_burst', cat: 'gun', dur: 1.0, inf: 0.7, hits: [3, 3], cc0: ['smg', 'smg_2', 'smg_3'], texts: [
     'A three-round burst from a modern 5.56 mm assault rifle, recorded outdoors from 5 metres in open farmland: exactly three sharp, loud, dry cracks in very quick succession, then a short natural echo off a distant treeline. Realistic field recording, starts immediately.' + NO,
@@ -84,9 +87,12 @@ const SOUNDS = [
   { id: 'explosion_large', cat: 'explosion', dur: 3.5, inf: 0.65, cc0: ['explosion_huge', 'explosion_large'], texts: [
     'A heavy 155 mm artillery shell exploding in an open field: a massive deep boom with a powerful low-frequency thump, earth and debris raining down, then a long rolling rumble of echo. A single huge explosion, starts immediately. Realistic.' + NO,
     'A heavy artillery shell exploding in open country, heard from 300 metres away: one deep, massive boom with a powerful low thump, then a long rolling rumble of echo across the fields. A single huge explosion, starts immediately. Clean field recording, not distorted.' + NO] },
-  { id: 'shell_incoming', cat: 'impact', dur: 1.6, inf: 0.75, onset: -45, fadeOut: 0.03, tonal: true, cc0: ['shell_incoming', 'shell_incoming_2'], texts: [
-    'The whistle of an incoming artillery shell falling from the sky: a high-pitched whine that descends steadily in pitch and grows louder for one and a half seconds, then cuts off abruptly. The whistle only: absolutely no explosion, no impact.' + NO,
-    'An incoming mortar or artillery round screaming down through the air, a falling whistling howl dropping in pitch and getting closer and louder, ending suddenly before it lands. No explosion and no impact, whistle only.' + NO] },
+  // Not the slide-whistle of the films: a shell arriving is a rush of torn air that swells in a second and stops.
+  // Asked for as an arriving shell, the model adds the burst, so a steady roar is asked for instead (rush) and
+  // mastering gives it the swell; the engine bends its pitch down as it plays.
+  { id: 'shell_incoming', cat: 'impact', dur: 1.6, inf: 0.75, rush: true, lp: 5000, fadeOut: 0.03, cc0: ['shell_incoming', 'shell_incoming_2'], texts: [
+    'A steady, continuous, harsh rushing roar of air, as heard right beside a large jet of compressed air or a heavy object tearing through the air at high speed: broadband, breathy hiss and roar with a slight flutter in it, the same loudness from the first instant to the last. No whistle or tone, no wind gusts, no beginning or ending sound, no explosion, no impact, no rumble.' + NO,
+    'A continuous loud tearing, ripping rush of air, like thick canvas being ripped without end or a rocket passing close overhead: dense, rough broadband noise with a fast shuddering flutter, constant from start to finish. No whistle, no tone, no thunder, no explosion, no impact.' + NO] },
   { id: 'collapse', cat: 'impact', dur: 3.5, inf: 0.65, onset: -36, fadeOut: 0.3, cc0: ['debris'], texts: [
     'A two-storey brick and timber house collapsing: walls crumbling, heavy masonry and bricks crashing down, wooden beams cracking and splintering, a cascade of rubble and settling dust. Outdoors, realistic, starts immediately, no explosion.' + NO,
     'A stone farmhouse falling in: roof timbers snapping, roof tiles sliding and smashing, a heavy rumble of stone blocks and bricks tumbling into a heap, then small debris trickling. Starts immediately, no explosion.' + NO] },
@@ -106,7 +112,7 @@ const SOUNDS = [
     'Seamless loop: quiet open countryside on a calm day, a soft steady wind through grass and trees, a few distant songbirds chirping now and then. Gentle and even, no traffic, no insects close by.' + NO] },
   { id: 'battle', cat: 'loop', dur: 8, inf: 0.5, xfade: 0.8, cc0: ['battle_distant'], texts: [
     'Seamless loop: the rumble of a battle several kilometres away, muffled low thuds of distant artillery and explosions and the faint far-off crackle of small-arms fire, all heavily muffled by distance. Low and continuous, nothing close.' + NO] },
-  { id: 'ui_select', cat: 'ui', dur: 0.5, inf: 0.7, cc0: ['ui_select'], texts: [
+  { id: 'ui_select', cat: 'ui', dur: 0.5, inf: 0.7, level: -30, lp: 1500, cc0: ['ui_select'], texts: [      // heard on every tap: kept low and dull
     'A tiny soft click blip for selecting a unit in the interface of a military tactics game: one short clean high tick. Very short, dry, no reverb.' + NO] },
   { id: 'ui_order', cat: 'ui', dur: 0.5, inf: 0.7, cc0: ['ui_click'], texts: [
     'A short two-tone rising confirmation beep from a military field computer, clean and dry, order acknowledged. Very short, no reverb.' + NO] },
@@ -196,6 +202,19 @@ function analyse(x) {
   let near = 0; for (let i = 0; i < seg.length; i++) if (seg[i] >= lim) near++;
   return { n, dur: n / SR, peakLin: peak, peak: dB(peak), rms: dB(Math.sqrt(pre[n] / Math.max(1, n))), prms: dB(Math.sqrt(best / Math.max(1, w))), flat: near / Math.max(1, w) };
 }
+// For a take that must be a steady rush of noise: thirds = the level of each third of it (dB); tone = how regular
+// its zero crossings are (the spread of their spacing over its mean: about 1 for noise, near 0 for a whistle);
+// low = the share of its energy under about 150 Hz (a boom or a rumble).
+function shape(x) {
+  const n = x.length, t = Math.floor(n / 3);
+  const rms = (a, b) => { let e = 0; for (let i = a; i < b; i++) e += x[i] * x[i]; return dB(Math.sqrt(e / Math.max(1, b - a))); };
+  const iv = []; let last = -1;
+  for (let i = Math.floor(n * 0.2) + 1; i < n * 0.8; i++) if ((x[i - 1] < 0) !== (x[i] < 0)) { if (last >= 0) iv.push(i - last); last = i; }
+  const mean = iv.reduce((s, v) => s + v, 0) / Math.max(1, iv.length), sd = Math.sqrt(iv.reduce((s, v) => s + (v - mean) ** 2, 0) / Math.max(1, iv.length));
+  const a = 1 - Math.exp(-2 * Math.PI * 150 / SR); let lp = 0, el = 0, et = 0;
+  for (let i = 0; i < n; i++) { lp += (x[i] - lp) * a; el += lp * lp; et += x[i] * x[i]; }
+  return { thirds: [rms(0, t), rms(t, 2 * t), rms(2 * t, n)], tone: sd / Math.max(1e-9, mean), low: el / Math.max(1e-12, et) };
+}
 // Distinct shots in a burst: peaks of the energy of the differenced (high-passed) signal in 5 ms windows that come
 // within 8 dB of the loudest, stand 6 dB clear of the dips beside them (prominence) and are 40 ms apart. Checked
 // by eye against generated rifle and machine-gun bursts; a noisy tail (debris) can count too, so it is only held
@@ -241,35 +260,42 @@ function volumedetect(file) {
 
 // One-shot: cut, fade, level to the category's peak-RMS, MP3. Returns { ok, why } or the measurements.
 function masterShot(src, out, s, asked) {
-  const C = CAT[s.cat], x = decode(src);
+  const C = CAT[s.cat], LEVEL = s.level ?? C.level, x = decode(src);
   if (!x) return { ok: false, why: 'does not decode' };
   const a = analyse(x);
   if (a.peak < -40 || a.prms < -52) return { ok: false, why: `silent (peak ${a.peak.toFixed(1)} dBFS)` };
   if (asked && a.dur > asked * 1.5 + 0.5) return { ok: false, why: `far too long (${a.dur.toFixed(2)} s for ${asked} s)` };
   if (s.cat !== 'ui' && !s.tonal && a.flat > 0.4) return { ok: false, why: `clipped (${Math.round(a.flat * 100)}% of the loudest 50 ms squared off at its top)` };
+  if (s.rush) {
+    const q = shape(x), spread = Math.max(...q.thirds) - Math.min(...q.thirds);
+    if (q.tone < 0.45) return { ok: false, why: `a tone, not a rush of air (crossing spread ${q.tone.toFixed(2)})` };
+    if (q.low > 0.45) return { ok: false, why: `mostly rumble (${Math.round(q.low * 100)}% of it under 150 Hz)` };
+    if (spread > 9) return { ok: false, why: `not steady (${spread.toFixed(0)} dB between its thirds)` };
+  }
   if (s.hits && asked) { const h = hits(x); if (h < s.hits[0] || h > s.hits[1]) return { ok: false, why: `${h} shot${h === 1 ? '' : 's'} heard where ${s.hits[0] === s.hits[1] ? s.hits[0] : s.hits.join(' to ')} were asked for` }; }
-  const [st, en] = trimPoints(x, a.peakLin, s.onset ?? C.onset, C.tail), len = (en - st) / SR;
+  // a rush is cut where the roar itself stops (it must end on the burst), not at the end of whatever trails after it
+  const [st, en] = trimPoints(x, a.peakLin, s.onset ?? C.onset, s.rush ? -18 : C.tail), len = (en - st) / SR;
   if (len < Math.max(0.06, asked * 0.25)) return { ok: false, why: `far too short (${len.toFixed(2)} s of sound for ${asked} s)` };
   const fo = Math.min(s.fadeOut ?? C.fadeOut, len * 0.4);
-  const base = `${HEAD},highpass=f=30,atrim=start_sample=${st}:end_sample=${en},asetpts=PTS-STARTPTS,afade=t=in:st=0:d=${C.fadeIn},afade=t=out:st=${(len - fo).toFixed(4)}:d=${fo.toFixed(4)}`;
+  const base = `${HEAD},highpass=f=30${s.lp ? `,lowpass=f=${s.lp}` : ''},atrim=start_sample=${st}:end_sample=${en},asetpts=PTS-STARTPTS,afade=t=in:st=0:d=${C.fadeIn}${s.rush ? `,volume=volume='pow(t/${len.toFixed(4)}\\,1.5)':eval=frame` : ''},afade=t=out:st=${(len - fo).toFixed(4)}:d=${fo.toFixed(4)}`;
   const tmp = path.join(TMP, 'shot.wav');
   const pass = (chain) => { const r = ff(['-v', 'error', '-i', src, '-af', chain, '-c:a', 'pcm_f32le', tmp]); if (!r.ok) throw new Error('ffmpeg: ' + r.err.slice(0, 300)); return analyse(decode(tmp)); };
   const u = pass(base);
   // plain gain if the peak stays under the ceiling; otherwise drive a look-ahead limiter (at most 8 dB into it)
-  let gain = C.level - u.prms, m = u, limited = false;
+  let gain = LEVEL - u.prms, m = u, limited = false;
   const top = CEIL - u.peak;
   for (let i = 0; i < 6; i++) {
     limited = gain > top;
     if (limited) gain = Math.min(gain, top + 8);
     m = pass(`${base},volume=${gain.toFixed(2)}dB` + (limited ? `,alimiter=limit=${lin(CEIL).toFixed(4)}:attack=1:release=60:level=false:latency=true` : ''));
-    const err = C.level - m.prms;
+    const err = LEVEL - m.prms;
     if (!limited || Math.abs(err) < 0.25 || gain >= top + 8) break;
     gain += err * 1.3;
   }
   const encode = (trim) => { const r = ff(['-v', 'error', '-i', tmp, ...(trim ? ['-af', `volume=${trim.toFixed(2)}dB`] : []), '-ac', '1', '-ar', String(SR), '-c:a', 'libmp3lame', '-b:a', '128k', out]); if (!r.ok) throw new Error('ffmpeg: ' + r.err.slice(0, 300)); };
   encode(0);
   // the encoder's low-pass takes a little off a bright sound: measure the MP3 and make it up
-  const fin = analyse(decode(out)), err = C.level - fin.prms;
+  const fin = analyse(decode(out)), err = LEVEL - fin.prms;
   if (Math.abs(err) > 0.25 && fin.peak + err < -0.8) { encode(err); gain += err; }
   return { ok: true, limited, gain, rawPeak: a.peak, rawPrms: a.prms };
 }
@@ -498,7 +524,7 @@ function writeOut() {
       if (m.bad) { bad++; rows.push([t.name, '?', '', '', '', '', m.bad]); continue; }
       const from = src[t.file] || (fs.existsSync(t.raw) ? 'elevenlabs' : 'unknown');
       e.takes.push({ file: t.file, dur: +m.dur.toFixed(2), src: from, ...(from !== 'elevenlabs' && why[t.file] ? { note: why[t.file] } : {}) });
-      const lvl = s.cat === 'loop' ? m.rms : m.prms, off = Math.abs(lvl - CAT[s.cat].level) > 1.5;
+      const lvl = s.cat === 'loop' ? m.rms : m.prms, off = Math.abs(lvl - (s.level ?? CAT[s.cat].level)) > 1.5;
       const extra = s.cat === 'loop' ? `seam ${m.seam.toFixed(1)}x, swing ${m.swing.toFixed(1)} dB` : s.hits ? `${m.hits} shots` : '';
       if (m.max > -0.1) bad++;
       rows.push([t.name, from === 'elevenlabs' ? 'ElevenLabs' : from.replace('cc0:', 'CC0 '), m.dur.toFixed(2), f1(m.mean), f1(m.max), f1(lvl) + (off ? ' !' : ''), [extra, m.max > -0.1 ? 'CLIPS' : '', notes[t.name] || ''].filter(Boolean).join('; ')]);

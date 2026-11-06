@@ -178,7 +178,8 @@ export class Sound {
       case 'explosion_small': b = boom(1.4, 4.2); break;
       case 'explosion_medium': b = boom(2.2, 2.6); break;
       case 'explosion_large': b = boom(3.2, 1.6); break;
-      case 'shell_incoming': b = mk(1.5, (t) => Math.sin(TAU * (1700 * t - 300 * t * t)) * Math.min(1, t * 2.5) * Math.min(1, (1.5 - t) * 30)); break;
+      // a rush of torn air that swells and stops, not a whistle
+      case 'shell_incoming': b = mk(1.5, (t) => { const k = t / 1.5; lp += (noise() - lp) * (0.06 + 0.26 * k); return lp * (0.25 + 2.6 * k * k) * (0.8 + 0.2 * Math.sin(TAU * 31 * t)) * Math.min(1, (1.5 - t) * 30); }); break;
       case 'collapse': b = mk(2.8, (t) => { lp += (noise() - lp) * 0.07; return (lp * 2.2 + (Math.random() < 0.004 ? noise() * 2 : 0)) * Math.min(1, t * 12) * Math.exp(-t * 1.3); }); break;
       case 'debris': b = grit(1.6, 90, 0.35, 2); break;
       case 'crunch': b = grit(0.9, 140, 0.6, 3); break;
@@ -189,7 +190,7 @@ export class Sound {
       case 'ambience': b = mk(6, (t) => { lp += (noise() - lp) * 0.02; return lp * (1 + 0.3 * Math.sin(TAU * t / 3)); }); break;
       case 'battle': b = mk(8, (t) => { lp += (noise() - lp) * 0.02; if (Math.random() < 1.5 / sr) e = 1; e *= 1 - 6 / sr; return lp * (0.4 + 3 * e) * (0.6 + 0.4 * Math.sin(TAU * t / 8)); }); break;
       case 'fire': b = mk(3, (t) => { if (Math.random() < 25 / sr) e = 0.5 + Math.random(); e *= 1 - 90 / sr; lp += (noise() - lp) * 0.5; return lp * (0.12 + e); }); break;
-      case 'ui_select': b = mk(0.06, (t) => Math.sin(TAU * 1200 * t) * Math.exp(-t * 70)); break;
+      case 'ui_select': b = mk(0.05, (t) => Math.sin(TAU * 620 * t) * Math.exp(-t * 90) * 0.5); break;
       case 'ui_order': b = tones([880, 1320], 0.07); break;
       case 'ui_deny': b = mk(0.22, (t) => Math.sign(Math.sin(TAU * 150 * t)) * Math.exp(-t * 6)); break;
       case 'ui_radio': b = mk(0.25, (t) => noise() * (t < 0.02 || t > 0.23 ? 1 : 0.45)); break;
@@ -244,6 +245,8 @@ export class Sound {
     if (o.fit) { const len = b.duration / rate; if (len > o.fit) offset = (len - o.fit) * rate; else at += o.fit - len; }
     const src = c.createBufferSource();
     src.buffer = b; src.playbackRate.value = rate;
+    // bend: the pitch falls by this share across the clip (something passing, or arriving); the length is unchanged
+    if (o.bend) { src.playbackRate.setValueAtTime(rate * (1 + o.bend / 2), at); src.playbackRate.linearRampToValueAtTime(rate * (1 - o.bend / 2), at + (b.duration - offset) / rate); }
     const gn = c.createGain(); gn.gain.value = gain;
     if (offset) { gn.gain.setValueAtTime(0.0001, at); gn.gain.exponentialRampToValueAtTime(gain, at + 0.06); }
     let node = src.connect(gn);
@@ -373,7 +376,7 @@ export class Sound {
         break;
       case 'incoming':
         // the whistle ends as the shell bursts, 1.4 s of game time from now
-        this.play('shell_incoming', e.x, e.y, { fit: 1.4 / this.speed, rate: rnd(0.95, 1.05) });
+        this.play('shell_incoming', e.x, e.y, { fit: 1.4 / this.speed, rate: rnd(0.95, 1.05), bend: 0.3 });
         break;
       case 'collapse':
         this.play('collapse', e.x, e.y, { vol: clamp(0.7 + (e.w || 10) * (e.h || 10) / 400, 0.8, 1.3), rate: rnd(0.9, 1.05) });

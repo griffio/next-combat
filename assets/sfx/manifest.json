@@ -138,12 +138,12 @@
    "takes": [
     {
      "file": "shell_incoming_a.mp3",
-     "dur": 1.6,
+     "dur": 1.52,
      "src": "elevenlabs"
     },
     {
      "file": "shell_incoming_b.mp3",
-     "dur": 1.6,
+     "dur": 1.31,
      "src": "elevenlabs"
     }
    ]

@@ -25,8 +25,8 @@ Written by `tools/gen_sfx.mjs` with `manifest.json`; run the tool again rather t
 | explosion_medium_b.mp3 | explosion_medium | 2.48 |
 | explosion_large_a.mp3 | explosion_large | 3.48 |
 | explosion_large_b.mp3 | explosion_large | 3.48 |
-| shell_incoming_a.mp3 | shell_incoming | 1.60 |
-| shell_incoming_b.mp3 | shell_incoming | 1.60 |
+| shell_incoming_a.mp3 | shell_incoming | 1.52 |
+| shell_incoming_b.mp3 | shell_incoming | 1.31 |
 | collapse_a.mp3 | collapse | 3.48 |
 | collapse_b.mp3 | collapse | 2.72 |
 | bullet_crack_a.mp3 | bullet_crack | 0.30 |
