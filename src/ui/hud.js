@@ -24,6 +24,7 @@ export class Hud {
     $('cards').addEventListener('scroll', () => { if (this.rosterUid != null) this.drawRoster(); }, { passive: true });
     $('btn-contours').onclick = () => app.toggle('contours');
     $('btn-los').onclick = () => app.toggle('losTool');
+    $('btn-map').onclick = () => app.toggle('mapOn');
     $('btn-sound').onclick = () => app.toggle('muted');
     $('btn-quit').onclick = () => app.quit();
     for (const id of ['pick-role', 'pick-tier', 'pick-sky']) for (const b of $(id).querySelectorAll('button')) b.onclick = () => {
@@ -157,6 +158,7 @@ export class Hud {
     for (const b of $('orders').querySelectorAll('button[data-order]')) { b.classList.toggle('on', app.armed === b.dataset.order); b.disabled = !app.selected.size || (b.dataset.order === 'smoke' && !canSmoke); }
     $('btn-arty').classList.toggle('on', app.armed === 'arty');
     $('btn-contours').classList.toggle('on', app.contours); $('btn-los').classList.toggle('on', app.losTool); $('btn-sound').classList.toggle('on', !app.muted);
+    $('btn-map').classList.toggle('on', app.mapOn); $('minimap').classList.toggle('hidden', !app.mapOn);
     for (const b of $('speed').querySelectorAll('button')) b.classList.toggle('on', +b.dataset.speed === (app.paused ? 0 : app.speed));
     // the enemy headquarters
     const rc = app.remote, hq = $('hq');

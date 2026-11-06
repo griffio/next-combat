@@ -30,12 +30,14 @@
     </div>
     <button id="btn-contours" title="Elevation contours (C)">Relief</button>
     <button id="btn-los" title="Line-of-sight ruler from the selected unit (L)">Sight</button>
+    <button id="btn-map" title="The minimap (Z)">Map</button>
     <button id="btn-sound" title="Sound on/off">Sound</button>
     <button id="btn-quit" title="End the battle">Quit</button>
   </div>
   <div id="feed" aria-live="polite"></div>
   <div id="intercept" aria-live="polite"></div>
   <div id="bottom">
+    <canvas id="minimap" title="The whole map: press or drag to move the view"></canvas>
     <div id="cards"></div>
     <div id="orders">
       <button data-order="move" title="Advance by a covered route, returning fire (M)">Move</button>

@@ -93,11 +93,7 @@ export class Overlay {
       if (!u.alive || !seen) continue;
       const x = X(ux(u)), y = Y(uy(u)), sel = app.selected.has(u.uid), c = COL[u.side];
       if (sel) {
-        ctx.strokeStyle = '#ffffff'; ctx.lineWidth = 1.5; ctx.globalAlpha = 0.9;
-        if (u.kind === 'tank') { ctx.beginPath(); ctx.arc(x, y, Math.max(12, 4.6 * z), 0, 6.2832); ctx.stroke(); }
-        else for (const m of u.men) if (m.state === OK) { ctx.beginPath(); ctx.arc(X(m.px + (m.x - m.px) * k), Y(m.py + (m.y - m.py) * k), Math.max(5, 0.75 * z), 0, 6.2832); ctx.stroke(); }
-        ctx.globalAlpha = 1;
-        this.orderMarks(app, u, X, Y, x, y);
+        this.orderMarks(app, u, X, Y, x, y);      // (the rings under its men are drawn with the men: gpu/scene.js)
         if (u.kind === 'mortar' && (app.armed === 'fire' || app.armed === 'smoke')) {      // the mortar's reach: no nearer, no farther
           ctx.strokeStyle = 'rgba(230,180,85,0.75)'; ctx.lineWidth = 1.2; ctx.setLineDash([3, 6]);
           for (const R of [W.mortar.min, W.mortar.range]) { ctx.beginPath(); ctx.arc(x, y, R * z, 0, 6.2832); ctx.stroke(); }

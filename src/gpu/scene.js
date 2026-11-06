@@ -226,6 +226,15 @@ export class Scene {
     occupied.length = 0;
     const kS = size / SOL_SIZE, shadowsOn = zoom / this.px > 0.7;
     const xs0 = A.n;
+    // the selected: a fine ring on the ground under each man, or round a tank (drawn here, under them, where the
+    // overlay's circles used to sit on top and hide them)
+    if (view.selected && view.selected.size) for (const uid of view.selected) {
+      const u = g.units[uid];
+      if (!u || !u.alive || u.side !== side) continue;
+      if (u.kind === 'tank') { const r = Math.max(4.6, 13 * pxm); A.push(lerp(u.px, u.x), lerp(u.py, u.y), r, r, 0, K.RING, 0, 0, 0.86, 0.95, 1, 0.9); continue; }
+      const r = Math.max(1.15 * kS, 8 * pxm);
+      for (const m of u.men) if (m.state === 0) A.push(lerp(m.px, m.x), lerp(m.py, m.y), r, r, 0, K.RING, 0, 0, 0.86, 0.95, 1, m.inB ? 0.55 : 0.9);
+    }
     // a mortar set up: the tube on its baseplate where the team has halted, laid on what it is shooting at
     if (sp.mortar) for (const u of g.units) {
       if (u.kind !== 'mortar' || !u.alive || u.moving || u.path || u.bld >= 0 || !(u.side === side || reveal || u.visT > t)) continue;

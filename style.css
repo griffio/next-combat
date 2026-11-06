@@ -43,6 +43,9 @@ button:disabled { opacity: 0.4; cursor: default; }
 
 #bottom { position: absolute; left: calc(8px + var(--sal)); right: calc(8px + var(--sar)); bottom: calc(8px + var(--sab)); display: flex; flex-direction: column; gap: 6px; pointer-events: none; }
 #bottom > * { pointer-events: auto; }
+/* the minimap: it sits on top of the bottom block, at the right, whatever height that block is */
+#minimap { position: absolute; left: auto; top: auto; right: 0; bottom: 100%; margin-bottom: 8px; width: 176px; height: 176px; border: 1px solid rgba(233, 230, 214, 0.35); border-radius: 4px; box-shadow: 0 4px 16px rgba(0, 0, 0, 0.55); background: #2a3020; cursor: pointer; touch-action: none; }
+@media (max-width: 900px), (max-height: 640px) { #minimap { width: 128px; height: 128px; } }
 #cards { display: flex; gap: 5px; overflow-x: auto; scrollbar-width: none; padding-bottom: 1px; }
 #cards.many .card { width: 104px; padding-left: 5px; padding-right: 5px; }      /* a big force: narrower cards */
 #cards::-webkit-scrollbar { display: none; }

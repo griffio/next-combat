@@ -58,7 +58,7 @@ export class FX {
           const a = rot + (sniper ? 0 : sym() * (mg ? 0.04 : 0.03)), ca = Math.cos(a), sa = Math.sin(a), delay = i * gap;
           const dd = Math.max(4, d * (e.hit && i === 0 ? 1 : 0.96 + rnd() * 0.12));
           this.add({ kind: K.MUZZLE, x: e.x + ux * fs * 0.45, y: e.y + uy * fs * 0.45, vx: 0, vy: 0, life: mg ? 0.07 : 0.075, t: -delay, size: fs, grow: 0, c: [...sf.flash, 1], add: true, rot, seed: rnd(), minPx: mg ? 13 : 10 });
-          this.add({ kind: K.TRACER, x: e.x, y: e.y, vx: ca * sp, vy: sa * sp, life: dd / sp, t: -delay, size: sniper ? 10 : mg ? 4 : 3, grow: 0, c: [...sf.tracer, sniper ? 0.9 : 1], add: false, rot: a, seed: 0, w: sniper ? 0.06 : mg ? 0.2 : 0.14 });
+          this.add({ kind: K.TRACER, x: e.x, y: e.y, vx: ca * sp, vy: sa * sp, life: dd / sp, t: -delay, size: sniper ? 10 : mg ? 4 : 3, grow: 0, c: [...sf.tracer, sniper ? 0.9 : 1], add: false, rot: a, seed: 0, w: sniper ? 0.05 : mg ? 0.07 : 0.06 });
           // a round that missed kicks up dirt where it lands
           if (!(e.hit && i === 0) && rnd() < 0.7) this.P(K.DUST, e.x + ca * dd, e.y + sa * dd, sym(), sym(), 0.5 + rnd() * 0.4, 0.4, 1.3, [0.62, 0.56, 0.44, 0.7], false, 0, delay + dd / sp);
         }
@@ -204,9 +204,9 @@ export class FX {
       const L = o.add ? addFx : alphaFx;
       switch (o.kind) {
         case K.TRACER: {
-          const len = Math.max(o.size, 9 * pxm), w = Math.max(o.w, (o.w > 0.15 ? 2.0 : 1.2) * pxm);
+          // a thin straight line: never under a pixel or so wide, and no glow at its head
+          const len = Math.max(o.size, 9 * pxm), w = Math.max(o.w, 0.85 * pxm);
           alphaFx.push(o.x, o.y, len, w, o.rot, K.TRACER, 0, 0, c[0], c[1], c[2], c[3]);
-          if (o.w > 0.1) addFx.push(o.x + Math.cos(o.rot) * len * 0.75, o.y + Math.sin(o.rot) * len * 0.75, w * 3, w * 3, 0, K.GLOW, 0, 0, c[0], c[1], c[2], 0.5);
           break;
         }
         case K.MUZZLE: { const s = Math.max(o.size, (o.minPx || 6) * pxm); L.push(o.x, o.y, s, s, o.rot, K.MUZZLE, 0, o.seed, c[0], c[1], c[2], 1 - f * f); break; }

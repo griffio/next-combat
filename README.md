@@ -44,7 +44,10 @@ key). Without the server, or with the Recruit commander, the game plays against 
 - Tap a unit or its card, then tap the ground and pick an order: Move (cautious, by a covered route), Sneak (a slow
   crawl, prone all the way, hard to see and to hit, no firing), Rush, Defend, Ambush, Fire, Smoke. Right-click is Move, or
   Fire on an enemy. Keys: M N R D A F H S, G artillery, V B I formation, Space pause, 1 2 3 speed,
-  Tab next unit, C relief, L sight ruler.
+  Tab next unit, C relief, L sight ruler, Z minimap.
+- The minimap (bottom right; the Map button or Z hides it) shows the whole field: the flags in their owners'
+  colours, your units, the enemy units your men see or saw lately (hollow where they were last seen), fire missions
+  and the outline of the main view. Press or drag on it to move the view.
 - Before an order is given the map shows what it would do: each unit's route, a ring where each man would stand
   (or the outline of the building they would man), the way they would face and about how long it would take; or,
   for a unit that would refuse, why. It shows while an order is armed and the mouse is over the map, and while the
@@ -95,7 +98,7 @@ key). Without the server, or with the Recruit commander, the game plays against 
 | `src/ai` | the sitrep sent to the LLM, the order schema and validator, the remote commander |
 | `server/commander.js` | `POST /commander` (the enemy commander) and `POST /names` (the men's names): the Claude calls, shared by `serve.mjs` and the optional Worker |
 | `src/gpu` | WebGPU renderer (terrain pass, sprite atlas, effects) behind `gfx.js` |
-| `src/ui`, `src/main.js` | input, HUD, the unit roster, overlay, lobby, debrief, the frame loop |
+| `src/ui`, `src/main.js` | input, HUD, the unit roster, the minimap, overlay, lobby, debrief, the frame loop |
 | `src/audio` | WebAudio engine |
 | `tools` | tests and the asset generators |
 | `dev` | renderer and audio harness pages, and `shot.mjs` (headless Chrome screenshots) |

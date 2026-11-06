@@ -73,13 +73,17 @@ fn lighting(p: vec2f, base: vec3f, emissive: f32) -> vec3f {
   }
   return base * l + base * emissive;
 }
-// ground the selected unit cannot see: desaturated and about 25% darker, soft-edged by the bilinear lookup
+// ground the selected unit cannot see, soft-edged by the bilinear lookup
 fn visDim(c: vec3f, p: vec2f) -> vec3f {
   if (u.misc.z < 0.5) { return c; }
   let v = textureSampleLevel(visTex, samp, p / u.map.xy, 0.0).r;
+  // out of its sight the ground is greyer and a little darker (it was heavily darkened, which hid the map); a pale
+  // line marks where its sight ends
   let k = 1.0 - smoothstep(0.0, 0.6, v);
   let l = dot(c, vec3f(0.3, 0.55, 0.15));
-  return mix(c, mix(vec3f(l), c, 0.3) * 0.75, k);
+  let shaded = mix(c, mix(vec3f(l), c, 0.42) * 0.87, k);
+  let rim = smoothstep(0.16, 0.30, v) * smoothstep(0.46, 0.30, v);
+  return mix(shaded, vec3f(0.92, 0.95, 0.88), rim * 0.22);
 }
 `;
 
@@ -667,11 +671,10 @@ fn roof(q: vec2f, hs: vec2f, prm: vec4f, col: vec4f, extra: vec2f, rot: f32, wp:
       let c = col.rgb * (0.7 + 0.55 * n) * (1.0 - 0.35 * smoothstep(-hs.x * 0.3, 0.0, d));
       return vec4f(lighting(in.wp, c, 0.0) * a, a);
     }
-    case 6: { // tracer / bullet streak: bright head, fading tail, white-hot centre line
+    case 6: { // tracer: a thin straight line, the same from end to end
       let s = q / hs;
-      let a = smoothstep(1.0, 0.3, abs(s.y)) * smoothstep(1.0, 0.75, abs(s.x)) * mix(0.3, 1.0, smoothstep(-1.0, 0.85, s.x)) * col.a;
-      let c = mix(col.rgb, vec3f(1.0, 1.0, 0.9), smoothstep(0.3, 0.0, abs(s.y)) * smoothstep(0.5, 0.95, s.x) * 0.45);
-      return vec4f(c * a, a);   // drawn in the alpha pass: solid side colour on any ground
+      let a = smoothstep(1.0, 0.35, abs(s.y)) * smoothstep(1.0, 0.9, abs(s.x)) * col.a;
+      return vec4f(col.rgb * a, a);   // drawn in the alpha pass: solid side colour on any ground
     }
     // ---------- additive effects ----------
     case 7: { // fire
@@ -705,6 +708,12 @@ fn roof(q: vec2f, hs: vec2f, prm: vec4f, col: vec4f, extra: vec2f, rot: f32, wp:
       let s = q / hs;
       let a = smoothstep(1.0, 0.3, length(s * vec2f(1.0, 1.4))) * mix(0.5, 1.0, smoothstep(-1.0, 0.6, s.x)) * col.a;
       return vec4f(mix(col.rgb, vec3f(1.0, 1.0, 0.9), smoothstep(0.5, 0.0, length(s))) * a, 0.0);
+    }
+    case 13: { // a ring on the ground under a selected man or vehicle: a fine band, the faintest fill inside it
+      let r = length(q / hs);
+      let w = max(0.07, 1.3 * AA / hs.x);                      // never thinner than a pixel or so
+      let a = (smoothstep(w, w * 0.4, abs(r - (1.0 - w))) * 0.9 + (1.0 - smoothstep(0.75, 0.95, r)) * 0.10) * col.a;
+      return vec4f(col.rgb * a, a);
     }
     default: { return vec4f(0.0); }
   }

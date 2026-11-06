@@ -12,6 +12,7 @@ import { cleanNames } from './sim/names.js';
 import { Overlay } from './ui/overlay.js';
 import { Hud, FORM_NAME } from './ui/hud.js';
 import { viewshed } from './ui/viewshed.js';
+import { Minimap } from './ui/minimap.js';
 
 const Q = new URLSearchParams(location.search);
 const $ = (id) => document.getElementById(id);
@@ -28,7 +29,8 @@ class App {
     this.reveal = Q.has('reveal'); this.k = 1; this.time = 0; this.acc = 0; this.last = 0; this.keys = new Set(); this.cursor = null; this.fly = null;
     this.game = null; this.gfx = null; this.sound = null; this.remote = null; this.scripted = [null, null]; this.tier = 'recruit';
     this.downLog = []; this.intercepts = []; this.vis = null; this.visAt = null; this.visRev = 0; this.hudT = 0; this.screen = 'boot';
-    this.gl = $('gl'); this.ov = $('ov'); this.overlay = new Overlay(this.ov); this.hud = new Hud(this);
+    this.mapOn = true; try { this.mapOn = localStorage.getItem('nc.map') !== '0'; } catch { /* no storage: the minimap is shown */ }
+    this.gl = $('gl'); this.ov = $('ov'); this.overlay = new Overlay(this.ov); this.hud = new Hud(this); this.minimap = new Minimap($('minimap'), this);
     this.viewW = 1; this.viewH = 1; this.dpr = 1; this.scale = 0; this.ftAcc = 0; this.ftN = 0;
   }
 
@@ -98,7 +100,7 @@ class App {
       this.remote.onUp = () => { this.downLog.push({ t: g.t, text: 'The enemy commander is answering again.' }); };
     }
     this.gfx.setSky(this.skies.includes(sky) ? sky : this.skies[Math.abs(Math.floor(seed)) % this.skies.length]);
-    this.gfx.setGame(g); this.hud.newGame(g);
+    this.gfx.setGame(g); this.hud.newGame(g); this.minimap.setGame(g);
     this.selected.clear(); this.armed = null; this.vis = null; this.visAt = null; this.acc = 0; this.paused = false; this.ended = false; this.fly = null;
     const mine = g.units.filter(u => u.side === this.side);
     this.cam.x = mine.reduce((s, u) => s + u.x, 0) / mine.length; this.cam.y = mine.reduce((s, u) => s + u.y, 0) / mine.length + (role === 'attack' ? -90 : 40);
@@ -111,7 +113,7 @@ class App {
 
   // ---- controls ---------------------------------------------------------------------------------------------------
   setSpeed(s) { if (s === 0) this.paused = !this.paused; else { this.speed = s; this.paused = false; } this.hud.update(); }
-  toggle(key) { this[key] = !this[key]; if (key === 'muted' && this.sound) this.sound.setVolume(this.muted ? 0 : 1); if (key === 'losTool') this.hud.hint(this.losTool ? 'Sight ruler: select one unit, then point (or drag) to a place' : ''); this.hud.update(); }
+  toggle(key) { this[key] = !this[key]; if (key === 'mapOn') { try { localStorage.setItem('nc.map', this.mapOn ? '1' : '0'); } catch { /* no storage */ } } if (key === 'muted' && this.sound) this.sound.setVolume(this.muted ? 0 : 1); if (key === 'losTool') this.hud.hint(this.losTool ? 'Sight ruler: select one unit, then point (or drag) to a place' : ''); this.hud.update(); }
   ui(name) { if (this.sound && this.sound.ui) this.sound.ui(name); }
   select(uid, add) {
     if (!add) this.selected.clear();
@@ -305,6 +307,7 @@ class App {
       else if (e.code === 'Digit1') this.setSpeed(1); else if (e.code === 'Digit2') this.setSpeed(2); else if (e.code === 'Digit3' || e.code === 'Digit4') this.setSpeed(4);
       else if (ORDER_KEYS[e.code] && !e.repeat && (this.selected.size || e.code === 'KeyG')) this.arm(ORDER_KEYS[e.code]);
       else if (FORM_KEYS[e.code] && !e.repeat && this.selected.size) this.setForm(FORM_KEYS[e.code]);
+      else if (e.code === 'KeyZ') this.toggle('mapOn');
       else if (e.code === 'KeyC') this.toggle('contours'); else if (e.code === 'KeyL') this.toggle('losTool');
       else if (e.code === 'Escape') { if (this.hud.radialOpen) this.hud.closeRadial(); else if (this.armed) { this.armed = null; this.hud.hint(''); } else this.selected.clear(); this.hud.update(); }
       else if (e.code === 'Tab') {
@@ -389,7 +392,7 @@ class App {
     this.updateVis();
     this.gfx.frame({ cam: { x: this.cam.x, y: this.cam.y, zoom: this.cam.zoom * this.scale }, px: this.scale, k: this.k, side: this.side, selected: this.selected, dt: running ? dtReal * speed : 0,
       time: this.time, reveal: this.reveal || !battle || !!g.over, contours: this.contours, vis: this.vis });
-    if (battle) { this.updatePreview(); this.overlay.draw(this); if ((this.hudT += dtReal) > 0.25) { this.hudT = 0; this.hud.update(); } }
+    if (battle) { this.updatePreview(); this.overlay.draw(this); this.minimap.draw(dtReal); if ((this.hudT += dtReal) > 0.25) { this.hudT = 0; this.hud.update(); } }
     if (this.sound) this.sound.frame({ cam: this.cam, game: g, dt: dtReal, paused: !running, speed, viewW: this.viewW, viewH: this.viewH });
     this.adapt(dtReal);
     if (this.gfx.lost && !this.lostShown) { this.lostShown = true; this.hud.fatal('The graphics device was lost. Reload the page to carry on.'); }
