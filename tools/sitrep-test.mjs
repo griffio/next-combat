@@ -6,11 +6,13 @@
 // 4. A stub commander's orders go through the remote commander and are carried out.
 // 5 to 15. Review regressions, grenades, the sneak order, the mortar, artillery, forces and unit kinds, formations,
 // names, the roster above a unit's card, the order preview, deployment.
+// 16. What a battle against the LLM showed (the gateway's log of 6 November 2026): a defend order at a flag keeps a
+// garrison in its building, the report and the briefing say what they must, the launchers start out of sight.
 import { Game } from '../src/sim/game.js';
 import { ScriptedCommander } from '../src/sim/scripted.js';
 import { RULES, UNITS, W, BUDGET, MAX_UNITS, DEFAULT_FORCE, PRESETS, OK, checkForce, forceCost, forceUnits } from '../src/sim/data.js';
 import { buildSitrep, briefing, landmarks } from '../src/ai/sitrep.js';
-import { validateOrders, ORDERS_SCHEMA } from '../src/ai/orders.js';
+import { validateOrders, applyOrders, ORDERS_SCHEMA } from '../src/ai/orders.js';
 import { RemoteCommander } from '../src/ai/remote.js';
 
 // The first test runs the standard forces. The rest name units, so they use one fixed force: six rifle squads, a
@@ -232,7 +234,10 @@ const ok = (cond, what) => { if (!cond) { failed++; console.log('FAIL', what); }
   const mission = (g, u, x, y) => { const hits = [], states = [], launches = [];
     run(g, 200, () => { for (const e of g.events) { if (e.type === 'explosion' && e.w === 'mortar') { hits.push(Math.hypot(e.x - x, e.y - y)); states.push(u.mission ? u.mission.state : 'done'); } if (e.type === 'launch' && e.w === 'mortar') launches.push(g.t); } if (!u.mission && hits.length) return; });
     return { hits, states, launches }; };
-  const g = fixed(11, 'defend'), u = g.unit(0, 'M1');
+  // These are tests of how the mortar ranges in, not of whether it lives: the enemy is taken out of the fight, or
+  // whether his tank happens to shell the crew, and whether a man stands up to shoot and so sees farther, decide them.
+  const noEnemy = (g) => { g.checkEnd = () => {}; for (const e of g.units) if (e.side === 1) { e.alive = false; for (const m of e.men) m.state = 1; } };
+  const g = fixed(11, 'defend'), u = g.unit(0, 'M1'); noEnemy(g);
   ok(u && u.he === 18 && u.smk === 6 && u.bld < 0 && g.unit(1, 'M1') && g.units.filter(q => q.side === 0).length === 9 && g.units.filter(q => q.side === 1).length === 11, 'each side has a mortar team with 18 HE and 6 smoke rounds');
   ok(!g.order(0, 'M1', { type: 'fire', x: u.x + 20, y: u.y }).ok && !g.order(0, 'M1', { type: 'fire', x: u.x + 500, y: u.y + 480 }).ok && u.refused && /range/.test(u.refused.why) && !u.mission, 'refuses targets under its minimum and over its maximum range');
   // seen by the crew: a small first error, corrected round by round to fire for effect, and the spot registered
@@ -290,10 +295,13 @@ const ok = (cond, what) => { if (!cond) { failed++; console.log('FAIL', what); }
 {
   const { watch } = await import('../src/sim/mortar.js'), A = RULES.arty;
   const run = (g, secs, each) => { const n = Math.round(secs / RULES.dt); for (let i = 0; i < n; i++) { g.step(); if (each) each(); g.events.length = 0; } };
-  const find = (g, side, blind) => { for (let r = 80; r <= 420; r += 25) for (let a = 0; a < 6.28; a += 0.15) { const x = 500 + Math.cos(a) * r, y = 520 + Math.sin(a) * r; if (g.units.some(u => u.side === side && Math.hypot(u.x - x, u.y - y) < 110)) continue; if ((watch(g, side, x, y) === 'blind') === blind) return [x, y]; } return null; };
+  // clear: a place to keep well away from (the unseen target must not be within reach of the spot the seen one registers)
+  const find = (g, side, blind, clear = null) => { for (let r = 80; r <= 420; r += 25) for (let a = 0; a < 6.28; a += 0.15) { const x = 500 + Math.cos(a) * r, y = 520 + Math.sin(a) * r; if (g.units.some(u => u.side === side && Math.hypot(u.x - x, u.y - y) < 110)) continue; if (clear && Math.hypot(clear[0] - x, clear[1] - y) < A.reg[0] + 40) continue; if ((watch(g, side, x, y) === 'blind') === blind) return [x, y]; } return null; };
   const shoot = (g, p) => { const times = [], t0 = g.t; run(g, 80, () => { for (const e of g.events) if (e.type === 'explosion' && e.w === 'artillery') times.push(g.t - t0); }); return times; };
   // seen: ranging shells one at a time, then the rest together; the spot is registered
-  const g = fixed(4, 'defend'), seenAt = find(g, 0, false), blindAt = find(g, 0, true);
+  const g = fixed(4, 'defend');
+  g.checkEnd = () => {}; for (const e of g.units) if (e.side === 1) { e.alive = false; for (const m of e.men) m.state = 1; }      // as for the mortar: no enemy to change who sees what
+  const seenAt = find(g, 0, false), blindAt = find(g, 0, true, seenAt);
   ok(seenAt && blindAt, 'the test found a seen and an unseen target');
   ok(g.callArtillery(0, seenAt[0], seenAt[1]).ok && g.missions[0].see === 'observed' && g.missions[0].state === 'ranging' && g.missions[0].sigma === A.aim.observed, 'a seen target: ranging, the smaller aiming error');
   const ms = g.missions[0], ta = shoot(g, seenAt);
@@ -594,6 +602,69 @@ const ok = (cond, what) => { if (!cond) { failed++; console.log('FAIL', what); }
   while (!g2.over && g2.t < 300) { cmd[0].tick(RULES.dt); cmd[1].tick(RULES.dt); g2.step(); g2.events.length = 0; }
   ok(placed >= 9 && g2.units.every(u => Number.isFinite(u.x) && Number.isFinite(u.y)) && g2.men.every(m => Number.isFinite(m.x)), `a force deployed along the front of its zone (${placed} units moved) fights on from there`);
   console.log('deployment: ok');
+}
+
+// 16
+{
+  const quiet = (g) => { g.checkEnd = () => {}; for (const u of g.units) if (u.side === 1) { u.alive = false; for (const m of u.men) m.state = 1; } };
+  // Blue defends: R1 in the Farm, R2 in the Church, R3 on Orchard Hill, R4 in a house north of the Church
+  const g = fixed(21, 'defend'); quiet(g);
+  const U = (id) => g.unit(0, id), flag = (n) => g.flags.find(f => f.name === n), far = (a, b) => Math.hypot(a.x - b.x, a.y - b.y);
+  const run = (orders) => applyOrders(g, 0, validateOrders({ orders, artillery: '', intent: '', radio: '', notes: '', nextReviewIn: 20 }, { units: g.units.filter(u => u.side === 0 && u.alive).map(u => u.id), landmarks: g.map.landmarks, contacts: [], w: g.map.w, h: g.map.h }));
+  const o = (unit, order, at, face = '') => ({ unit, order, at, face, formation: '' });
+  const was = ['R1', 'R2', 'R3'].map(id => ({ bld: U(id).bld, facing: U(id).facing }));
+  g.step();
+  const rep = buildSitrep(g, 0, {});
+  ok(rep.flags.every(f => f.ourMenNear >= 6 && f.ourMen <= f.ourMenNear) && rep.flags.some(f => f.ourMen < f.ourMenNear), 'the report counts the men near each flag as well as the men on it');
+  let res = run([o('R1', 'defend', 'Farm', 'Hill 112'), o('R2', 'defend', 'Church', 'Village South'), o('R3', 'ambush', 'Orchard Hill', 'Knoll'), o('R4', 'defend', 'Church', 'South Road'), o('K2', 'defend', 'Church', 'South Road'),
+    o('M1', 'defend', 'Church'), o('T1', 'defend', 'Church', 'South Road'), o('S1', 'defend', '770,400'), o('K1', 'defend', 'Knoll')]);
+  const by = (id) => res.find(r => r.unit === id);
+  ok(['R1', 'R2', 'R3'].every((id, i) => by(id).ok && by(id).note === 'stays in its building' && was[i].bld >= 0 && U(id).bld === was[i].bld && !U(id).path) && U('R3').order.ambush && U('R1').facing !== was[0].facing,
+    'garrisons told to defend at the flags they hold stay in their buildings and turn to face');
+  ok(by('R4').note === 'into a building there' && by('K2').note === 'into a building there' && !by('M1').note && !by('T1').note && !by('S1').note && !by('K1').note && res.every(r => r.ok),
+    'a team from elsewhere is sent to a building at the flag; the mortar, the tank, an exact place and a hill are left as ordered');
+  for (let i = 0; i < 260 / RULES.dt; i++) { g.step(); g.events.length = 0; }
+  const church = flag('Church');
+  ok([U('R4'), U('K2')].every(u => u.bld >= 0 && !u.path && far(g.buildings[u.bld], church) <= 60), `they man buildings within 60 m of the flag (R4 ${U('R4').bld}, K2 ${U('K2').bld})`);
+  ok(U('M1').bld < 0 && far(U('M1'), church) < 12, 'the mortar stands at the flag, in the open');
+  // a flag the enemy holds or is taking is not defended from a house: the men must stand on it
+  church.owner = 1; res = run([o('R2', 'defend', 'Church')]);
+  ok(res[0].ok && !res[0].note && U('R2').path && far(U('R2').order, church) < 10, 'a flag the enemy holds: the men go onto the flag itself');
+  church.owner = 0; flag('Farm').capBy = 1; res = run([o('R1', 'defend', 'Farm')]);
+  ok(res[0].ok && !res[0].note && U('R1').path && far(U('R1').order, flag('Farm')) < 10, 'a flag the enemy is taking: likewise');
+  flag('Farm').capBy = -1;
+  // a part of the village means its houses too
+  const vs = g.map.landmarks.find(l => l.name === 'Village South'), g3 = fixed(21, 'defend'); quiet(g3);
+  // (first: a launcher in its house 70 m from the Church flag, the landmark its report names, told to ambush "at Church": it stays)
+  const c3 = { units: ['K1'], landmarks: g3.map.landmarks, contacts: [] }, k0 = g3.unit(0, 'K1'), kb = k0.bld;
+  const r0 = applyOrders(g3, 0, validateOrders({ orders: [o('K1', 'ambush', 'Church', 'South Road')], artillery: '' }, c3));
+  ok(kb >= 0 && far(g3.buildings[kb], flag('Church')) > 60 && g3.nearestLandmark(k0.x, k0.y).name === 'Church' && r0[0].note === 'stays in its building' && k0.bld === kb && !k0.path && k0.order.ambush, 'a team in a house whose nearest landmark is the one named stays in it');
+  const r3 = applyOrders(g3, 0, validateOrders({ orders: [o('K1', 'ambush', 'Village South', 'South Road')], artillery: '' }, c3));
+  for (let i = 0; i < 150 / RULES.dt; i++) { g3.step(); g3.events.length = 0; }
+  const k1 = g3.unit(0, 'K1');
+  ok(r3[0].note === 'into a building there' && k1.bld >= 0 && far(g3.buildings[k1.bld], vs) <= 60 && k1.order.ambush, 'an ambush at Village South is set in a house there, not on its street');
+
+  // the briefing: a flag is held without standing on it; what hurts a tank; an idle tank; artillery is scarce
+  for (const role of ['attack', 'defend']) {
+    const b = briefing(role);
+    ok(/stays yours with nobody standing on it/.test(b) && /is taken to mean the buildings there/.test(b) && /Village North, Village South or South Barn/.test(b), `${role} briefing: holding a flag, and defend orders at named places`);
+    ok(/front about 70% of the time/.test(b) && /front about 50% of the time/.test(b) && /cannot get through its armour/.test(b) && /sees nothing does nothing/.test(b) && new RegExp(`reaches only ${W.rocket.range} m`).test(b) && !/front armour stops rockets/i.test(b),
+      `${role} briefing: what hurts a tank, and that an idle one is wasted`);
+    ok(new RegExp(`You have only ${RULES.arty[role]} missions`).test(b) && /Name a target in "artillery" only in the review where you want a new mission/.test(b) && /Not for a tank/.test(b) && /Do not hoard them either/.test(b), `${role} briefing: artillery is scarce, and is to be used`);
+    ok(!/undefined|NaN/.test(b) && b.length < 16000, `${role} briefing: complete, ${b.length} characters`);
+  }
+  ok(/at most reviews/.test(ORDERS_SCHEMA.properties.artillery.description), 'the answer\'s artillery field says "" is the usual answer');
+
+  // the defender's launchers start where no place the attacker starts from can see them, the first of them within
+  // a rocket's effective range of the road into the village and with a line to it
+  const g4 = new Game({ seed: 5, blueRole: 'attack', forces: [FIXED.attack, { rifle: 2, rocket: 4, tank: 1 }] }), T = g4.T, sp = g4.map.spawns.attack;
+  const eyes = [...sp.inf, ...sp.sniper, ...sp.rocket, ...sp.mortar, ...sp.tank];
+  const seenFrom = (u) => eyes.filter(e => u.men.some(m => { const gb = T.groundAt(m.x, m.y), L = T.los(e[0], e[1], T.groundAt(e[0], e[1]) + 2.1, m.x, m.y, gb, gb + 1.6, 1.2, u.bld >= 0 ? RULES.building.ignore : 1.2); return L.frac > 0.2 && L.conceal < 1.6; })).length;
+  const ks = g4.units.filter(u => u.side === 1 && u.kind === 'rocket'), seen = ks.map(seenFrom);
+  ok(ks.length === 4 && seen[0] === 0 && seen[1] === 0 && seen.every(n => n <= 1), `the defender's launchers are out of sight of the attacker's start line (seen from ${seen.join(', ')} of ${eyes.length} places)`);
+  const road = [500, 600], rb = T.groundAt(road[0], road[1]), k = ks[0];
+  ok(k.bld >= 0 && Math.hypot(k.x - road[0], k.y - road[1]) <= W.rocket.eff && k.men.some(m => T.los(m.x, m.y, T.groundAt(m.x, m.y) + 1.5, road[0], road[1], rb, rb + 2.5, RULES.building.ignore, 3).frac > 0.5), 'the first of them covers the road into the village from a house');
+  console.log('the commander at named places, its briefing, the launchers\' start: ok');
 }
 
 console.log(failed ? `${failed} FAILED` : 'PASS');

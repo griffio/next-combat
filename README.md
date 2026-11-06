@@ -332,11 +332,16 @@ Shells whistle on the way down, and men in the open near where one will land go 
   being wiped out, a building coming down or a tank being destroyed, the game sends the model a situation report:
   the clock, the flags, its own units (men, morale, suppression, position, order, anything they refused and why),
   the enemy units **its own men can see or saw in the last minute** and nothing else, its artillery, the latest
-  events, its last few plans and its own notes.
+  events, its last few plans and its own notes. Its standing briefing gives the rules with their numbers, among
+  them what can and cannot hurt a tank, that a tank kept out of sight does nothing, and that fire missions are few.
 - It answers with its intent, an order for each unit it wants to move (the same orders and formations the player
   has), at most one fire mission, a radio line to its troops, notes to itself, and when it wants to be asked again
   (10 to 45 s). The orders are checked before they are carried out: units that do not exist are dropped, places are
   brought onto passable ground, and what a pinned or broken team will not do comes back to the model as a refusal.
+- Told to defend or ambush "at" a flag it holds, or at a part of the village, a unit takes that to mean the buildings
+  there, not the spot the name stands on: a garrison already there stays in its building and turns to face, any
+  other unit mans a building with windows free. (Taken at its word, the order used to walk a garrison out to lie
+  beside the flag.) A flag the enemy holds or is taking is different: the men go onto the flag itself.
 - The battle never waits for it. Whenever there is no fresh plan (a slow answer, a failed call, no server) the
   scripted commander plays instead, and after two failures the page says "Enemy HQ: no answer".
 - **Signals intercept:** the enemy's radio line reaches you 40 seconds late with about a third of its words missing.

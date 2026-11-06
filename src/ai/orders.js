@@ -21,7 +21,7 @@ export const ORDERS_SCHEMA = {
         },
       },
     },
-    artillery: { type: 'string', description: 'the target of one fire mission, as a landmark name, a contact id or "x,y"; "" for none. Six shells, the first about 25 s later: on target only if one of your units can see the place (ranging shells are then corrected) or it was ranged in before; unobserved, the whole mission may fall 50 m or more off' },
+    artillery: { type: 'string', description: 'the target of one new fire mission, as a landmark name, a contact id or "x,y"; "" for none, which is the answer at most reviews: missions are few, and a target named here is fired as soon as the battery is ready. Six shells, the first about 25 s later: on target only if one of your units can see the place (ranging shells are then corrected) or it was ranged in before; unobserved, the whole mission may fall 50 m or more off' },
     radio: { type: 'string', description: 'one short radio transmission to your own troops, in character, under 140 characters. The enemy may intercept it late and garbled' },
     notes: { type: 'string', description: 'your own notes for next time, under 300 characters: what you are waiting for and why. They come back to you unchanged' },
     nextReviewIn: { type: 'integer', description: 'seconds until you want to be consulted again, 10 to 45: short while things are fluid, long when a plan needs time to work' },
@@ -68,14 +68,31 @@ export function validateOrders(raw, ctx) {
   return { intent: clean(raw.intent, 400), orders, artillery: a, radio: clean(raw.radio, 140), notes: clean(raw.notes, 300), nextReviewIn: n, dropped };
 }
 
-// Carry a validated plan out. Returns what happened to each order: [{unit, order, at, form, ok, why}]. A refusal (a pinned
-// team told to advance, a broken one told anything) also stays on the unit, and so reaches the next sitrep.
+// "Defend at Church" names a spot in the open: a flag stands on a crossroads or in a yard, a village name on its
+// street. Taken at its word it walked a garrison out of its building to lie beside the flag. So a defend or an
+// ambush at a flag the side holds, or at a part of the village, means the buildings there: a team already in one
+// (or in a building for which the report gives that place as the nearest) stays in it and turns to face, any other
+// takes one with windows free. A flag that is the enemy's, or that he
+// is taking, is different: there the men must stand on the flag itself, and the place is left as given.
+// Returns { x, y, bld, stays } or null.
+function holdPlace(game, side, o) {
+  const lm = game.map.landmarks.find(l => l.name === o.at);
+  if (!lm || (lm.kind !== 'flag' && lm.kind !== 'village')) return null;
+  const f = lm.kind === 'flag' ? game.flags.find(k => k.name === lm.name) : null;
+  if (f && (f.owner !== side || f.capBy >= 0)) return null;
+  return game.garrisonNear(side, o.unit, lm.x, lm.y, f ? f.def : null);
+}
+
+// Carry a validated plan out. Returns what happened to each order: [{unit, order, at, form, ok, why, note}]. A refusal
+// (a pinned team told to advance, a broken one told anything) also stays on the unit, and so reaches the next sitrep.
+// note: where a defend at a named place was taken to mean a building there (holdPlace).
 export function applyOrders(game, side, plan) {
   const out = [];
   for (const o of plan.orders) {
-    const type = o.order === 'ambush' ? 'defend' : o.order;
-    const r = type === 'smoke' ? game.throwSmoke(side, o.unit, o.x, o.y) : game.order(side, o.unit, { type, x: o.x, y: o.y, fx: o.fx, fy: o.fy, ambush: o.order === 'ambush', form: o.form || undefined });
-    out.push({ unit: o.unit, order: o.order, at: o.at, form: type !== 'smoke' && o.form ? o.form : undefined, ok: r.ok, why: r.ok ? undefined : r.why });
+    const type = o.order === 'ambush' ? 'defend' : o.order, hold = type === 'defend' ? holdPlace(game, side, o) : null;
+    const x = hold ? hold.x : o.x, y = hold ? hold.y : o.y;
+    const r = type === 'smoke' ? game.throwSmoke(side, o.unit, o.x, o.y) : game.order(side, o.unit, { type, x, y, fx: o.fx, fy: o.fy, ambush: o.order === 'ambush', form: o.form || undefined });
+    out.push({ unit: o.unit, order: o.order, at: o.at, form: type !== 'smoke' && o.form ? o.form : undefined, ok: r.ok, why: r.ok ? undefined : r.why, note: hold && r.ok ? (hold.stays ? 'stays in its building' : 'into a building there') : undefined });
   }
   if (plan.artillery) { const r = game.callArtillery(side, plan.artillery.x, plan.artillery.y); out.push({ unit: 'ARTY', order: 'fire mission', at: plan.artillery.at, ok: r.ok, why: r.ok ? undefined : r.why }); }
   return out;

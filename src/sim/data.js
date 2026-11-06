@@ -47,7 +47,7 @@ export const UNITS = {
   mortar:   { name: 'Mortar team', short: 'Mortar', letter: 'M', label: 'Mortar', ranks: ['Cpl', 'Pvt'], men: ['rifle', 'rifle'], eyeQ: 1, he: 18, smk: 6, cost: 110, max: 2,
     desc: 'Indirect fire to 650 m, 18 HE and 6 smoke rounds. Accurate once someone can watch its rounds land.' },
   tank:     { name: 'Tank', short: 'Tank', letter: 'T', label: 'Tank', ranks: ['Lt'], men: [], eyeQ: 0.55, cost: 250, max: 1,
-    desc: 'Cannon and machine gun. Front armour stops rockets; it sees poorly close in. One to a side.' },
+    desc: 'Cannon and machine gun. Thickest in front, thin at the side and rear; it sees poorly close in. One to a side.' },
 };
 export const KINDS = Object.keys(UNITS);
 // What each side has to spend, by role, and the most units a force may have. The defender has the buildings and the
@@ -99,7 +99,8 @@ export function formSlots(form, n) {
   return SLOTS[key] = raw.map(([a, b]) => [a - ma, b - mb]);
 }
 
-// armor: front, side, rear (mm). A rocket (pen 120 +/- 20%) rarely beats the front and always the side and rear.
+// armor: front, side, rear (mm). A round defeats its pen give or take a fifth, so a rocket (96 to 144 mm) beats the
+// front about seven times in ten and the side and rear always; the tank gun (88 to 132) beats the front half the time.
 export const TANK = { len: 7, wid: 3.4, height: 2.5, road: 7, cross: 4.5, accel: 1.4, turn: 0.6, turret: 0.8, hp: 300, armor: [110, 45, 25], sight: 600 };
 
 export const RULES = {

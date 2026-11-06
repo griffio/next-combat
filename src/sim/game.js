@@ -129,6 +129,32 @@ export class Game {
     if (pad > 0) for (let k = 0; k < 8; k++) { const a = k * Math.PI / 4, i = this.T.bldAt(x + Math.cos(a) * pad, y + Math.sin(a) * pad); if (i >= 0 && this.buildings[i].state < 2) return this.buildings[i]; }
     return null;
   }
+  // whether a standing building has windows free for a team, as settle() counts them: a window each while they
+  // last, the rest of a big squad behind them
+  roomIn(b, u) {
+    if (!b || b.state >= 2) return false;
+    let taken = 0; for (const m of this.men) if (m.state === OK && m.unit !== u && m.unit.bld === b.id) taken++;
+    const free = b.slots.length - Math.min(taken, b.slots.length), n = u.men.filter(m => m.state === OK).length;
+    return n > 0 && free * 2 >= n && free >= Math.min(4, n);
+  }
+  // Where a team told to defend a named place (a flag it holds, a part of the village) should stand, the name
+  // itself being a spot in the open: in the building it already mans, if that is within r metres of the place or
+  // the place is the landmark nearest the team (the one the commander's report gives as where the team is: told to
+  // ambush "at Church", a launcher in a house 70 m from the flag is being told to stay); otherwise in a building
+  // there with windows free for it, the ones at `first` ([[x, y], ...]: a flag's defensive positions) before the
+  // nearest. Returns { x, y, bld, stays } or null (nothing there to man: the place itself). Not for the tank, nor
+  // for the mortar, which cannot fire from indoors.
+  garrisonNear(side, id, x, y, first = null, r = 60) {
+    const u = this.unit(side, id);
+    if (!u || !u.alive || u.kind === 'tank' || u.kind === 'mortar') return null;
+    const own = u.bld >= 0 ? this.buildings[u.bld] : null;
+    const at = this.map.landmarks.find(l => l.x === x && l.y === y);
+    if (own && own.state < 2 && (dist(own.x, own.y, x, y) <= r || (at && at.name === this.nearestLandmark(u.x, u.y).name))) return { x: u.x, y: u.y, bld: own.id, stays: true };
+    const near = this.buildings.filter(b => dist(b.x, b.y, x, y) <= r).sort((a, b) => dist(a.x, a.y, x, y) - dist(b.x, b.y, x, y));
+    const pref = (first || []).map(p => this.buildingNear(p[0], p[1], 0)).filter(b => b && near.includes(b));
+    const b = [...pref, ...near].find(c => this.roomIn(c, u));
+    return b ? { x: b.x, y: b.y, bld: b.id, stays: false } : null;
+  }
 
   // ---- orders ------------------------------------------------------------------------------------------------
   // o: { type: move | rush | defend | fire | hold, x, y, fx, fy (a point to face), ambush }. Returns { ok } or

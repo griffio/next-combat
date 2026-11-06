@@ -94,6 +94,10 @@ const FLAGS = [
 // Where a force takes the field, by role: places for its infantry (rifle squads, then commandos), snipers, rocket
 // teams, mortars and tank, filled in that order, and the way it faces. The attacker comes on along the south edge.
 // The defender's first three infantry places are the three flags; the rest are the village's houses.
+// The defender's launchers start in houses a street back from the village's southern edge, either side of the road:
+// out of sight of the attacker's start line, and within a rocket's effective range of the road as it comes in. (In
+// the two foremost houses, where they used to start, they were seen and shelled by the attacker's tank from its
+// start line in the first quarter of a minute.)
 // Where a side may put its units before the battle begins, by role: [x0, y0, x1, y1]. The attacker has the south
 // edge of the map; the defender the village, the farm and Orchard Hill with the ground behind them, but not the
 // Knoll, Hill 112 or the hedges south of the village, which overlook the attacker's way in.
@@ -105,7 +109,7 @@ const SPAWNS = {
     sniper: [[352, 940], [660, 940], [500, 942]], rocket: [[470, 955], [540, 955], [430, 948], [570, 948]], mortar: [[446, 972], [556, 972]], tank: [[500, 968]] },
   defend: { face: S,
     inf: [[238, 404], [548, 446], [750, 368], [526, 404], [478, 452], [274, 428], [476, 506], [444, 460], [590, 462], [526, 508], [412, 458], [624, 464]],
-    sniper: [[780, 394], [470, 420], [230, 442]], rocket: [[476, 584], [362, 470], [602, 512], [526, 592]], mortar: [[452, 386], [700, 330]], tank: [[548, 410]] },
+    sniper: [[780, 394], [470, 420], [230, 442]], rocket: [[442, 502], [362, 470], [602, 512], [564, 506]], mortar: [[452, 386], [700, 330]], tank: [[548, 410]] },
 };
 
 function buildCrossroads(seed) {
