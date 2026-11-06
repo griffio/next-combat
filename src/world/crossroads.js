@@ -94,6 +94,10 @@ const FLAGS = [
 // Where a force takes the field, by role: places for its infantry (rifle squads, then commandos), snipers, rocket
 // teams, mortars and tank, filled in that order, and the way it faces. The attacker comes on along the south edge.
 // The defender's first three infantry places are the three flags; the rest are the village's houses.
+// Where a side may put its units before the battle begins, by role: [x0, y0, x1, y1]. The attacker has the south
+// edge of the map; the defender the village, the farm and Orchard Hill with the ground behind them, but not the
+// Knoll, Hill 112 or the hedges south of the village, which overlook the attacker's way in.
+const ZONES = { attack: [8, 880, 992, 994], defend: [8, 110, 992, 628] };
 const N = -Math.PI / 2, S = Math.PI / 2;
 const SPAWNS = {
   attack: { face: N,
@@ -219,7 +223,7 @@ function buildCrossroads(seed) {
   T.dirty = null; T.navRect = null;
   return {
     name: 'Crossroads', seed, w: MAP_W, h: MAP_H, terrain: T, buildings, trees, decals: [],
-    roads: ROADS, hedges: HEDGES, walls: WALLS, landmarks: LANDMARKS.map(l => ({ ...l })), flags: FLAGS.map(f => ({ ...f })), spawns: SPAWNS,
+    roads: ROADS, hedges: HEDGES, walls: WALLS, landmarks: LANDMARKS.map(l => ({ ...l })), flags: FLAGS.map(f => ({ ...f })), spawns: SPAWNS, zones: ZONES,
   };
 }
 

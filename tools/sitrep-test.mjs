@@ -4,8 +4,8 @@
 // 2. Size: the sitrep stays small enough to send every few seconds.
 // 3. The validator drops unknown units, unknown places and unknown orders, and clamps the rest.
 // 4. A stub commander's orders go through the remote commander and are carried out.
-// 5 to 14. Review regressions, grenades, the sneak order, the mortar, artillery, forces and unit kinds, formations,
-// names, the roster above a unit's card, the order preview.
+// 5 to 15. Review regressions, grenades, the sneak order, the mortar, artillery, forces and unit kinds, formations,
+// names, the roster above a unit's card, the order preview, deployment.
 import { Game } from '../src/sim/game.js';
 import { ScriptedCommander } from '../src/sim/scripted.js';
 import { RULES, UNITS, W, BUDGET, MAX_UNITS, DEFAULT_FORCE, PRESETS, OK, checkForce, forceCost, forceUnits } from '../src/sim/data.js';
@@ -554,6 +554,46 @@ const ok = (cond, what) => { if (!cond) { failed++; console.log('FAIL', what); }
   const tk = g.unit(0, 'T1'), pt = g.plan(0, 'T1', { type: 'move', x: tk.x, y: tk.y - 150 }); tk.immob = true;
   ok(pt.ok && pt.path.length >= 2 && pt.places.length === 0 && pt.eta > 5 && !g.plan(0, 'T1', { type: 'move', x: tk.x, y: tk.y - 150 }).ok, 'a tank\'s plan is its way; an immobilised tank has none');
   console.log('order preview: ok');
+}
+
+// 15. Deployment: before the first step a side's units may be put anywhere in its zone, and nowhere else.
+{
+  const { F } = await import('../src/world/terrain.js');
+  for (const role of ['attack', 'defend']) {
+    const g = new Game({ seed: 12, blueRole: role }), z = g.zone(0);
+    ok(g.units.every(u => { const q = g.zone(u.side); return u.x >= q[0] && u.x <= q[2] && u.y >= q[1] && u.y <= q[3]; }), `${role}: the game's own starting places are inside the zones`);
+    const u = g.unit(0, 'R1'), x = (z[0] + z[2]) / 2 + 37, y = role === 'attack' ? z[1] + 12 : z[3] - 14, h0 = g.hash();
+    const c = g.deployCheck(0, 'R1', x, y);
+    ok(c.ok && g.hash() === h0 && (c.bld >= 0 || c.places.length === 7), `${role}: a check says how the unit would stand, and moves nothing`);
+    ok(g.deploy(0, 'R1', x, y).ok && Math.hypot(u.x - x, u.y - y) < 0.01 && u.home.x === x && !u.path && u.order.type === 'hold'
+      && u.men.every(m => Math.hypot(m.x - x, m.y - y) < 16 && m.x === m.sx && m.px === m.x), `${role}: the unit is put there, its men in their places at once`);
+    const th = g.defaultThreat(0), toward = Math.atan2(th.y - y, th.x - x);
+    ok(Math.abs(Math.atan2(Math.sin(u.facing - toward), Math.cos(u.facing - toward))) < 0.01, `${role}: it faces where the enemy is expected`);
+    // the rules: inside the zone, on ground it can stand on, not on top of another unit, and not once the battle has begun
+    const out = role === 'attack' ? [x, z[1] - 30] : [x, z[3] + 30];
+    ok(/zone/.test(g.deployCheck(0, 'R2', out[0], out[1]).why) && /zone/.test(g.deployCheck(0, 'R2', -5, y).why) && /too close to R1/.test(g.deployCheck(0, 'R2', x + 2, y + 1).why)
+      && !g.deployCheck(0, 'R9', x, y).ok && !g.deployCheck(0, 'R2', null, y).ok && !g.deployCheck(1, 'R1', x, y + 60 * (role === 'attack' ? 1 : -1)).ok, `${role}: outside the zone, on another unit, an unknown unit, no place, and the enemy's zone are refused`);
+    let wood = null; for (let k = 0; k < g.T.nx * g.T.ny && !wood; k++) { const wx = (k % g.T.nx + 0.5) * g.T.cell, wy = (((k / g.T.nx) | 0) + 0.5) * g.T.cell; if (g.T.veg[k] > 0.7 && !(g.T.flags[k] & (F.BUILDING | F.HEDGE)) && wx > z[0] && wx < z[2] && wy > z[1] && wy < z[3] && g.nav.cost(1, g.nav.idx(wx, wy)) <= 0 && g.nav.cost(0, g.nav.idx(wx, wy)) > 0) wood = [wx, wy]; }
+    if (wood) ok(/tank cannot/.test(g.deployCheck(0, 'T1', wood[0], wood[1]).why) && g.deployCheck(0, 'S1', wood[0], wood[1]).ok, `${role}: a tank may not start in a wood; a sniper team may`);
+    const tk = g.unit(0, 'T1'), tx = tk.x + 14, ty = tk.y;
+    ok(g.deployCheck(0, 'T1', tx, ty).ok ? g.deploy(0, 'T1', tx, ty).ok && tk.x === tx && Math.abs(tk.dir - tk.facing) < 1e-9 : true, `${role}: the tank is moved and turned to face the enemy`);
+    g.step();
+    ok(/begun/.test(g.deploy(0, 'R1', x + 30, y).why) && /begun/.test(g.deployCheck(0, 'R1', x + 30, y).why), `${role}: no deploying once the battle has begun`);
+  }
+  // a building: its windows, shared while they last
+  const g = new Game({ seed: 12, blueRole: 'defend' }), church = g.buildings.find(b => b.name === 'Church'), k1 = g.unit(0, 'K1'), s1 = g.unit(0, 'S1');
+  const was = g.units.find(u => u.side === 0 && u.bld === church.id);
+  ok(g.deployCheck(0, 'K1', church.x, church.y).bld === church.id && g.deploy(0, 'K1', church.x, church.y).ok && k1.bld === church.id && k1.men.every(m => m.inB)
+    && g.deploy(0, 'S1', church.x + 3, church.y).ok && s1.bld === church.id, `two more teams may start in the Church${was ? ' beside ' + was.id : ''}, at its windows`);
+  const taken = new Set(g.men.filter(m => m.unit.bld === church.id).map(m => Math.round(m.x * 10) + ',' + Math.round(m.y * 10)));
+  ok(taken.size === g.men.filter(m => m.unit.bld === church.id).length, 'no two men at one window');
+  // deployed, the battle plays through: the men are where they were put, and nothing is broken by it
+  const g2 = new Game({ seed: 12, blueRole: 'attack' }); const zz = g2.zone(0);
+  g2.units.filter(u => u.side === 0).forEach((u, i) => g2.deploy(0, u.id, zz[0] + 60 + i * 70, zz[1] + 8 + (i % 3) * 12));
+  const placed = g2.units.filter(u => u.side === 0 && u.y < zz[1] + 40).length, cmd = [new ScriptedCommander(g2, 0), new ScriptedCommander(g2, 1)];
+  while (!g2.over && g2.t < 300) { cmd[0].tick(RULES.dt); cmd[1].tick(RULES.dt); g2.step(); g2.events.length = 0; }
+  ok(placed >= 9 && g2.units.every(u => Number.isFinite(u.x) && Number.isFinite(u.y)) && g2.men.every(m => Number.isFinite(m.x)), `a force deployed along the front of its zone (${placed} units moved) fights on from there`);
+  console.log('deployment: ok');
 }
 
 console.log(failed ? `${failed} FAILED` : 'PASS');

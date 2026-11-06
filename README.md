@@ -41,6 +41,13 @@ key). Without the server, or with the Recruit commander, the game plays against 
 
   A force needs at least one rifle squad or commandos. A force with no tank may start, but in scripted matches it
   lost to a force with one nearly every time: only rocket teams, from the side or rear, stop a tank.
+- The battle opens with you deploying: nothing moves and the clock is stopped. Drag a unit to where it should
+  start, or tap a unit and then the place; several selected units are placed together in their formation. You may
+  use the ground inside the marked zone: the south edge of the map to attack, the village, the farm and Orchard
+  Hill with the ground behind them to defend. A unit dropped on a building mans its windows; a tank may not start in
+  a wood; two units may not stand on one spot. Formations can be set, and selecting one unit shades what it cannot
+  see from there. Standard positions puts everyone back; Start the battle (or Enter) begins it. The enemy starts
+  where the game puts it.
 - Tap a unit or its card, then tap the ground and pick an order: Move (cautious, by a covered route), Sneak (a slow
   crawl, prone all the way, hard to see and to hit, no firing), Rush, Defend, Ambush, Fire, Smoke. Right-click is Move, or
   Fire on an enemy. Keys: M N R D A F H S, G artillery, V B I formation, Space pause, 1 2 3 speed,
@@ -115,7 +122,7 @@ node dev/shot.mjs "http://localhost:8080/?autoplay=1&speed=30&reveal=1" out.png 
 ```
 
 URL parameters: `autoplay=1` (both sides scripted), `role=attack|defend`, `tier=recruit|regular|veteran|elite`,
-`seed=N`, `speed=N`, `reveal=1`, `sky=dawn|midday|afternoon|dusk|overcast`, `force=4,2,1,2,1,1` (your rifle squads, commandos, snipers, rocket teams, mortars,
+`seed=N`, `speed=N`, `reveal=1`, `sky=dawn|midday|afternoon|dusk|overcast`, `deploy=0` (with `role`: skip the deployment phase), `force=4,2,1,2,1,1` (your rifle squads, commandos, snipers, rocket teams, mortars,
 tanks; needs `role` or `autoplay`), `names=0` (with `role`: the built-in names, no call to the model).
 
 ## Regenerate the assets

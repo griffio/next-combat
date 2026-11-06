@@ -120,6 +120,7 @@ export class Overlay {
     }
 
     this.drawPreview(app, X, Y, z);
+    if (app.deploying) this.drawDeploy(app, X, Y, z);
 
     // the sight ruler: from the selected unit to the pointer, green as far as it runs clear, red beyond
     if (app.losTool && app.cursor && app.selected.size === 1) {
@@ -135,6 +136,38 @@ export class Overlay {
         ctx.fillStyle = L.state === 'clear' ? '#9fc77a' : L.state === 'blocked' ? '#e8705a' : AMBER; ctx.fillText(txt, x1, y1 - 21);
       }
     }
+  }
+
+  // Deployment: the ground outside the player's zone dimmed and the zone's edge marked; and for a unit being
+  // dragged, where it would stand (a ring for each man, or the building's outline) or why it may not stand there.
+  drawDeploy(app, X, Y, z) {
+    const ctx = this.ctx, g = app.game, zn = g.zone(app.side);
+    const x0 = X(zn[0]), y0 = Y(zn[1]), x1 = X(zn[2]), y1 = Y(zn[3]);
+    ctx.fillStyle = 'rgba(12, 14, 9, 0.36)';
+    ctx.beginPath(); ctx.rect(0, 0, this.w, this.h); ctx.rect(x0, y0, x1 - x0, y1 - y0); ctx.fill('evenodd');
+    ctx.strokeStyle = AMBER; ctx.lineWidth = 2; ctx.globalAlpha = 0.9; ctx.setLineDash([10, 7]); ctx.strokeRect(x0, y0, x1 - x0, y1 - y0); ctx.setLineDash([]);
+    // its name along whichever of its long edges faces the enemy, where that edge is on the screen
+    const th = g.defaultThreat(app.side), ey = th.y < zn[1] ? y0 : y1, ly = ey + (th.y < zn[1] ? 14 : -14);
+    if (ly > 60 && ly < this.h - 150) {
+      ctx.font = '700 11px sans-serif'; ctx.fillStyle = AMBER; ctx.strokeStyle = 'rgba(15,18,10,0.85)'; ctx.lineWidth = 3;
+      const lx = Math.min(Math.max(this.w / 2, x0 + 90), x1 - 90); ctx.strokeText('YOUR DEPLOYMENT ZONE', lx, ly); ctx.fillText('YOUR DEPLOYMENT ZONE', lx, ly);
+    }
+    ctx.globalAlpha = 1;
+    const d = app.dragUnit; if (!d) return;
+    const px = X(d.x), py = Y(d.y), ok = d.check.ok, col = ok ? '#cfe6f7' : '#e8705a';
+    ctx.strokeStyle = col; ctx.lineWidth = 1.5; ctx.setLineDash([4, 6]); ctx.globalAlpha = 0.7;
+    ctx.beginPath(); ctx.moveTo(X(d.u.x), Y(d.u.y)); ctx.lineTo(px, py); ctx.stroke(); ctx.setLineDash([]); ctx.globalAlpha = 0.95;
+    if (ok && d.check.bld >= 0) {
+      const b = g.buildings[d.check.bld];
+      ctx.save(); ctx.translate(X(b.x), Y(b.y)); ctx.rotate(b.rot); ctx.lineWidth = 2.5; ctx.setLineDash([5, 4]);
+      ctx.strokeRect(-(b.w / 2 + 1) * z, -(b.h / 2 + 1) * z, (b.w + 2) * z, (b.h + 2) * z); ctx.restore(); ctx.setLineDash([]);
+    } else if (ok && d.check.places.length) {
+      for (const p of d.check.places) { ctx.beginPath(); ctx.arc(X(p[0]), Y(p[1]), Math.max(3, 0.5 * z), 0, 6.2832); ctx.stroke(); }
+    } else { ctx.lineWidth = 2; ctx.beginPath(); ctx.arc(px, py, Math.max(9, (d.u.kind === 'tank' ? 3.6 : 1.4) * z), 0, 6.2832); ctx.stroke(); }
+    if (!ok) { ctx.lineWidth = 2.5; ctx.beginPath(); ctx.moveTo(px - 7, py - 7); ctx.lineTo(px + 7, py + 7); ctx.moveTo(px + 7, py - 7); ctx.lineTo(px - 7, py + 7); ctx.stroke(); }
+    const txt = ok ? d.u.id + (d.check.bld >= 0 ? ` · into ${g.buildings[d.check.bld].name || 'the building'}` : '') : `${d.u.id}: ${d.check.why}`;
+    ctx.font = '700 11px sans-serif'; const w = ctx.measureText(txt).width + 10;
+    ctx.globalAlpha = 1; ctx.fillStyle = 'rgba(20,23,15,0.88)'; ctx.beginPath(); ctx.roundRect(px - w / 2, py - 34, w, 16, 3); ctx.fill(); ctx.fillStyle = col; ctx.fillText(txt, px, py - 25.5);
   }
 
   // The order being considered (app.preview), before it is given: each unit's way there, where its men would

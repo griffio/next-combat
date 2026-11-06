@@ -174,6 +174,49 @@ export class Game {
     return { ok: true };
   }
 
+  // ---- deployment: until the first step a side's units may be put anywhere in its zone (map.zones, by role) ----
+  zone(side) { return this.map.zones[this.sides[side].role]; }
+  // Whether a unit could start at a place, and how it would stand there, without moving it: { ok: false, why }, or
+  // { ok: true, bld (the building it would man, else -1), places (where its men would stand, in the open), facing }.
+  deployCheck(side, id, x, y) {
+    const u = this.unit(side, id);
+    if (!u || !u.alive) return { ok: false, why: 'no such unit' };
+    if (this.tickN > 0) return { ok: false, why: 'the battle has begun' };
+    if (!num(x) || !num(y)) return { ok: false, why: 'no place given' };
+    const z = this.zone(side), tank = u.kind === 'tank', n = u.men.length;
+    if (x < z[0] || x > z[2] || y < z[1] || y > z[3]) return { ok: false, why: 'outside the deployment zone' };
+    if (!(this.nav.cost(tank ? MC.TRACK : MC.INF, this.nav.idx(x, y)) > 0)) return { ok: false, why: tank ? 'a tank cannot stand there' : 'no standing there' };
+    const b = tank ? null : this.buildingNear(x, y, 6);
+    for (const o of this.units) {      // not on top of another unit, unless they share a building
+      if (o === u || o.side !== side || !o.alive || (b && o.bld === b.id)) continue;
+      if (dist(o.x, o.y, x, y) < (tank || o.kind === 'tank' ? 9 : 5)) return { ok: false, why: `too close to ${o.id}` };
+    }
+    const th = this.defaultThreat(side), out = { ok: true, bld: -1, places: [], facing: Math.atan2(th.y - y, th.x - x) };
+    if (tank) return out;
+    if (b) {
+      let taken = 0; for (const m of this.men) if (m.unit !== u && m.unit.bld === b.id) taken++;
+      const free = b.slots.length - taken;
+      if (free * 2 >= n && free >= Math.min(4, n)) { out.bld = b.id; return out; }
+    }
+    const gap = RULES.form.gap[u.form], ca = Math.cos(out.facing), sa = Math.sin(out.facing);
+    out.places = formSlots(u.form, n).map(s => [x + (s[0] * ca - s[1] * sa) * gap, y + (s[0] * sa + s[1] * ca) * gap]);
+    return out;
+  }
+  // Put a unit there to start the battle from: its men at their windows or in cover, facing where the enemy is
+  // expected, as the game itself places them. Returns { ok } or { ok: false, why }.
+  deploy(side, id, x, y) {
+    const c = this.deployCheck(side, id, x, y);
+    if (!c.ok) return c;
+    const u = this.unit(side, id);
+    u.x = u.px = x; u.y = u.py = y; u.home = { x, y }; u.path = null; u.facing = c.facing;
+    u.order = { type: 'hold', x, y, fx: null, fy: null, ambush: false, t: 0 };
+    if (u.kind === 'tank') { u.dir = u.pdir = u.tdir = u.ptdir = c.facing; return { ok: true }; }
+    u.bld = -1; for (const m of u.men) m.inB = false;
+    this.settle(u);
+    for (const m of u.men) { m.x = m.px = m.sx; m.y = m.py = m.sy; m.dir = u.facing; m.inB = u.bld >= 0 && this.T.bldAt(m.x, m.y) === u.bld; }
+    return { ok: true };
+  }
+
   // What an order would do, without giving it. { ok: false, why } where order() would refuse it; otherwise { ok: true,
   // path (the way there: empty when the unit would stay where it is), end (where the unit would be), places (where
   // each man would stand, in the open), bld (the building it would man, else -1), facing, eta (seconds, roughly) }.

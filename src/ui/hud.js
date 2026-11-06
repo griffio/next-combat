@@ -25,6 +25,7 @@ export class Hud {
     $('btn-contours').onclick = () => app.toggle('contours');
     $('btn-los').onclick = () => app.toggle('losTool');
     $('btn-map').onclick = () => app.toggle('mapOn');
+    $('deploy-go').onclick = () => app.finishDeploy(); $('deploy-reset').onclick = () => app.resetDeploy();
     $('btn-sound').onclick = () => app.toggle('muted');
     $('btn-quit').onclick = () => app.quit();
     for (const id of ['pick-role', 'pick-tier', 'pick-sky']) for (const b of $(id).querySelectorAll('button')) b.onclick = () => {
@@ -60,7 +61,7 @@ export class Hud {
     this.drawForce();
   }
   // the battle is waiting for its roster of names
-  starting(on) { $('start').textContent = on ? 'Calling the roll…' : 'Start the battle'; if (on) $('start').disabled = true; else this.drawForce(); }
+  starting(on) { $('start').textContent = on ? 'Calling the roll…' : 'Deploy your force'; if (on) $('start').disabled = true; else this.drawForce(); }
   saveForce() { const r = this.role(); try { localStorage.setItem('nc.force.' + r, JSON.stringify(this.forces[r])); } catch { /* no storage: the force lasts the visit */ } }
   drawForce() {
     const role = this.role(), f = this.forces[role], cost = forceCost(f), n = forceSize(f), left = BUDGET[role] - cost, why = checkForce(f, role);
@@ -83,6 +84,8 @@ export class Hud {
     $('start').disabled = !!why;
   }
 
+  // the bar shown while the player is placing his units before the battle
+  deploying(on) { $('deploy').classList.toggle('hidden', !on); if (on) $('feed').innerHTML = ''; }
   // ---- the roster: a unit's men and how each is doing, in a panel above its card (roster.js draws it)
   showRoster(uid, pinned) { this.rosterUid = uid; this.rosterPinned = pinned; this.update(); this.drawRoster(); }
   hideRoster(uid) { if (uid !== undefined && uid !== this.rosterUid) return; this.rosterUid = null; this.rosterPinned = false; $('roster').classList.remove('show'); }
@@ -151,11 +154,11 @@ export class Hud {
     if (this.rosterUid != null) this.drawRoster();
     const s = g.sides[app.side].arty;
     $('arty-n').textContent = s.left + (s.left && g.t < s.readyAt ? ` · ${Math.ceil(s.readyAt - g.t)}s` : '');
-    $('btn-arty').disabled = !s.left;
+    $('btn-arty').disabled = !s.left || app.deploying;
     const canSmoke = app.smokers().length > 0;
     const foot = [...app.selected].map(uid => g.units[uid]).filter(u => u.alive && u.kind !== 'tank');      // the selected teams that have a formation
     for (const b of $('forms').querySelectorAll('button')) { b.disabled = !foot.length; b.classList.toggle('on', foot.length > 0 && foot.every(u => u.form === b.dataset.form)); }
-    for (const b of $('orders').querySelectorAll('button[data-order]')) { b.classList.toggle('on', app.armed === b.dataset.order); b.disabled = !app.selected.size || (b.dataset.order === 'smoke' && !canSmoke); }
+    for (const b of $('orders').querySelectorAll('button[data-order]')) { b.classList.toggle('on', app.armed === b.dataset.order); b.disabled = !app.selected.size || app.deploying || (b.dataset.order === 'smoke' && !canSmoke); }      // (no orders while deploying)
     $('btn-arty').classList.toggle('on', app.armed === 'arty');
     $('btn-contours').classList.toggle('on', app.contours); $('btn-los').classList.toggle('on', app.losTool); $('btn-sound').classList.toggle('on', !app.muted);
     $('btn-map').classList.toggle('on', app.mapOn); $('minimap').classList.toggle('hidden', !app.mapOn);

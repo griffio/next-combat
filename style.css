@@ -111,6 +111,11 @@ button:disabled { opacity: 0.4; cursor: default; }
 .ro-man.dead .ro-face { filter: grayscale(1) brightness(0.55); } .ro-man.dead .ro-name { color: var(--dim); text-decoration: line-through; text-decoration-color: rgba(233, 230, 214, 0.4); } .ro-man.dead .ro-job { opacity: 0.6; }
 .ro-armour { margin: 2px 4px 0; padding-top: 7px; border-top: 1px solid rgba(233, 230, 214, 0.08); font-size: 12px; color: var(--dim); } .ro-armour span { text-transform: uppercase; letter-spacing: 0.06em; font-size: 11px; margin-right: 6px; } .ro-armour b { color: var(--ink); font-weight: 600; }
 #btn-arty b { color: var(--amber); margin-left: 4px; }
+/* deployment: a bar under the top bar while the player places his units */
+#deploy { position: absolute; left: 50%; transform: translateX(-50%); top: calc(54px + var(--sat)); width: min(820px, calc(100vw - 24px)); display: flex; align-items: center; gap: 10px; background: rgba(24, 27, 18, 0.93); border: 1px solid var(--amber); border-radius: 5px; padding: 8px 10px 8px 14px; font-size: 13.5px; line-height: 1.35; box-shadow: 0 6px 20px rgba(0, 0, 0, 0.5); }
+#deploy div { flex: 1; color: var(--dim); } #deploy b { color: var(--amber); font-weight: 600; letter-spacing: 0.06em; text-transform: uppercase; margin-right: 4px; }
+#deploy button { flex: none; white-space: nowrap; } #deploy .primary { min-height: 40px; font-size: 14px; }
+@media (max-width: 700px) { #deploy { flex-wrap: wrap; } #deploy div { flex-basis: 100%; } }
 #hint { position: absolute; left: 50%; transform: translateX(-50%); bottom: calc(150px + var(--sab)); background: var(--panel); border: 1px solid var(--amber); border-radius: 4px; padding: 5px 12px; font-size: 13px; pointer-events: none; opacity: 0; transition: opacity 0.2s; white-space: nowrap; }
 #hint.show { opacity: 1; }
 

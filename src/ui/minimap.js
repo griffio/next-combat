@@ -94,6 +94,8 @@ export class Minimap {
       mark(u.x * s, u.y * s, u.kind === 'tank', (sel ? 3.2 : 2.6) * dpr); ctx.fill(); ctx.stroke();
     }
     ctx.globalAlpha = 1;
+    // deploying: the zone the player may use
+    if (app.deploying) { const z = g.zone(me); ctx.strokeStyle = AMBER; ctx.lineWidth = 1.4 * dpr; ctx.setLineDash([4 * dpr, 3 * dpr]); ctx.strokeRect(z[0] * s, z[1] * s, (z[2] - z[0]) * s, (z[3] - z[1]) * s); ctx.setLineDash([]); }
     // what the main view shows
     const vw = app.viewW / app.cam.zoom, vh = app.viewH / app.cam.zoom;
     const x0 = clamp((app.cam.x - vw / 2) * s, 0, px), y0 = clamp((app.cam.y - vh / 2) * s, 0, px), x1 = clamp((app.cam.x + vw / 2) * s, 0, px), y1 = clamp((app.cam.y + vh / 2) * s, 0, px);

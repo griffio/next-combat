@@ -26,6 +26,7 @@ class App {
   constructor() {
     this.side = 0; this.cam = { x: 500, y: 520, zoom: 2.4 }; this.selected = new Set();
     this.speed = +Q.get('speed') || 1; this.paused = false; this.armed = null; this.contours = false; this.losTool = false; this.muted = false;
+    this.deploying = false; this.dragUnit = null; this.startOpts = null;
     this.reveal = Q.has('reveal'); this.k = 1; this.time = 0; this.acc = 0; this.last = 0; this.keys = new Set(); this.cursor = null; this.fly = null;
     this.game = null; this.gfx = null; this.sound = null; this.remote = null; this.scripted = [null, null]; this.tier = 'recruit';
     this.downLog = []; this.intercepts = []; this.vis = null; this.visAt = null; this.visRev = 0; this.hudT = 0; this.screen = 'boot';
@@ -74,6 +75,7 @@ class App {
   // the lobby has a scripted battle playing behind it
   toLobby() {
     if (this.remote) this.remote.stop();
+    this.deploying = false; this.dragUnit = null; this.hud.deploying(false);
     this.muster();
     const pick = (role) => PRESETS[role][Math.floor(Math.random() * PRESETS[role].length)], blueRole = Math.random() < 0.5 ? 'attack' : 'defend';
     this.game = new Game({ seed: 1 + Math.floor(Math.random() * 9999), blueRole, forces: [pick(blueRole), pick(blueRole === 'attack' ? 'defend' : 'attack')] });
@@ -87,18 +89,18 @@ class App {
   // force: the player's, from the lobby ({ rifle: 4, ... }); the standard one if it is missing or not allowed. The
   // enemy brings one of the computer's forces for its role, which one depending on the seed. names: the roster
   // (muster), or null for the game's own names. sky: the light (a name from gfx.js SKIES); any other value, one by the seed.
-  start({ role, tier, force = null, names = null, sky = null }) {
+  // The battle opens with the player deploying: nothing moves, and he may put his units anywhere in his zone until
+  // he presses Start (finishDeploy). Not when both sides are on the script, nor with deploy=0 in the URL.
+  // seed: given when the same battle is set up again (the Standard positions button).
+  start({ role, tier, force = null, names = null, sky = null, seed = null }) {
     if (this.remote) this.remote.stop();
-    const seed = Q.has('seed') ? +Q.get('seed') : 1 + Math.floor(Math.random() * 99999), theirs = PRESETS[role === 'attack' ? 'defend' : 'attack'];
+    if (seed === null) seed = Q.has('seed') ? +Q.get('seed') : 1 + Math.floor(Math.random() * 99999);
+    this.startOpts = { role, tier, force, names, sky, seed };
+    const theirs = PRESETS[role === 'attack' ? 'defend' : 'attack'];
     const g = this.game = new Game({ seed, blueRole: role, forces: [force && checkForce(force, role) === null ? force : DEFAULT_FORCE[role], theirs[Math.abs(Math.floor(seed)) % theirs.length]], names });
     this.tier = tier; this.scripted = [Q.has('autoplay') ? new ScriptedCommander(g, 0) : null, new ScriptedCommander(g, 1)];
-    this.remote = tier === 'recruit' ? null : new RemoteCommander(g, 1, { tier });
-    this.downLog = []; this.intercepts = [];
-    if (this.remote) {
-      this.remote.onPlan = (h) => { if (h.radio) this.intercepts.push({ at: g.t + 40, text: garble(h.radio) }); };
-      this.remote.onDown = (why) => { this.downLog.push({ t: g.t, text: `The enemy commander stopped answering (${why}); the scripted commander took over.` }); this.hud.feed('Enemy HQ has gone quiet: their scripted commander is in charge', 'warn'); };
-      this.remote.onUp = () => { this.downLog.push({ t: g.t, text: 'The enemy commander is answering again.' }); };
-    }
+    this.remote = null; this.downLog = []; this.intercepts = [];
+    this.deploying = !Q.has('autoplay') && Q.get('deploy') !== '0'; this.dragUnit = null;
     this.gfx.setSky(this.skies.includes(sky) ? sky : this.skies[Math.abs(Math.floor(seed)) % this.skies.length]);
     this.gfx.setGame(g); this.hud.newGame(g); this.minimap.setGame(g);
     this.selected.clear(); this.armed = null; this.vis = null; this.visAt = null; this.acc = 0; this.paused = false; this.ended = false; this.fly = null;
@@ -107,7 +109,37 @@ class App {
     this.cam.zoom = clamp(this.viewH / 420, this.minZoom(), 6);
     this.screen = 'battle'; this.hud.screen('battle'); this.hud.update();
     if (this.sound) this.sound.setVolume(this.muted ? 0 : 1);
-    this.hud.feed(role === 'attack' ? 'Take the flags: all three, or two by the end.' : 'Hold the flags: keep two of them to the end.', 'good');
+    this.hud.deploying(this.deploying);
+    if (!this.deploying) this.openBattle();
+  }
+  // the enemy's commander takes up his post and the clock starts
+  openBattle() {
+    const g = this.game, tier = this.tier;
+    this.remote = tier === 'recruit' ? null : new RemoteCommander(g, 1, { tier });
+    if (this.remote) {
+      this.remote.onPlan = (h) => { if (h.radio) this.intercepts.push({ at: g.t + 40, text: garble(h.radio) }); };
+      this.remote.onDown = (why) => { this.downLog.push({ t: g.t, text: `The enemy commander stopped answering (${why}); the scripted commander took over.` }); this.hud.feed('Enemy HQ has gone quiet: their scripted commander is in charge', 'warn'); };
+      this.remote.onUp = () => { this.downLog.push({ t: g.t, text: 'The enemy commander is answering again.' }); };
+    }
+    this.hud.feed(g.sides[this.side].role === 'attack' ? 'Take the flags: all three, or two by the end.' : 'Hold the flags: keep two of them to the end.', 'good');
+  }
+  // ---- deployment ------------------------------------------------------------------------------------------------
+  finishDeploy() {
+    if (!this.deploying) return;
+    this.deploying = false; this.dragUnit = null; this.hud.deploying(false); this.ui('order');
+    this.openBattle(); this.hud.update();
+  }
+  // back to where the game put everyone: the same battle set up again
+  resetDeploy() { if (this.deploying) this.start({ ...this.startOpts }); }
+  // put the selected units at a place: each where it would stand to the others, facing where the enemy is expected
+  placeSelected(wx, wy) {
+    const g = this.game, us = [...this.selected].map(uid => g.units[uid]).filter(u => u.alive), th = g.defaultThreat(this.side);
+    if (!us.length) return;
+    const d = dist(wx, wy, th.x, th.y) || 1, places = this.groupPlaces(us, wx, wy, [wx + (th.x - wx) / d * 400, wy + (th.y - wy) / d * 400]);
+    let no = null;
+    us.forEach((u, i) => { const r = g.deploy(this.side, u.id, places[i][0], places[i][1]); if (!r.ok) no = `${u.id}: ${r.why}`; });
+    if (no) this.hud.hint(no, 2200);
+    this.visAt = null; this.ui(no ? 'deny' : 'order'); this.hud.update();
   }
   quit() { if (this.game && !this.game.over && !confirm('End this battle?')) return; this.toLobby(); }
 
@@ -124,6 +156,7 @@ class App {
   // the selected teams that still have a smoke grenade
   smokers() { return [...this.selected].map(uid => this.game.units[uid]).filter(u => u.alive && (u.smokes > 0 || (u.kind === 'mortar' && u.smk > 0))); }
   arm(kind) {
+    if (this.deploying) { this.hud.hint('Orders wait until the battle has begun: place your units, then press Start', 2400); this.ui('deny'); return; }
     if (kind === 'hold') { this.issue('hold'); return; }
     if (kind === 'smoke' && !this.smokers().length) { this.hud.feed('No smoke in the selection (rifle teams carry grenades, the mortar has rounds)', 'warn'); this.ui('deny'); return; }
     if (kind === 'arty' && this.game.sides[this.side].arty.left <= 0) return;
@@ -135,7 +168,11 @@ class App {
   setForm(form) {
     const g = this.game, us = [...this.selected].map(uid => g.units[uid]).filter(u => u.alive && u.kind !== 'tank');
     let done = 0;
-    for (const u of us) { const r = g.setFormation(this.side, u.id, form); if (r.ok) done++; else this.hud.feed(`${u.id}: ${r.why}`, 'warn'); }
+    for (const u of us) {
+      const r = g.setFormation(this.side, u.id, form);
+      if (r.ok) { done++; if (this.deploying) g.deploy(this.side, u.id, u.x, u.y); }      // deploying, the men take their new places at once
+      else this.hud.feed(`${u.id}: ${r.why}`, 'warn');
+    }
     if (done && !this.armed && !this.losTool) this.hud.hint(`${us.length === 1 ? us[0].id : done + ' teams'}: ${FORM_NAME[form]}`, 1600);
     this.ui(done ? 'order' : 'deny'); this.hud.update();
   }
@@ -233,6 +270,7 @@ class App {
     const own = this.pick(wx, wy, this.side);
     if (own && !this.armed) return this.select(own.uid, add);
     if (!this.selected.size) return;
+    if (this.deploying) return this.placeSelected(wx, wy);      // deploying: a tap on the ground puts the selected units there
     const foe = this.pick(wx, wy, 1 - this.side);
     if (this.armed) return this.issue(this.armed, wx, wy, foe);
     const smoke = this.smokers().length ? ['smoke'] : [];
@@ -241,6 +279,7 @@ class App {
   }
   context(sx, sy) {      // right-click: the obvious order, at once
     if (this.screen !== 'battle' || !this.selected.size || this.game.over) return;
+    if (this.deploying) { const p = this.s2w(sx, sy); return this.placeSelected(p[0], p[1]); }
     const [wx, wy] = this.s2w(sx, sy), foe = this.pick(wx, wy, 1 - this.side);
     this.issue(foe ? 'fire' : 'move', wx, wy, foe);
   }
@@ -260,6 +299,7 @@ class App {
         pinch = { d: Math.hypot(a.x - b.x, a.y - b.y), zoom: this.cam.zoom, w: this.s2w(cx, cy) }; gesture = 'pinch'; return;
       }
       down = { x: e.clientX, y: e.clientY, button: e.button, type: e.pointerType, add: e.shiftKey || e.metaKey || e.ctrlKey };
+      if (this.deploying && e.button !== 2) { const w = this.s2w(e.clientX, e.clientY); down.unit = this.pick(w[0], w[1], this.side); }      // deploying: a press on a unit may become a drag of it
       gesture = 'pending';
       if (e.pointerType !== 'mouse') { clearTimeout(lp); lp = setTimeout(() => { if (gesture === 'pending') { gesture = 'consumed'; if (navigator.vibrate) navigator.vibrate(15); this.tap(down.x, down.y, true); } }, 520); }
     });
@@ -275,17 +315,32 @@ class App {
       }
       if (gesture === 'pending' && Math.hypot(e.clientX - down.x, e.clientY - down.y) > 8) {
         clearTimeout(lp);
+        // deploying, a drag that began on a unit carries the unit
+        if (this.deploying && down.unit) { gesture = 'deploy'; this.select(down.unit.uid, false); this.dragUnit = { u: down.unit, x: down.unit.x, y: down.unit.y, check: { ok: true, bld: -1, places: [] } }; }
         // with Defend or Ambush armed a drag is not a pan: the press is the place, the drag the way to face
-        if ((this.armed === 'defend' || this.armed === 'ambush') && this.selected.size && down.button !== 2) { gesture = 'face'; this.faceDrag = { at: this.s2w(down.x, down.y), to: this.s2w(e.clientX, e.clientY) }; }
+        else if ((this.armed === 'defend' || this.armed === 'ambush') && this.selected.size && down.button !== 2) { gesture = 'face'; this.faceDrag = { at: this.s2w(down.x, down.y), to: this.s2w(e.clientX, e.clientY) }; }
         else gesture = this.losTool && down.type !== 'mouse' && this.selected.size === 1 ? 'ruler' : 'pan';
       }
       if (gesture === 'face' && this.faceDrag) this.faceDrag.to = this.s2w(e.clientX, e.clientY);
+      if (gesture === 'deploy' && this.dragUnit) {
+        const w = this.s2w(e.clientX, e.clientY), d = this.dragUnit;
+        d.x = w[0]; d.y = w[1]; d.check = this.game.deployCheck(this.side, d.u.id, w[0], w[1]);
+      }
       if (gesture === 'pan') { this.cam.x -= dx / this.cam.zoom; this.cam.y -= dy / this.cam.zoom; this.fly = null; }
     });
     const up = (e) => {
       const p = P.get(e.pointerId); P.delete(e.pointerId); clearTimeout(lp);
       if (!p) return;
       if (gesture === 'pinch') { if (!P.size) gesture = 'none'; return; }
+      if (gesture === 'deploy') {
+        const d = this.dragUnit; this.dragUnit = null; gesture = 'none';
+        if (d && e.type === 'pointerup' && this.deploying) {
+          const r = this.game.deploy(this.side, d.u.id, d.x, d.y);
+          if (!r.ok) this.hud.hint(`${d.u.id}: ${r.why}`, 2200);
+          this.visAt = null; this.ui(r.ok ? 'order' : 'deny'); this.hud.update();
+        }
+        return;
+      }
       if (gesture === 'face') {
         const f = this.faceDrag; this.faceDrag = null; gesture = 'none';
         if (f && e.type === 'pointerup' && this.armed) this.issue(this.armed, f.at[0], f.at[1], null, this.faceTo(f));
@@ -303,7 +358,8 @@ class App {
     window.addEventListener('keydown', (e) => {
       if (this.screen !== 'battle' || e.metaKey || e.ctrlKey) return;
       this.keys.add(e.code);
-      if (e.code === 'Space') { e.preventDefault(); this.setSpeed(0); }
+      if (e.code === 'Enter' && this.deploying) { e.preventDefault(); this.finishDeploy(); }
+      else if (e.code === 'Space') { e.preventDefault(); this.setSpeed(0); }
       else if (e.code === 'Digit1') this.setSpeed(1); else if (e.code === 'Digit2') this.setSpeed(2); else if (e.code === 'Digit3' || e.code === 'Digit4') this.setSpeed(4);
       else if (ORDER_KEYS[e.code] && !e.repeat && (this.selected.size || e.code === 'KeyG')) this.arm(ORDER_KEYS[e.code]);
       else if (FORM_KEYS[e.code] && !e.repeat && this.selected.size) this.setForm(FORM_KEYS[e.code]);
@@ -377,7 +433,7 @@ class App {
     this.cam.zoom = clamp(this.cam.zoom, this.minZoom(), 30);
     this.cam.x = clamp(this.cam.x, -60, g.map.w + 60); this.cam.y = clamp(this.cam.y, -60, g.map.h + 60);
     // sim
-    const running = (battle || lobby) && !this.paused && !g.over, speed = lobby ? 2 : this.speed;
+    const running = (battle || lobby) && !this.paused && !g.over && !(battle && this.deploying), speed = lobby ? 2 : this.speed;
     if (running) {
       this.acc += dtReal * speed;
       const t0 = performance.now(); let n = 0;

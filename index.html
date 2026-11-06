@@ -56,6 +56,11 @@
       <button id="btn-arty" title="Call a fire mission on a point (G)">Artillery <b id="arty-n">0</b></button>
     </div>
   </div>
+  <div id="deploy" class="hidden" role="region" aria-label="Deployment">
+    <div><b>Deploy your force.</b> Drag a unit to where it should start, or tap a unit and then the place. You may use the ground inside the marked zone. Selecting one unit shows what it can see from there.</div>
+    <button id="deploy-reset" title="Put every unit back where it started">Standard positions</button>
+    <button id="deploy-go" class="primary" title="Begin the battle (Enter)">Start the battle</button>
+  </div>
   <div id="hint"></div>
   <div id="roster" role="tooltip"></div>
 </div>
@@ -106,7 +111,7 @@
     <div class="how">
       <b>How to play.</b> Tap a unit or its card, then tap the ground and pick an order. Drag to pan, pinch or scroll to zoom. Enemy units appear only while your men can see them. Fire pins teams down; pinned teams will not advance; broken teams run. Buildings and hedges are cover until they are blown apart. Rifle squads and commandos throw their frag grenades on their own at close range, and carry smoke grenades for the Smoke order.
     </div>
-    <div class="actions"><button id="start" class="primary">Start the battle</button></div>
+    <div class="actions"><button id="start" class="primary">Deploy your force</button></div>
     <p id="lobby-note" class="note"></p>
   </div>
 </section>
