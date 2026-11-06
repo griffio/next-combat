@@ -28,14 +28,23 @@ key). Without the server, or with the Recruit commander, the game plays against 
   crawl, prone all the way, hard to see and to hit, no firing), Rush, Defend, Ambush, Fire, Smoke. Right-click is Move, or
   Fire on an enemy. Keys: M N R D A F H S, G artillery, Space pause, 1 2 3 speed,
   Tab next unit, C relief, L sight ruler.
+- Artillery (G) is off the map: a mission is six shells on any point, the first 25 s after the call. If one of your
+  units can see the place, ranging shells are corrected and the rest fall on target; the spot is then registered, and a
+  later mission on it arrives in 15 s. If nobody can see it, the whole mission falls at once and may be 50 m or more off.
+- The mortar team (M1) carries 18 HE and 6 smoke rounds and reaches 60 to 650 m without needing to see the target
+  itself. Fire is a mission of six HE rounds, Smoke a mission of three smoke rounds. It must stand still (8 s to set
+  up after moving) and cannot fire from inside a building. Its accuracy depends on observation: the first round is
+  off by about 15 m at 300 m if the crew sees the target, 27 m if another of your units does, 55 m if nobody does;
+  every round one of your units sees land is corrected, and once it is ranged in it fires for effect within a few
+  metres and remembers the spot until it moves. The circle on the map is how far off the rounds are likely to fall.
 - Rifle teams carry six frag grenades and two smoke grenades. Frags are thrown without orders at enemies within
   32 m (in buildings, flat on the ground, bunched, or very close). Smoke (S, or the Smoke order) is thrown up to 35 m:
   the cloud lasts about 50 seconds and neither side sees or shoots well through it.
 - Drag to pan, scroll or pinch to zoom, long-press to add a unit to the selection.
 - The whole map is always visible; enemy units only while your men can see them. Selecting one unit shades the
   ground it cannot see.
-- The attacker wins with all three flags, or two when the 20-minute clock runs out. Either side loses when 70% of
-  its units are broken or gone.
+- The attacker wins with all three flags, or two when the 20-minute clock runs out. Either side loses when two thirds
+  of its units are broken or gone.
 - Enemy radio is intercepted 40 seconds late with words missing. The debrief shows what the enemy commander was
   actually thinking.
 

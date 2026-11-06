@@ -52,12 +52,15 @@ export class Hud {
       const o = u.order, where = u.path ? ' → ' + g.nearestLandmark(o.x, o.y).name : o.type === 'fire' ? ' on ' + g.nearestLandmark(o.fx, o.fy).name : '';
       const ord = (o.type === 'defend' && o.ambush ? 'ambush' : o.type) + where;
       const men = u.kind === 'tank' ? (u.alive ? `HULL ${Math.round(100 * u.hp / TANK.hp)}%${u.immob ? ' · TRACK' : ''}` : '') : u.men.map(m => m.state === OK ? '●' : '<s>●</s>').join('');
-      const st = !u.alive ? 'lost' : u.kind === 'tank' ? ord : u.state === 'steady' ? ord : `${u.state} · ${ord}`;
-      const key = [u.alive, app.selected.has(u.uid), men, Math.round(u.morale / 4), Math.round((u.suppAvg || 0) / 5), st, u.rockets, u.frags, u.smokes].join('|');
+      const ms = u.mission, MS = { ranging: 'ranging', blind: 'unobserved', ffe: 'fire for effect' };
+      const task = ms ? `${MS[ms.state]} ±${Math.round(ms.sigma)} m → ${g.nearestLandmark(ms.x, ms.y).name}` : u.kind === 'mortar' && g.t < u.readyAt && !u.path ? 'setting up' : ord;
+      const st = !u.alive ? 'lost' : u.kind === 'tank' ? ord : u.state === 'steady' ? task : `${u.state} · ${task}`;
+      const key = [u.alive, app.selected.has(u.uid), men, Math.round(u.morale / 4), Math.round((u.suppAvg || 0) / 5), st, u.rockets, u.frags, u.smokes, u.he, u.smk].join('|');
       if (key === c.key) continue; c.key = key;
       c.el.className = 'card' + (app.selected.has(u.uid) ? ' sel' : '') + (u.alive ? '' : ' gone');
       c.men.innerHTML = men + (u.kind === 'rocket' && u.alive ? ` <span style="color:var(--amber)">${u.rockets}⟫</span>` : '')
-        + (u.kind === 'rifle' && u.alive ? ` <span class="gren" title="frag grenades · smoke grenades">F${u.frags} S${u.smokes}</span>` : '');
+        + (u.kind === 'rifle' && u.alive ? ` <span class="gren" title="frag grenades · smoke grenades">F${u.frags} S${u.smokes}</span>` : '')
+        + (u.kind === 'mortar' && u.alive ? ` <span class="gren" title="HE rounds · smoke rounds">HE${u.he} S${u.smk}</span>` : '');
       c.bar.style.width = (u.kind === 'tank' ? 100 * u.hp / TANK.hp : u.morale) + '%'; c.bar.style.background = u.kind === 'tank' ? 'var(--blue)' : u.morale < 35 ? 'var(--red)' : u.morale < 60 ? 'var(--amber)' : 'var(--ok)';
       c.supp.style.width = (u.suppAvg || 0) + '%';
       c.st.className = 'st ' + (u.alive ? u.state : ''); c.st.textContent = st;

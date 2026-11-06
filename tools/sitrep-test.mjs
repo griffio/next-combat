@@ -213,5 +213,96 @@ const ok = (cond, what) => { if (!cond) { failed++; console.log('FAIL', what); }
   console.log('sneak: ok');
 }
 
+// 8: the mortar
+{
+  const { watch } = await import('../src/sim/mortar.js'), { W } = await import('../src/sim/data.js'), M = RULES.mortar;
+  const run = (g, secs, each) => { const n = Math.round(secs / RULES.dt); for (let i = 0; i < n; i++) { g.step(); if (each) each(); g.events.length = 0; } };
+  // a place in the mortar's reach that the crew can see, and one that nobody on its side can
+  const find = (g, u, want) => { for (let r = 150; r <= 600; r += 30) for (let a = 0; a < 6.28; a += 0.2) { const x = u.x + Math.cos(a) * r, y = u.y + Math.sin(a) * r; if (x > 20 && y > 20 && x < 980 && y < 980 && watch(g, u.side, x, y, u) === want) return [x, y]; } return null; };
+  const mission = (g, u, x, y) => { const hits = [], states = [], launches = [];
+    run(g, 200, () => { for (const e of g.events) { if (e.type === 'explosion' && e.w === 'mortar') { hits.push(Math.hypot(e.x - x, e.y - y)); states.push(u.mission ? u.mission.state : 'done'); } if (e.type === 'launch' && e.w === 'mortar') launches.push(g.t); } if (!u.mission && hits.length) return; });
+    return { hits, states, launches }; };
+  const g = new Game({ seed: 11, blueRole: 'defend' }), u = g.unit(0, 'M1');
+  ok(u && u.he === 18 && u.smk === 6 && u.bld < 0 && g.unit(1, 'M1') && g.units.filter(q => q.side === 0).length === 9 && g.units.filter(q => q.side === 1).length === 11, 'each side has a mortar team with 18 HE and 6 smoke rounds');
+  ok(!g.order(0, 'M1', { type: 'fire', x: u.x + 20, y: u.y }).ok && !g.order(0, 'M1', { type: 'fire', x: u.x + 500, y: u.y + 480 }).ok && u.refused && /range/.test(u.refused.why) && !u.mission, 'refuses targets under its minimum and over its maximum range');
+  // seen by the crew: a small first error, corrected round by round to fire for effect, and the spot registered
+  const seenAt = find(g, u, 'direct'), blindAt = find(g, u, 'blind');
+  ok(seenAt && blindAt, 'the test found a seen and an unseen target');
+  const d1 = Math.hypot(seenAt[0] - u.x, seenAt[1] - u.y);
+  ok(g.order(0, 'M1', { type: 'fire', x: seenAt[0], y: seenAt[1] }).ok && u.mission.see === 'direct' && Math.abs(u.mission.sigma - (M.aim.direct[0] + M.aim.direct[1] * d1)) < 1e-6 && u.mission.state === 'ranging', 'a seen target: small aiming error, ranging');
+  const s0 = u.mission.sigma, a = mission(g, u, seenAt[0], seenAt[1]);
+  ok(a.hits.length === M.rounds && u.he === 18 - M.rounds && !u.mission && u.order.type === 'hold', `the mission is ${M.rounds} rounds, then the team holds`);
+  ok(a.states.includes('ffe') && u.reg.length === 1, `it ranged in and registered the spot (${a.states.join(' ')})`);
+  ok(a.launches[1] - a.launches[0] >= M.flight[0] + d1 / M.flight[1] + M.adjust - 0.2, 'a ranging round is watched down before the next is fired');
+  const last = a.launches.length - 1; ok(a.launches[last] - a.launches[last - 1] < M.gap + 0.3, 'firing for effect it keeps up its rate');
+  // the same place again, seen or not: registered, so it fires for effect from the first round
+  ok(g.order(0, 'M1', { type: 'fire', x: seenAt[0] + 10, y: seenAt[1] }).ok && u.mission.registered && u.mission.state === 'ffe' && u.mission.sigma < s0 && u.mission.sigma <= M.ranged, 'a registered spot: fire for effect at once');
+  const b = mission(g, u, seenAt[0] + 10, seenAt[1]);
+  // nobody sees it: a large error that no round corrects
+  const d2 = Math.hypot(blindAt[0] - u.x, blindAt[1] - u.y);
+  ok(g.order(0, 'M1', { type: 'fire', x: blindAt[0], y: blindAt[1] }).ok && u.mission.see === 'blind' && Math.abs(u.mission.sigma - (M.aim.blind[0] + M.aim.blind[1] * d2)) < 1e-6, 'an unseen target: a large aiming error');
+  run(g, 100);      // (a stray round of this one may still fall where someone sees it, and be corrected: that is the rule working)
+  // with truly no eyes anywhere (everyone else out of the fight, the crew wrapped in smoke) no round corrects anything
+  const g5 = new Game({ seed: 11, blueRole: 'defend' }), z = g5.unit(0, 'M1');
+  for (const m of g5.men) if (m.side === 0 && m.unit !== z) m.state = 1;
+  g5.checkEnd = () => {};      // (a side with one team left has lost: keep the match running for the test)
+  g5.smokes.push({ x: z.x, y: z.y, r: 40, R: 40, k: 1, t0: 0, until: 1e9 });
+  ok(g5.order(0, 'M1', { type: 'fire', x: z.x + 60, y: z.y + 300 }).ok && z.mission.see === 'blind', 'no eyes: blind');
+  const mb = z.mission, sb = mb.sigma; run(g5, 80);
+  ok(mb.fired === M.rounds && mb.sigma === sb && mb.state === 'blind' && z.reg.length === 0 && !z.mission, `unobserved rounds correct nothing (still ±${mb.sigma.toFixed(0)} m, ${mb.state}, ${mb.fired} fired)`);
+  // over many missions: registered fire lands far closer than blind fire (the dice are seeded, so this is exact)
+  const mean = (v) => v.reduce((q, w) => q + w, 0) / v.length;
+  ok(mean(b.hits) < 14, `registered rounds land ${mean(b.hits).toFixed(1)} m off on average`);
+  // moving loses the registrations and it must set up again before it fires
+  const g2 = new Game({ seed: 11, blueRole: 'defend' }), v = g2.unit(0, 'M1'); v.reg.push({ x: 1, y: 1 });
+  ok(g2.order(0, 'M1', { type: 'move', x: v.x + 20, y: v.y - 6 }).ok, 'mortar moves'); run(g2, 30);
+  ok(!v.path && v.reg.length === 0, 'arrived; registrations gone');
+  const t0 = g2.t; let first = -1; const tgt = find(g2, v, 'direct') || [v.x, v.y - 200];
+  g2.order(0, 'M1', { type: 'hold' }); g2.order(0, 'M1', { type: 'move', x: v.x + 12, y: v.y }); run(g2, 12); const stopped = g2.t;
+  ok(g2.order(0, 'M1', { type: 'fire', x: tgt[0], y: tgt[1] }).ok, 'fire mission after a move'); run(g2, 20, () => { for (const e of g2.events) if (e.type === 'launch' && e.w === 'mortar' && first < 0) first = g2.t; });
+  ok(first > 0 && first - stopped > 1 && first >= v.readyAt - 0.1, `it sets up before the first round (${(first - stopped).toFixed(1)} s after the order)`); void t0;
+  // smoke by tube: rounds used, big clouds; and a broken or building-bound mortar does not fire
+  const g3 = new Game({ seed: 11, blueRole: 'defend' }), q = g3.unit(0, 'M1'), sp = find(g3, q, 'direct');
+  ok(g3.throwSmoke(0, 'M1', sp[0], sp[1]).ok && q.mission.kind === 'smoke', 'smoke mission'); run(g3, 60);
+  ok(q.smk === 6 - M.smokeRounds && g3.smokes.length >= 1 && g3.smokes.every(c => c.R === M.smokeR) && q.he === 18, `smoke rounds fired, ${g3.smokes.length} clouds of ${M.smokeR} m`);
+  // the commander: fire and smoke orders reach the mortar, and the sitrep says what it is doing
+  const g4 = new Game({ seed: 11, blueRole: 'attack' }), ctx = { units: ['M1'], landmarks: landmarks(), contacts: [], w: 1000, h: 1000 };
+  const { applyOrders } = await import('../src/ai/orders.js');
+  const res = applyOrders(g4, 0, validateOrders({ intent: '', radio: '', notes: '', nextReviewIn: 20, artillery: '', orders: [{ unit: 'M1', order: 'fire', at: 'Mid Hedge', face: '' }] }, ctx));
+  const sr = buildSitrep(g4, 0, {}).units.find(x => x.id === 'M1');
+  ok(res[0].ok && sr.he === 18 && sr.smoke === 6 && sr.mission && sr.mission.on.startsWith('Mid Hedge') && sr.mission.expectedError > 5 && /mortar/i.test(briefing('attack')), 'the commander can use the mortar and sees its mission');
+  ok(W.mortar.min === 60 && W.mortar.range === 650, 'range as documented');
+  console.log('mortar: ok');
+}
+
+// 9: the off-map artillery ranges in by observation, as the mortar does
+{
+  const { watch } = await import('../src/sim/mortar.js'), A = RULES.arty;
+  const run = (g, secs, each) => { const n = Math.round(secs / RULES.dt); for (let i = 0; i < n; i++) { g.step(); if (each) each(); g.events.length = 0; } };
+  const find = (g, side, blind) => { for (let r = 80; r <= 420; r += 25) for (let a = 0; a < 6.28; a += 0.15) { const x = 500 + Math.cos(a) * r, y = 520 + Math.sin(a) * r; if (g.units.some(u => u.side === side && Math.hypot(u.x - x, u.y - y) < 110)) continue; if ((watch(g, side, x, y) === 'blind') === blind) return [x, y]; } return null; };
+  const shoot = (g, p) => { const times = [], t0 = g.t; run(g, 80, () => { for (const e of g.events) if (e.type === 'explosion' && e.w === 'artillery') times.push(g.t - t0); }); return times; };
+  // seen: ranging shells one at a time, then the rest together; the spot is registered
+  const g = new Game({ seed: 4, blueRole: 'defend' }), seenAt = find(g, 0, false), blindAt = find(g, 0, true);
+  ok(seenAt && blindAt, 'the test found a seen and an unseen target');
+  ok(g.callArtillery(0, seenAt[0], seenAt[1]).ok && g.missions[0].see === 'observed' && g.missions[0].state === 'ranging' && g.missions[0].sigma === A.aim.observed, 'a seen target: ranging, the smaller aiming error');
+  const ms = g.missions[0], ta = shoot(g, seenAt);
+  ok(ta.length === A.shells && Math.abs(ta[0] - A.delay) < 0.2 && ta[1] - ta[0] >= A.adjust - 0.2, `six shells, the first at ${A.delay} s, the next only after it was watched down (${(ta[1] - ta[0]).toFixed(1)} s later)`);
+  ok(ms.state === 'ffe' && ms.sigma <= A.ranged && g.sides[0].arty.reg.length === 1 && ta[5] - ta[4] < A.gap * 1.4, 'ranged in: the rest fall together and the spot is registered');
+  // the same place again: registered, so quicker and on target from the first shell
+  g.t += 0; g.sides[0].arty.readyAt = 0;
+  ok(g.callArtillery(0, seenAt[0] + 15, seenAt[1]).ok && g.missions[0].registered && g.missions[0].state === 'ffe' && g.missions[0].sigma < A.ranged, 'a registered spot: fire for effect at once');
+  const tb = shoot(g, seenAt); ok(Math.abs(tb[0] - A.regDelay) < 0.2 && tb[5] - tb[0] < A.shells * A.gap * 1.4, `and it arrives in ${A.regDelay} s`);
+  // unseen: the whole mission at once, with the large error, nothing registered
+  g.sides[0].arty.readyAt = 0;
+  ok(g.callArtillery(0, blindAt[0], blindAt[1]).ok && g.missions[0].see === 'blind' && g.missions[0].state === 'blind' && g.missions[0].sigma === A.aim.blind, 'an unseen target: the large aiming error, no ranging');
+  const tc = shoot(g, blindAt); ok(tc.length === A.shells && tc[5] - tc[0] < A.shells * A.gap * 1.4 && g.sides[0].arty.reg.length === 1, 'it falls all at once and registers nothing');
+  // the sitrep tells the commander what its artillery is doing and what it has registered
+  g.sides[0].arty.readyAt = 0; g.sides[0].arty.left = 1;      // (the defender's three missions are spent)
+  ok(g.callArtillery(0, seenAt[0], seenAt[1] + 200).ok, 'a fourth mission for the test');
+  const sa = buildSitrep(g, 0, {}).artillery;
+  ok(sa.incoming.length === 1 && typeof sa.incoming[0].expectedError === 'number' && sa.incoming[0].state && sa.registered && sa.registered.length === 1 && /ranging shells/.test(briefing('defend')), 'the sitrep and the briefing carry the artillery\'s state');
+  console.log('artillery: ok');
+}
+
 console.log(failed ? `${failed} FAILED` : 'PASS');
 process.exit(failed ? 1 : 0);

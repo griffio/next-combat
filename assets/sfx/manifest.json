@@ -88,6 +88,21 @@
     }
    ]
   },
+  "mortar_fire": {
+   "cat": "gun",
+   "takes": [
+    {
+     "file": "mortar_fire_a.mp3",
+     "dur": 1.2,
+     "src": "elevenlabs"
+    },
+    {
+     "file": "mortar_fire_b.mp3",
+     "dur": 1.2,
+     "src": "elevenlabs"
+    }
+   ]
+  },
   "explosion_small": {
    "cat": "explosion",
    "takes": [

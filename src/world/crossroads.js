@@ -85,17 +85,17 @@ const LANDMARKS = [
   { name: 'Gully', x: 408, y: 780, kind: 'field' }, { name: 'South Barn', x: 646, y: 712, kind: 'village' }, { name: 'South Road', x: 500, y: 930, kind: 'road' },
 ];
 // The flags, with what the scripted commander needs: where defenders stand, where a base of fire sees it from, where an
-// assault forms up, where the attacker's tank stands off (tank), where the defender's waits out of sight (dtank).
+// assault forms up, where the attacker's tank stands off (tank), where the defender's waits out of sight (dtank), where the attacker's mortar sets up in dead ground (mortar).
 const FLAGS = [
-  { id: 'A', name: 'Farm', x: 250, y: 424, def: [[238, 404], [274, 428], [258, 456]], over: ['Hill 112', 'Mid Hedge'], stage: ['West Wood', 'Mid Hedge'], tank: [300, 650], dtank: [306, 370] },
-  { id: 'B', name: 'Church', x: 508, y: 470, def: [[548, 446], [478, 452], [476, 506]], over: ['Knoll', 'Mid Hedge'], stage: ['Village South', 'Mid Hedge'], tank: [500, 730], dtank: [548, 410] },
-  { id: 'C', name: 'Orchard Hill', x: 762, y: 384, def: [[750, 368], [780, 394], [770, 420]], over: ['Knoll', 'East Fields'], stage: ['East Fields'], tank: [675, 625], dtank: [734, 338] },
+  { id: 'A', name: 'Farm', x: 250, y: 424, def: [[238, 404], [274, 428], [258, 456]], over: ['Hill 112', 'Mid Hedge'], stage: ['West Wood', 'Mid Hedge'], tank: [300, 650], dtank: [306, 370], mortar: [410, 792] },
+  { id: 'B', name: 'Church', x: 508, y: 470, def: [[548, 446], [478, 452], [476, 506]], over: ['Knoll', 'Mid Hedge'], stage: ['Village South', 'Mid Hedge'], tank: [500, 730], dtank: [548, 410], mortar: [410, 792] },
+  { id: 'C', name: 'Orchard Hill', x: 762, y: 384, def: [[750, 368], [780, 394], [770, 420]], over: ['Knoll', 'East Fields'], stage: ['East Fields'], tank: [675, 625], dtank: [734, 338], mortar: [652, 752] },
 ];
 // Starting positions by role: unit id -> [x, y, facing]. Attackers come on along the south edge.
 const N = -Math.PI / 2, S = Math.PI / 2;
 const SPAWNS = {
-  attack: { R1: [300, 952, N], R2: [410, 958, N], R3: [585, 956, N], R4: [700, 950, N], R5: [240, 946, N], R6: [640, 960, N], S1: [352, 940, N], K1: [470, 955, N], K2: [540, 955, N], T1: [500, 968, N] },
-  defend: { R1: [238, 404, S], R2: [548, 446, S], R3: [750, 368, S], R4: [526, 404, S], S1: [780, 394, S], K1: [476, 584, S], K2: [362, 470, S], T1: [548, 410, S] },
+  attack: { R1: [300, 952, N], R2: [410, 958, N], R3: [585, 956, N], R4: [700, 950, N], R5: [240, 946, N], R6: [640, 960, N], S1: [352, 940, N], K1: [470, 955, N], K2: [540, 955, N], M1: [446, 972, N], T1: [500, 968, N] },
+  defend: { R1: [238, 404, S], R2: [548, 446, S], R3: [750, 368, S], R4: [526, 404, S], S1: [780, 394, S], K1: [476, 584, S], K2: [362, 470, S], M1: [452, 386, S], T1: [548, 410, S] },
 };
 
 function buildCrossroads(seed) {

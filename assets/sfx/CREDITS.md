@@ -4,7 +4,7 @@ Written by `tools/gen_sfx.mjs` with `manifest.json`; run the tool again rather t
 
 ## Generated with ElevenLabs
 
-37 of the 38 clips in this folder were generated with the **ElevenLabs** Sound Effects API (text to sound effects, https://elevenlabs.io) on a **free-tier** account. The free tier requires attribution and allows **non-commercial use only**: credit "Sound effects generated with ElevenLabs (elevenlabs.io)" wherever the game is shown, and move to a paid plan (and generate again under it, or check its licence terms) before any commercial release. The prompts are in `tools/gen_sfx.mjs`.
+39 of the 40 clips in this folder were generated with the **ElevenLabs** Sound Effects API (text to sound effects, https://elevenlabs.io) on a **free-tier** account. The free tier requires attribution and allows **non-commercial use only**: credit "Sound effects generated with ElevenLabs (elevenlabs.io)" wherever the game is shown, and move to a paid plan (and generate again under it, or check its licence terms) before any commercial release. The prompts are in `tools/gen_sfx.mjs`.
 
 | file | sound | seconds |
 |---|---|---|
@@ -19,6 +19,8 @@ Written by `tools/gen_sfx.mjs` with `manifest.json`; run the tool again rather t
 | rocket_launch_b.mp3 | rocket_launch | 1.76 |
 | tank_cannon_a.mp3 | tank_cannon | 1.79 |
 | tank_cannon_b.mp3 | tank_cannon | 2.48 |
+| mortar_fire_a.mp3 | mortar_fire | 1.20 |
+| mortar_fire_b.mp3 | mortar_fire | 1.20 |
 | explosion_small_a.mp3 | explosion_small | 1.76 |
 | explosion_small_b.mp3 | explosion_small | 1.76 |
 | explosion_medium_a.mp3 | explosion_medium | 2.48 |

@@ -9,6 +9,7 @@ import { UNITS, TANK, OOB, RULES, STANCE_H, STANCE_EYE, STANCE_SPOT, STAND, CROU
 import { stepCombat, stepShells, stepArtillery, callArtillery, throwSmoke, stepSmoke } from './combat.js';
 import { stepMorale } from './morale.js';
 import { stepTank, tankOrder } from './vehicles.js';
+import { mortarMission, stepMortar, stepRounds } from './mortar.js';
 
 const GOLD = 2.39996;
 const num = (v) => typeof v === 'number' && Number.isFinite(v);      // null, '' and undefined are not coordinates (+null is 0)
@@ -25,12 +26,13 @@ export class Game {
     this.t = 0; this.tickN = 0; this.over = null;
     const redRole = blueRole === 'attack' ? 'defend' : 'attack';
     const A = RULES.arty;
-    this.sides = [blueRole, redRole].map((role, id) => ({ id, name: id ? 'Red' : 'Blue', role, arty: { left: A[role], readyAt: 0 }, lost: 0, kills: 0 }));
+    this.sides = [blueRole, redRole].map((role, id) => ({ id, name: id ? 'Red' : 'Blue', role, arty: { left: A[role], readyAt: 0, reg: [] }, lost: 0, kills: 0 }));      // reg: the spots its artillery has ranged in on
     this.attacker = blueRole === 'attack' ? 0 : 1; this.defender = 1 - this.attacker;
     this.flags = this.map.flags.map(f => ({ ...f, r: RULES.flag.r, owner: this.defender, prog: 0, capBy: -1 }));
     this.buildings = this.map.buildings;
     this.units = []; this.men = [];
     this.shells = []; this.missions = []; this.fires = [];
+    this.rounds = [];                 // mortar rounds in the air: {t (when it lands), x, y, kind, side, by}
     this.smokes = this.T.smokes;      // smoke clouds: the terrain's line of sight reads the same list
     this.events = [];    // transient, for sound and effects: the page drains it every frame
     this.log = [];       // the match's history: {t, side (who knows it, -1 both), type, text, x, y}
@@ -48,6 +50,7 @@ export class Game {
       morale: 100, state: 'steady', mstate: 'steady', pinned: false, suppAvg: 0, threat: null, hitAt: -99, firedAt: -99,
       order: { type: 'hold', x, y, fx: null, fy: null, ambush: false, t: 0 }, path: null, pathI: 0, moving: false, haltUntil: 0, nextHalt: 0, settled: false,
       bld: -1, visT: -1, lastSeen: null, refused: null, fleeing: false, fleeAt: -99, sprung: false, rockets: spec.rockets || 0, frags: spec.frags || 0, smokes: spec.smokes || 0, grenT: 0, low: false,
+      he: spec.he || 0, smk: spec.smk || 0, mission: null, readyAt: 0, reg: [],      // the mortar: rounds, its fire mission, when it is set up, the spots it has ranged
     };
     if (kind === 'tank') Object.assign(u, { dir: facing, pdir: facing, tdir: facing, ptdir: facing, speed: 0, hp: TANK.hp, immob: false, cdMain: 2, cdCoax: 1, target: null, aimT: 0, shockT: -99, firedT: -99, wreck: false, recoil: 0 });
     this.units.push(u);
@@ -106,6 +109,7 @@ export class Game {
     if (u.state === 'broken') return refuse('broken: takes no orders until it rallies');
     const x = clamp(num(o.x) ? o.x : u.x, 4, this.map.w - 4), y = clamp(num(o.y) ? o.y : u.y, 4, this.map.h - 4), face = num(o.fx) && num(o.fy);
     const ord = { type: o.type, x, y, fx: face ? o.fx : null, fy: face ? o.fy : null, ambush: !!o.ambush && o.type === 'defend', t: this.t };
+    if (u.kind === 'mortar' && ord.type === 'fire') { const r = mortarMission(this, u, 'he', x, y); return r.ok ? r : refuse(r.why); }      // a fire mission
     if (ord.type === 'fire') { ord.fx = x; ord.fy = y; ord.x = u.x; ord.y = u.y; ord.until = this.t + 45; }
     if (u.kind === 'tank') return tankOrder(this, u, ord, refuse);
     const goes = (ord.type === 'move' || ord.type === 'sneak' || ord.type === 'rush' || ord.type === 'defend') && dist(u.x, u.y, x, y) > 6;   // told to go where it already is: it stays
@@ -121,7 +125,7 @@ export class Game {
       u.path = null;
       if (ord.type !== 'fire') { u.settled = false; ord.x = u.x; ord.y = u.y; if (ord.type !== 'defend') ord.type = 'hold'; }
     }
-    u.order = ord; u.refused = null; u.sprung = false; u.fleeing = false; u.low = o.type === 'sneak';
+    u.order = ord; u.refused = null; u.sprung = false; u.fleeing = false; u.low = o.type === 'sneak'; u.mission = null;
     if (!u.path && !u.settled && ord.type !== 'fire') this.settle(u);
     return { ok: true };
   }
@@ -220,6 +224,8 @@ export class Game {
       cx += m.x; cy += m.y;
     }
     if (!u.path) { u.x = cx / fit.length; u.y = cy / fit.length; }
+    // a mortar that moves must be set up again where it stops, and has lost what it had ranged
+    if (u.kind === 'mortar' && u.moving) { u.readyAt = this.t + RULES.mortar.setup; if (u.reg.length) u.reg = []; }
   }
   arrive(u) {
     u.moving = false; u.settled = false;
@@ -339,11 +345,12 @@ export class Game {
     for (const u of this.units) { u.px = u.x; u.py = u.y; if (u.kind === 'tank') { u.pdir = u.dir; u.ptdir = u.tdir; } }
     // neither side always acts first: the order of the units flips every tick
     const us = this.units, n = us.length, fwd = (this.tickN & 1) === 0;
-    for (let i = 0; i < n; i++) { const u = us[fwd ? i : n - 1 - i]; if (!u.alive) continue; if (u.kind === 'tank') stepTank(this, u, dt); else this.stepUnit(u, dt); }
+    for (let i = 0; i < n; i++) { const u = us[fwd ? i : n - 1 - i]; if (!u.alive) continue; if (u.kind === 'tank') stepTank(this, u, dt); else { this.stepUnit(u, dt); if (u.mission && u.alive) stepMortar(this, u); } }
     if (this.tickN % SPOT_EVERY === 0) this.stepSpotting();
     stepCombat(this, dt, fwd);
     stepShells(this, dt);
     stepArtillery(this, dt);
+    stepRounds(this);
     stepSmoke(this, dt);
     if (this.tickN % MORALE_EVERY === 0) stepMorale(this, MORALE_EVERY * dt);
     this.stepFlags(dt);

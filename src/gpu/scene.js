@@ -252,8 +252,9 @@ export class Scene {
       const st = this.st(s), G = RULES.grenade;
       if (dt <= 0) continue;
       st.a += dt;
-      while (st.a > 0.09) {
-        st.a -= 0.09;
+      const every = 0.09 * Math.min(1.5, 81 / (s.r * s.r + 1));      // a bigger cloud takes more puffs to fill
+      while (st.a > every) {
+        st.a -= every;
         const a = rnd() * 6.283, r = Math.sqrt(rnd()) * s.r * 0.85;
         fx.P(K.SMOKE, s.x + Math.cos(a) * r, s.y + Math.sin(a) * r, G.wind[0] + sym() * 0.4, G.wind[1] + sym() * 0.4, 5 + rnd() * 3, s.r * 0.42, 0.25,
           [0.88, 0.88, 0.86, 0.55 * s.k / G.smokeK], false, rnd() * 6.283, 0, 0);

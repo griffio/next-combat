@@ -86,13 +86,13 @@ class App {
   }
   centreOn(u) { this.fly = { x: u.x, y: u.y }; }
   // the selected teams that still have a smoke grenade
-  smokers() { return [...this.selected].map(uid => this.game.units[uid]).filter(u => u.alive && u.smokes > 0); }
+  smokers() { return [...this.selected].map(uid => this.game.units[uid]).filter(u => u.alive && (u.smokes > 0 || (u.kind === 'mortar' && u.smk > 0))); }
   arm(kind) {
     if (kind === 'hold') { this.issue('hold'); return; }
-    if (kind === 'smoke' && !this.smokers().length) { this.hud.feed('No smoke grenades in the selection (rifle teams carry them)', 'warn'); this.ui('deny'); return; }
+    if (kind === 'smoke' && !this.smokers().length) { this.hud.feed('No smoke in the selection (rifle teams carry grenades, the mortar has rounds)', 'warn'); this.ui('deny'); return; }
     if (kind === 'arty' && this.game.sides[this.side].arty.left <= 0) return;
     this.armed = this.armed === kind ? null : kind;
-    this.hud.hint(this.armed === 'arty' ? 'Tap the map to call the fire mission (lands in 25 s, scatters about 30 m)' : this.armed === 'smoke' ? 'Tap where the smoke should go (a rifle team throws it up to 35 m)' : this.armed ? `Tap the map: ${this.armed}` : '');
+    this.hud.hint(this.armed === 'arty' ? 'Tap the map to call the fire mission: first shell in 25 s, on target if one of your units can see the place, wide if not' : this.armed === 'smoke' ? 'Tap where the smoke should go (a rifle team throws it up to 35 m)' : this.armed ? `Tap the map: ${this.armed}` : '');
     this.hud.update();
   }
   issue(kind, wx, wy, foe) {

@@ -67,6 +67,12 @@ export class FX {
       case 'launch': {
         const rot = Math.atan2(e.ty - e.y, e.tx - e.x), ux = Math.cos(rot), uy = Math.sin(rot);
         const sf = SIDE_FX[e.side] || SIDE_FX[0];
+        if (e.w === 'mortar') {      // the thump at the tube: a small flash and a puff of gas
+          this.P(K.FLASH, e.x, e.y, 0, 0, 0.1, 1.4, 3, [1, 0.85, 0.55, 1], true);
+          for (let i = 0; i < 5; i++) this.P(K.SMOKE, e.x + sym() * 0.4, e.y + sym() * 0.4, sym() * 1.2, sym() * 1.2 - 0.6, 1.6 + rnd() * 1.2, 0.8, 1.1, [0.7, 0.7, 0.68, 0.45], false);
+          this.light(e.x, e.y, 14, 0.8, [1, 0.8, 0.5], 0.1);
+          break;
+        }
         if (e.w === 'tank gun') {
           // big flash, smoke rolling out of the barrel, a ring of dust blown off the ground round the tank
           this.add({ kind: K.MUZZLE, x: e.x + ux * 2.2, y: e.y + uy * 2.2, vx: 0, vy: 0, life: 0.15, t: 0, size: 5.5, grow: 0, c: [1, 0.78, 0.4, 1], add: true, rot, seed: rnd(), minPx: 16 });

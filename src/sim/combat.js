@@ -2,6 +2,7 @@
 // what blasts do to buildings, hedges, trees and the tank. Hit maths is Tarawa's (range falloff x shooter x exposure).
 import { clamp, dist, normAngle } from '../util.js';
 import { F } from '../world/terrain.js';
+import { mortarMission, watch } from './mortar.js';
 import { W, RULES, TANK, STANCE_H, STANCE_EYE, STANCE_EXPOSE, STANCE_AIM, STAND, CROUCH, PRONE, OK, DOWN, DEAD } from './data.js';
 
 const S = RULES.supp, B = RULES.building, G = RULES.grenade;
@@ -156,7 +157,7 @@ export function stepCombat(g, dt, fwd) {
     const u = m.unit;
     if (m.supp > 0) m.supp = Math.max(0, m.supp - (S.decay + (m.inB || m.stance === PRONE ? S.decayCover : 0)) * dt);
     if (m.cd > 0) m.cd -= dt;
-    if (u.state === 'broken' || (m.moving && (u.order.type === 'rush' || u.fleeing || u.low))) { m.target = null; continue; }      // running or crawling: no fire
+    if (u.state === 'broken' || u.mission || (m.moving && (u.order.type === 'rush' || u.fleeing || u.low))) { m.target = null; continue; }      // running, crawling, or serving the mortar: no fire
     if (m.w === 'rocket') { stepRocket(g, m, dt); continue; }
     if ((m.pickT -= dt) <= 0) { m.pickT = 0.6; pickTarget(g, m); if (u.frags > 0 && tryFrag(g, m)) continue; }
     const tg = m.target;
@@ -209,6 +210,7 @@ function tryFrag(g, m) {
 export function throwSmoke(g, side, id, x, y) {
   const u = g.unit(side, id);
   if (!u || !u.alive) return { ok: false, why: 'no such unit' };
+  if (u.kind === 'mortar') return u.state === 'broken' ? { ok: false, why: 'broken: takes no orders until it rallies' } : mortarMission(g, u, 'smoke', x, y);      // its smoke goes by tube
   if (!(u.smokes > 0)) return { ok: false, why: 'no smoke grenades' };
   if (u.state === 'broken') return { ok: false, why: 'broken: takes no orders until it rallies' };
   if (typeof x !== 'number' || typeof y !== 'number' || !Number.isFinite(x) || !Number.isFinite(y)) return { ok: false, why: 'no place to throw it' };
@@ -221,13 +223,14 @@ export function throwSmoke(g, side, id, x, y) {
   u.smokes--;
   return { ok: true };
 }
-function addSmoke(g, x, y) { g.smokes.push({ x, y, r: 1.5, k: G.smokeK, t0: g.t, until: g.t + G.smokeLife }); g.ev({ type: 'smoke', x, y }); }
+// R: the radius the cloud grows to; life: seconds it lasts (a mortar's smoke round makes a bigger, longer cloud)
+export function addSmoke(g, x, y, R = G.smokeR, life = G.smokeLife) { g.smokes.push({ x, y, r: 1.5, R, k: G.smokeK, t0: g.t, until: g.t + life }); g.ev({ type: 'smoke', x, y, r: R }); }
 // each cloud billows out, drifts on the wind and thins away at the end
 export function stepSmoke(g, dt) {
   for (let i = g.smokes.length - 1; i >= 0; i--) {
     const s = g.smokes[i], left = s.until - g.t, k = Math.min(1, (g.t - s.t0) / G.smokeGrow);
     if (left <= 0) { g.smokes.splice(i, 1); continue; }
-    s.r = 1.5 + (G.smokeR - 1.5) * k * (2 - k);
+    s.r = 1.5 + (s.R - 1.5) * k * (2 - k);
     s.k = G.smokeK * Math.min(1, left / G.smokeFade);
     s.x += G.wind[0] * dt; s.y += G.wind[1] * dt;
   }
@@ -361,6 +364,11 @@ function destroyTank(g, tk, by) {
 // ---- artillery --------------------------------------------------------------------------------------------------
 // Off-map guns: any point on the map, no line of sight needed, a wait and a wide scatter. That makes it speculative:
 // it is aimed at where the enemy probably is.
+// what a mission on a place would start with: whether one of ours sees it, whether it is registered, the aiming error
+export function artilleryAim(g, side, x, y) {
+  const A = RULES.arty, see = watch(g, side, x, y) === 'blind' ? 'blind' : 'observed', reg = g.sides[side].arty.reg.find(r => dist(r.x, r.y, x, y) < A.reg[0]);
+  return { see, registered: !!reg, sigma: reg ? A.reg[1] + A.reg[2] * dist(reg.x, reg.y, x, y) : A.aim[see], delay: reg ? A.regDelay : A.delay };
+}
 export function callArtillery(g, side, x, y) {
   const s = g.sides[side], A = RULES.arty;
   if (typeof x !== 'number' || typeof y !== 'number' || !Number.isFinite(x) || !Number.isFinite(y)) return { ok: false, why: 'no target' };
@@ -368,29 +376,49 @@ export function callArtillery(g, side, x, y) {
   if (g.t < s.arty.readyAt) return { ok: false, why: `battery busy for another ${Math.ceil(s.arty.readyAt - g.t)} s` };
   x = clamp(x, 0, g.map.w); y = clamp(y, 0, g.map.h);
   s.arty.left--; s.arty.readyAt = g.t + A.cooldown;
-  const shells = [];
-  for (let i = 0; i < A.shells; i++) shells.push({ t: g.t + A.delay + (i / (A.shells - 1)) * A.over + g.rng.range(-0.4, 0.4), x: clamp(x + g.rng.gauss() * A.scatter, 1, g.map.w - 1), y: clamp(y + g.rng.gauss() * A.scatter, 1, g.map.h - 1), warned: false });
-  g.missions.push({ side, x, y, t0: g.t, land: g.t + A.delay, shells, told: false });
+  const { see, registered, sigma, delay } = artilleryAim(g, side, x, y), land = g.t + delay;
+  g.missions.push({ side, x, y, t0: g.t, land, next: land, left: A.shells, ranging: 0, see, registered, sigma, bx: g.rng.gauss() * sigma, by: g.rng.gauss() * sigma,
+    state: sigma <= A.ranged ? 'ffe' : see === 'blind' ? 'blind' : 'ranging', shells: [], told: false });
   g.ev({ type: 'artycall', side, x, y });
-  g.say(side, 'arty', `Fire mission called on ${g.nearestLandmark(x, y).name}, landing in ${A.delay} s`, x, y);
-  return { ok: true, lands: A.delay };
+  g.say(side, 'arty', `Fire mission called on ${g.nearestLandmark(x, y).name}: ${registered ? 'registered, ' : see === 'blind' ? 'unobserved, ' : ''}first shell in ${delay} s`, x, y);
+  return { ok: true, lands: delay, see };
 }
 export function stepArtillery(g, dt) {
   const A = RULES.arty;
   for (let i = g.missions.length - 1; i >= 0; i--) {
     const ms = g.missions[i];
+    // the next shell on its way down, in the air in time for its whistle; ranging, one at a time
+    while (ms.left > 0 && g.t >= ms.next - A.warn) {
+      ms.shells.push({ t: ms.next, ranging: ms.state === 'ranging', warned: false,
+        x: clamp(ms.x + ms.bx + g.rng.gauss() * A.disp, 1, g.map.w - 1), y: clamp(ms.y + ms.by + g.rng.gauss() * A.disp, 1, g.map.h - 1) });
+      ms.left--;
+      ms.next = ms.state === 'ranging' ? Infinity : ms.next + A.gap * g.rng.range(0.7, 1.3);      // a ranging shell is watched down before anything follows it
+    }
     for (let k = ms.shells.length - 1; k >= 0; k--) {
       const sh = ms.shells[k];
       if (!sh.warned && g.t >= sh.t - A.warn) {       // the whistle: everyone near goes flat
         sh.warned = true; g.ev({ type: 'incoming', x: sh.x, y: sh.y });
         for (const m of g.men) if (m.state === OK && !m.inB && dist(m.x, m.y, sh.x, sh.y) < A.duck) { m.supp = Math.max(m.supp, S.pinned + 6); if (!m.moving) m.stance = PRONE; }
       }
-      if (g.t >= sh.t) {
-        ms.shells.splice(k, 1);
-        if (!ms.told) { ms.told = true; g.say(-1, 'shelling', `Artillery falling on ${g.nearestLandmark(ms.x, ms.y).name}`, ms.x, ms.y); }
-        explode(g, sh.x, sh.y, W.shell, null);
+      if (g.t < sh.t) continue;
+      ms.shells.splice(k, 1);
+      if (!ms.told) { ms.told = true; g.say(-1, 'shelling', `Artillery falling on ${g.nearestLandmark(ms.x, ms.y).name}`, ms.x, ms.y); }
+      explode(g, sh.x, sh.y, W.shell, null);
+      if (!sh.ranging || ms.state !== 'ranging') continue;
+      // a ranging shell that one of ours saw fall is corrected onto the target; once the error is small the rest
+      // follow together and the spot is registered. After a few ranging shells the rest go down as they are.
+      ms.ranging++; ms.next = g.t + A.adjust;
+      if (watch(g, ms.side, sh.x, sh.y) !== 'blind') {
+        const c = A.correct * g.rng.range(0.8, 1.2);
+        ms.bx *= c; ms.by *= c; ms.sigma *= A.correct;
+        if (ms.sigma <= A.ranged) {
+          ms.state = 'ffe';
+          const reg = g.sides[ms.side].arty.reg; reg.push({ x: ms.x, y: ms.y }); if (reg.length > 6) reg.shift();
+          g.say(ms.side, 'arty', `Artillery is ranged in on ${g.nearestLandmark(ms.x, ms.y).name}: firing for effect`, ms.x, ms.y);
+        }
       }
+      if (ms.state === 'ranging' && ms.ranging >= A.ranging) ms.state = 'blind';
     }
-    if (!ms.shells.length) g.missions.splice(i, 1);
+    if (!ms.shells.length && ms.left <= 0) g.missions.splice(i, 1);
   }
 }

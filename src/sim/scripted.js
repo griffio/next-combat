@@ -3,6 +3,7 @@
 // sides of the headless balance runs.
 import { dist } from '../util.js';
 import { MC } from './nav.js';
+import { W } from './data.js';
 
 const RIFLES = ['R1', 'R2', 'R3', 'R4', 'R5', 'R6'];
 
@@ -38,6 +39,22 @@ export class ScriptedCommander {
     if (u.smokes <= 0 || g.t - (this.smoked.get(u.id) || -99) < 40 || d < 45 || d > 220 || !(u.suppAvg > 10 || g.t - u.hitAt < 6)) return;
     const k = Math.min(1, 30 / d);
     if (g.throwSmoke(this.side, u.id, u.x + (tx - u.x) * k, u.y + (ty - u.y) * k).ok) this.smoked.set(u.id, g.t);
+  }
+  // the mortar, when it has nothing better to do: the best group of infantry in reach that is clear of our own men
+  mortarAt(cs) {
+    const g = this.g, u = this.u('M1');
+    if (!u || u.mission || u.path || u.he <= 0 || g.t < 30) return false;
+    let best = null, bs = 1.5;
+    for (const c of cs) {
+      if (c.age > 20 || c.kind === 'tank') continue;
+      const d = dist(u.x, u.y, c.x, c.y);
+      if (d < W.mortar.min + 10 || d > W.mortar.range) continue;
+      if (g.units.some(o => o.side === this.side && o.alive && dist(o.x, o.y, c.x, c.y) < 100)) continue;      // its first rounds fall wide
+      let n = 0; for (const o of cs) if (o.kind !== 'tank' && o.age <= 20 && dist(c.x, c.y, o.x, o.y) < 30) n += Math.max(1, o.men);
+      n *= (c.moving ? 0.4 : 1) * (c.age === 0 ? 1.3 : 1);      // they will have moved on; better a target someone is watching
+      if (n > bs) { bs = n; best = c; }
+    }
+    return best ? g.order(this.side, 'M1', { type: 'fire', x: best.x, y: best.y }).ok : false;
   }
   // shell the largest group of enemy infantry seen lately that is standing still and well clear of our own men
   shellContacts(cs, minMen) {
@@ -75,6 +92,7 @@ export class ScriptedCommander {
       if (p) this.give('T1', 'move', p[0], p[1]);
     }
     this.shellContacts(cs, 3);
+    this.mortarAt(cs);
   }
 
   // ---- attack: one objective at a time. A base of fire and the sniper on ground that overlooks it, the tank and the
@@ -112,13 +130,26 @@ export class ScriptedCommander {
       } else this.give('T1', 'hold', tk.x, tk.y);
       this.give('K1', 'defend', p[0] - 28, p[1] + 12, at); this.give('K2', 'defend', p[0] + 28, p[1] + 12, at);
     } else { this.give('K1', 'defend', stage.x - 20, stage.y + 10, at); this.give('K2', 'defend', stage.x + 20, stage.y + 10, at); }
+    // the mortar: up to dead ground in reach of the objective; smoke as the assault goes in, HE for infantry it is
+    // shown in the open (rounds dropped blind on the objective's buildings fell among our own assault as often as not)
+    const mo = this.u('M1');
+    if (mo && !mo.mission) {
+      if (dist(mo.x, mo.y, f.mortar[0], f.mortar[1]) > 25) this.give('M1', 'move', f.mortar[0], f.mortar[1]);
+      else if (!mo.path) {
+        if (this.phase === 'assault' && mo.smk > 0 && this.mSmoke !== f.id) {
+          const k = 30 / Math.max(30, dist(f.x, f.y, stage.x, stage.y));      // just our side of the flag, to blind what holds it
+          if (g.throwSmoke(me, 'M1', f.x + (stage.x - f.x) * k, f.y + (stage.y - f.y) * k).ok) this.mSmoke = f.id;
+        } else this.mortarAt(cs);
+      }
+    }
     // the assault
     if (this.phase === 'stage') {
       assault.forEach((u, i) => this.give(u.id, 'move', stage.x + (i - (assault.length - 1) / 2) * 16, stage.y + 6));
       const ready = assault.length && assault.every(u => dist(u.x, u.y, stage.x, stage.y) < 50 && !u.path);
       if (ready || t - this.phaseT > 260) { this.phase = 'prep'; this.phaseT = t; this.called = g.callArtillery(me, f.x, f.y).ok; }
     } else if (this.phase === 'prep') {
-      if (t - this.phaseT > (this.called ? 31 : 2)) { this.phase = 'assault'; this.phaseT = t; }
+      // in once the shells have stopped falling on it
+      if (t - this.phaseT > 2 && !g.missions.some(m => m.side === me && dist(m.x, m.y, f.x, f.y) < 100)) { this.phase = 'assault'; this.phaseT = t; }
     } else {
       assault.forEach((u, i) => { const d = i === 0 ? [f.x, f.y] : f.def[(i - 1) % f.def.length]; this.give(u.id, 'move', d[0], d[1]); this.smokeAhead(u, d[0], d[1]); });
       if (t - this.phaseT > 300 || !assault.length) { this.phase = 'stage'; this.phaseT = t; for (const u of assault) this.jobs.delete(u.id); }

@@ -16,6 +16,7 @@ const PROFILE = {
   mg_burst: { cat: 'gun', gain: 0.9, rev: 0.24, thump: 0.08, poly: 4 },
   rocket_launch: { cat: 'gun', gain: 1, rev: 0.26, thump: 0.15, poly: 3 },
   tank_cannon: { cat: 'gun', gain: 1.7, rev: 0.4, thump: 0.6, shock: 0.3, poly: 3 },
+  mortar_fire: { cat: 'gun', gain: 1.1, rev: 0.3, thump: 0.3, poly: 3 },
   explosion_small: { cat: 'explosion', gain: 0.8, rev: 0.36, thump: 0.5, debris: 0.25, shock: 0.4 },
   explosion_medium: { cat: 'explosion', gain: 1, rev: 0.44, thump: 0.75, debris: 0.45, shock: 0.65 },
   explosion_large: { cat: 'explosion', gain: 1.25, rev: 0.52, thump: 1, debris: 0.75, shock: 1 },
@@ -175,6 +176,7 @@ export class Sound {
       case 'mg_burst': b = burst(8, 0.095, 30, 0.42); break;
       case 'rocket_launch': b = mk(1.4, (t) => { lp += (noise() - lp) * 0.3; return lp * (Math.exp(-t * 28) * 2.2 + Math.exp(-t * 2.4) * Math.min(1, t * 12) * 0.7); }); break;
       case 'tank_cannon': b = boom(1.8, 3.4); break;
+      case 'mortar_fire': b = mk(0.7, (t) => { lp += (noise() - lp) * 0.12; return (Math.sin(TAU * (95 - 40 * t) * t) * 1.4 + lp * 1.2) * Math.exp(-t * 9); }); break;      // a hollow thump
       case 'explosion_small': b = boom(1.4, 4.2); break;
       case 'explosion_medium': b = boom(2.2, 2.6); break;
       case 'explosion_large': b = boom(3.2, 1.6); break;
@@ -366,7 +368,7 @@ export class Sound {
         break;
       }
       case 'launch':
-        this.play(e.w === 'tank gun' ? 'tank_cannon' : 'rocket_launch', e.x, e.y, { rate: rnd(0.95, 1.05) });
+        this.play(e.w === 'tank gun' ? 'tank_cannon' : e.w === 'mortar' ? 'mortar_fire' : 'rocket_launch', e.x, e.y, { rate: rnd(0.95, 1.05) });
         this.warm(0.06, e.x, e.y);
         break;
       case 'explosion':

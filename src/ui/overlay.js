@@ -1,7 +1,9 @@
 // The tactical markings drawn over the world on a 2D canvas: flags and their capture rings, unit labels and far-zoom
 // counters, selection, order paths, last-known enemy markers, artillery reticles, the sight ruler, landmark names.
-import { RULES, OK } from '../sim/data.js';
+import { RULES, OK, W } from '../sim/data.js';
 import { sightLine } from './viewshed.js';
+import { artilleryAim } from '../sim/combat.js';
+import { mortarAim } from '../sim/mortar.js';
 
 const COL = ['#6fb1e6', '#e8705a'], AMBER = '#e6b455', INK = '#e9e6d6';
 const STATE_COL = { steady: '#9fc77a', shaken: AMBER, pinned: '#e8705a', broken: '#ff4d3a' };
@@ -40,17 +42,40 @@ export class Overlay {
       ctx.strokeText(f.name.toUpperCase(), x, y + 16); ctx.fillText(f.name.toUpperCase(), x, y + 16);
     }
 
-    // our fire missions on the way, and the one being aimed
-    const A = RULES.arty;
-    const reticle = (x, y, label, alpha) => {
-      ctx.globalAlpha = alpha; ctx.strokeStyle = AMBER; ctx.lineWidth = 1.5; ctx.setLineDash([4, 5]);
-      ctx.beginPath(); ctx.arc(x, y, A.scatter * 1.8 * z, 0, 6.2832); ctx.stroke(); ctx.setLineDash([]);
+    // Fire missions: where each is aimed, and a circle for how far off its shells are likely to fall just now
+    // (the aiming error it still carries, plus the shells' own scatter). While one is being aimed, the same for the
+    // place under the pointer: whether one of ours can see it decides how wide the first shells will fall.
+    const A = RULES.arty, STATE = { ranging: 'RANGING', blind: 'UNOBSERVED', ffe: 'FIRE FOR EFFECT' };
+    const reticle = (x, y, sigma, disp, label, col, solid, alpha) => {
+      const r = Math.max(8, (sigma + disp) * 1.6 * z);
+      ctx.globalAlpha = alpha; ctx.strokeStyle = col; ctx.lineWidth = 1.5; ctx.setLineDash(solid ? [] : [4, 5]);
+      ctx.beginPath(); ctx.arc(x, y, r, 0, 6.2832); ctx.stroke(); ctx.setLineDash([]);
       ctx.beginPath(); ctx.moveTo(x - 9, y); ctx.lineTo(x + 9, y); ctx.moveTo(x, y - 9); ctx.lineTo(x, y + 9); ctx.stroke();
-      if (label) { ctx.font = '700 12px sans-serif'; ctx.fillStyle = AMBER; ctx.fillText(label, x, y - A.scatter * 1.8 * z - 9); }
+      ctx.font = '700 12px sans-serif'; ctx.fillStyle = col; ctx.fillText(label, x, y - r - 9);
       ctx.globalAlpha = 1;
     };
-    for (const m of g.missions) if (m.side === me || app.reveal) reticle(X(m.x), Y(m.y), m.land > t ? `SPLASH ${Math.ceil(m.land - t)}s` : 'SPLASH', 0.9);
-    if (app.armed === 'arty' && app.cursor) reticle(app.cursor.x, app.cursor.y, 'FIRE MISSION', 0.7);
+    for (const m of g.missions) if (m.side === me || app.reveal)
+      reticle(X(m.x), Y(m.y), m.sigma, A.disp, `${STATE[m.state]} ±${Math.round(m.sigma)} m` + (m.land > t ? ` · ${Math.ceil(m.land - t)} s` : ''), m.state === 'ffe' ? '#e8705a' : AMBER, m.state === 'ffe', 0.9);
+    const aimed = app.cursor ? [cam.x + (app.cursor.x - this.w / 2) / z, cam.y + (app.cursor.y - this.h / 2) / z] : null;
+    const preview = (p) => p.registered ? 'REGISTERED' : p.see === 'blind' ? 'UNOBSERVED' : p.see === 'direct' ? 'CREW SEES IT' : 'OBSERVED';
+    if (app.armed === 'arty' && aimed) { const p = artilleryAim(g, me, aimed[0], aimed[1]); reticle(app.cursor.x, app.cursor.y, p.sigma, A.disp, `FIRE MISSION · ${preview(p)} ±${Math.round(p.sigma)} m`, AMBER, false, 0.75); }
+    if ((app.armed === 'fire' || app.armed === 'smoke') && aimed) for (const uid of app.selected) {
+      const u = g.units[uid]; if (!u || !u.alive || u.kind !== 'mortar') continue;
+      const p = mortarAim(g, u, aimed[0], aimed[1]);
+      reticle(app.cursor.x, app.cursor.y, p.sigma, RULES.mortar.disp[0] + RULES.mortar.disp[1] * p.d, p.inRange ? `${u.id} · ${preview(p)} ±${Math.round(p.sigma)} m` : `${u.id} · OUT OF RANGE`, p.inRange ? AMBER : '#e8705a', false, 0.75);
+    }
+
+    // our mortar's fire mission: where it is aimed, and how far off the rounds are likely to fall just now
+    for (const u of g.units) {
+      const ms = u.mission; if (!ms || (u.side !== me && !app.reveal)) continue;
+      const x = X(ms.x), y = Y(ms.y), r = Math.max(8, (ms.sigma + RULES.mortar.disp[0] + RULES.mortar.disp[1] * Math.hypot(ms.x - u.x, ms.y - u.y)) * 1.6 * z), col = ms.state === 'ffe' ? '#e8705a' : AMBER;
+      ctx.strokeStyle = col; ctx.lineWidth = 1.5; ctx.setLineDash(ms.state === 'ffe' ? [] : [4, 5]); ctx.globalAlpha = 0.9;
+      ctx.beginPath(); ctx.arc(x, y, r, 0, 6.2832); ctx.stroke(); ctx.setLineDash([]);
+      ctx.beginPath(); ctx.moveTo(x - 7, y - 7); ctx.lineTo(x + 7, y + 7); ctx.moveTo(x + 7, y - 7); ctx.lineTo(x - 7, y + 7); ctx.stroke();
+      ctx.font = '700 11px sans-serif'; ctx.fillStyle = col;
+      ctx.fillText(`${u.id} ${ms.kind === 'smoke' ? 'SMOKE ' : ''}${ms.state === 'ffe' ? 'FIRE FOR EFFECT' : ms.state === 'blind' ? 'UNOBSERVED' : 'RANGING'} ±${Math.round(ms.sigma)} m`, x, y - r - 9);
+      ctx.globalAlpha = 1;
+    }
 
     // where enemy units were last seen
     ctx.font = '700 11px sans-serif';
@@ -73,6 +98,11 @@ export class Overlay {
         else for (const m of u.men) if (m.state === OK) { ctx.beginPath(); ctx.arc(X(m.px + (m.x - m.px) * k), Y(m.py + (m.y - m.py) * k), Math.max(5, 0.75 * z), 0, 6.2832); ctx.stroke(); }
         ctx.globalAlpha = 1;
         this.orderMarks(app, u, X, Y, x, y);
+        if (u.kind === 'mortar' && (app.armed === 'fire' || app.armed === 'smoke')) {      // the mortar's reach: no nearer, no farther
+          ctx.strokeStyle = 'rgba(230,180,85,0.75)'; ctx.lineWidth = 1.2; ctx.setLineDash([3, 6]);
+          for (const R of [W.mortar.min, W.mortar.range]) { ctx.beginPath(); ctx.arc(x, y, R * z, 0, 6.2832); ctx.stroke(); }
+          ctx.setLineDash([]);
+        }
         if (app.armed === 'smoke' && u.smokes > 0) {      // how far it can be thrown
           ctx.strokeStyle = 'rgba(233,230,214,0.7)'; ctx.lineWidth = 1.2; ctx.setLineDash([3, 6]);
           ctx.beginPath(); ctx.arc(x, y, RULES.grenade.smokeRange * z, 0, 6.2832); ctx.stroke(); ctx.setLineDash([]);

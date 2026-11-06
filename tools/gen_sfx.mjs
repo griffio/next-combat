@@ -78,6 +78,9 @@ const SOUNDS = [
   { id: 'tank_cannon', cat: 'gun', dur: 2.5, inf: 0.7, cc0: ['cannon_tank', 'cannon_field_2'], texts: [
     'A tank firing its main gun, heard from 150 metres across open fields: one deep, heavy boom with a sharp crack at the front, then a long rolling echo. A single shot, starts immediately. Clean field recording, not distorted.' + NO,
     'One shot from a tank cannon heard from 100 metres away outdoors: a hard crack and a deep bass thump, followed by a long rumbling echo across the countryside. Exactly one shot, starts immediately. Clean recording, not distorted.' + NO] },
+  { id: 'mortar_fire', cat: 'gun', dur: 1.2, inf: 0.7, texts: [
+    'A 60 mm infantry mortar firing one round, heard from 20 metres away in open country: a short hollow metallic thump from the tube with a sharp pop, then a brief soft echo. Exactly one shot, starts immediately. Clean field recording, not distorted.' + NO,
+    'One shot from a light mortar heard from close by outdoors: a dull, hollow thud with a metallic ring from the tube and a short puff of gas, nothing after it but a faint echo. A single shot, starts immediately.' + NO] },
   { id: 'explosion_small', cat: 'explosion', dur: 1.8, inf: 0.65, cc0: ['grenade'], texts: [
     'A small explosion outdoors, like a rocket warhead bursting on the ground 40 metres away: a tight, dry, punchy bang with a quick thump, then a little dirt and a few fragments falling. One explosion, starts immediately. Clean recording.' + NO,
     'A small explosion outdoors, like a rocket-propelled grenade bursting against a wall: a tight punchy bang with a quick mid-range thump and a sprinkle of falling fragments. One explosion, starts immediately.' + NO] },
