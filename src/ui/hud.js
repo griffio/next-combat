@@ -1,0 +1,119 @@
+// The DOM around the map: clock, flag chips, the enemy HQ line, unit cards, the order bar, the message feed, the
+// signals-intercept feed, the radial order menu, the lobby and the debrief.
+import { RULES, UNITS, OK, TANK } from '../sim/data.js';
+
+const $ = (id) => document.getElementById(id);
+const esc = (s) => String(s).replace(/[&<>"]/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;' }[c]));
+const mmss = (s) => { s = Math.max(0, Math.round(s)); return `${Math.floor(s / 60)}:${String(s % 60).padStart(2, '0')}`; };
+export const TIER_NAMES = { recruit: 'Recruit (scripted)', regular: 'Regular · Haiku 5.5', veteran: 'Veteran · Sonnet 5.5', elite: 'Elite · Opus 5.5' };
+const RADIAL = { move: 'Move', rush: 'Rush', defend: 'Defend', ambush: 'Ambush', fire: 'Fire' };
+
+export class Hud {
+  constructor(app) {
+    this.app = app; this.cards = new Map(); this.logI = 0; this.cardKey = '';
+    for (const b of $('speed').querySelectorAll('button')) b.onclick = () => app.setSpeed(+b.dataset.speed);
+    for (const b of $('orders').querySelectorAll('button[data-order]')) b.onclick = () => app.arm(b.dataset.order);
+    $('btn-arty').onclick = () => app.arm('arty');
+    $('btn-contours').onclick = () => app.toggle('contours');
+    $('btn-los').onclick = () => app.toggle('losTool');
+    $('btn-sound').onclick = () => app.toggle('muted');
+    $('btn-quit').onclick = () => app.quit();
+    for (const id of ['pick-role', 'pick-tier']) for (const b of $(id).querySelectorAll('button')) b.onclick = () => { for (const o of $(id).querySelectorAll('button')) o.classList.toggle('on', o === b); };
+    $('start').onclick = () => app.start({ role: $('pick-role').querySelector('.on').dataset.role, tier: $('pick-tier').querySelector('.on').dataset.tier });
+    $('again').onclick = () => app.toLobby();
+  }
+  screen(name) { for (const s of ['lobby', 'debrief', 'fatal']) $(s).classList.toggle('hidden', s !== name); $('hud').classList.toggle('hidden', name !== 'battle'); if (name !== 'battle') this.closeRadial(); }
+  fatal(msg) { $('fatal-msg').textContent = msg; this.screen('fatal'); }
+  lobbyNote(text) { $('lobby-note').textContent = text; }
+
+  newGame(g) {
+    this.logI = 0; this.cards.clear(); $('cards').innerHTML = ''; $('feed').innerHTML = ''; $('intercept').innerHTML = ''; this.cardKey = '';
+    for (const u of g.units) {
+      if (u.side !== this.app.side) continue;
+      const el = document.createElement('div'); el.className = 'card';
+      el.innerHTML = `<div class="top"><span class="id">${u.id}</span><span class="kind">${esc(UNITS[u.kind].name.replace(' team', ''))}</span></div><div class="men"></div><div class="bar"><i></i></div><div class="bar supp"><i></i></div><div class="st"></div>`;
+      let last = 0;
+      el.onclick = (e) => { const now = performance.now(); this.app.select(u.uid, e.shiftKey); if (now - last < 350) this.app.centreOn(u); last = now; };
+      $('cards').appendChild(el);
+      this.cards.set(u.uid, { el, men: el.querySelector('.men'), bar: el.querySelector('.bar i'), supp: el.querySelector('.supp i'), st: el.querySelector('.st'), key: '' });
+    }
+    $('flags').innerHTML = g.flags.map(f => `<div class="flag" data-f="${f.id}">${esc(f.name)}<i></i></div>`).join('');
+  }
+
+  update() {
+    const app = this.app, g = app.game; if (!g) return;
+    const left = RULES.matchTime - g.t;
+    $('clock').textContent = mmss(left); $('clock').classList.toggle('low', left < 180);
+    for (const f of g.flags) { const el = $('flags').querySelector(`[data-f="${f.id}"]`); el.className = 'flag s' + f.owner; el.firstElementChild.style.width = (f.capBy >= 0 ? f.prog * 100 : 0) + '%'; el.firstElementChild.style.background = f.capBy === 0 ? 'var(--blue)' : 'var(--red)'; }
+    for (const u of g.units) {
+      const c = this.cards.get(u.uid); if (!c) continue;
+      const o = u.order, where = u.path ? ' → ' + g.nearestLandmark(o.x, o.y).name : o.type === 'fire' ? ' on ' + g.nearestLandmark(o.fx, o.fy).name : '';
+      const ord = (o.type === 'defend' && o.ambush ? 'ambush' : o.type) + where;
+      const men = u.kind === 'tank' ? (u.alive ? `HULL ${Math.round(100 * u.hp / TANK.hp)}%${u.immob ? ' · TRACK' : ''}` : '') : u.men.map(m => m.state === OK ? '●' : '<s>●</s>').join('');
+      const st = !u.alive ? 'lost' : u.kind === 'tank' ? ord : u.state === 'steady' ? ord : `${u.state} · ${ord}`;
+      const key = [u.alive, app.selected.has(u.uid), men, Math.round(u.morale / 4), Math.round((u.suppAvg || 0) / 5), st, u.rockets].join('|');
+      if (key === c.key) continue; c.key = key;
+      c.el.className = 'card' + (app.selected.has(u.uid) ? ' sel' : '') + (u.alive ? '' : ' gone');
+      c.men.innerHTML = men + (u.kind === 'rocket' && u.alive ? ` <span style="color:var(--amber)">${u.rockets}⟫</span>` : '');
+      c.bar.style.width = (u.kind === 'tank' ? 100 * u.hp / TANK.hp : u.morale) + '%'; c.bar.style.background = u.kind === 'tank' ? 'var(--blue)' : u.morale < 35 ? 'var(--red)' : u.morale < 60 ? 'var(--amber)' : 'var(--ok)';
+      c.supp.style.width = (u.suppAvg || 0) + '%';
+      c.st.className = 'st ' + (u.alive ? u.state : ''); c.st.textContent = st;
+    }
+    const s = g.sides[app.side].arty;
+    $('arty-n').textContent = s.left + (s.left && g.t < s.readyAt ? ` · ${Math.ceil(s.readyAt - g.t)}s` : '');
+    $('btn-arty').disabled = !s.left;
+    for (const b of $('orders').querySelectorAll('button[data-order]')) { b.classList.toggle('on', app.armed === b.dataset.order); b.disabled = !app.selected.size; }
+    $('btn-arty').classList.toggle('on', app.armed === 'arty');
+    $('btn-contours').classList.toggle('on', app.contours); $('btn-los').classList.toggle('on', app.losTool); $('btn-sound').classList.toggle('on', !app.muted);
+    for (const b of $('speed').querySelectorAll('button')) b.classList.toggle('on', +b.dataset.speed === (app.paused ? 0 : app.speed));
+    // the enemy headquarters
+    const rc = app.remote, hq = $('hq');
+    if (!rc) hq.textContent = `Enemy HQ · ${TIER_NAMES.recruit}`;
+    else if (rc.down) hq.textContent = `Enemy HQ · no answer (${rc.stats.lastError}) · scripted commander in charge`;
+    else if (rc.standIn) hq.textContent = `Enemy HQ · ${TIER_NAMES[rc.tier]} · slow to answer · scripted commander filling in`;
+    else hq.textContent = `Enemy HQ · ${TIER_NAMES[rc.tier]} · ` + (rc.pending ? 'thinking…' : rc.stats.ok ? `last orders ${Math.round(g.t - rc.planAt)} s ago (${(rc.stats.lastMs / 1000).toFixed(1)} s to think)` : 'waiting');
+    hq.classList.toggle('down', !!(rc && rc.standIn));
+    // new log lines our side would know of
+    for (; this.logI < g.log.length; this.logI++) {
+      const e = g.log[this.logI]; if (e.side >= 0 && e.side !== app.side) continue;
+      const ours = /^Blue/.test(e.text);
+      const cls = e.type === 'casualty' || (e.type === 'wiped' && ours) || (e.type === 'tankdead' && ours) ? 'bad' : e.type === 'flag' ? (ours ? 'good' : 'bad') : (e.type === 'wiped' || e.type === 'tankdead') ? 'good' : e.type === 'end' ? '' : 'warn';
+      if (e.type !== 'end') this.feed(e.text, cls);
+    }
+  }
+  feed(text, cls = '') { const f = $('feed'), d = document.createElement('div'); d.className = cls; d.textContent = text; f.appendChild(d); while (f.children.length > 6) f.firstChild.remove(); setTimeout(() => d.remove(), 9000); }
+  intercept(text) { const f = $('intercept'), d = document.createElement('div'); d.innerHTML = `<b>INTERCEPT</b> ${esc(text)}`; f.appendChild(d); while (f.children.length > 3) f.firstChild.remove(); setTimeout(() => d.remove(), 16000); }
+  hint(text) { const h = $('hint'); h.textContent = text || ''; h.classList.toggle('show', !!text); }
+
+  // the order menu at the tapped point
+  openRadial(sx, sy, kinds, pick) {
+    const r = $('radial'); r.innerHTML = ''; r.style.left = sx + 'px'; r.style.top = sy + 'px'; r.classList.remove('hidden');
+    const R = matchMedia('(pointer: coarse)').matches ? 96 : 80, n = kinds.length;
+    kinds.forEach((k, i) => {
+      const a = -Math.PI / 2 + (i - (n - 1) / 2) * 1.15, b = document.createElement('button');
+      b.textContent = RADIAL[k]; b.style.left = Math.cos(a) * R + 'px'; b.style.top = Math.sin(a) * R + 'px';
+      b.onclick = (e) => { e.stopPropagation(); this.closeRadial(); pick(k); };
+      r.appendChild(b);
+    });
+    this.radialOpen = true;
+  }
+  closeRadial() { $('radial').classList.add('hidden'); this.radialOpen = false; }
+
+  debrief(app) {
+    const g = app.game, me = app.side, won = g.over.winner === me, rc = app.remote;
+    $('db-title').textContent = won ? 'Victory' : 'Defeat';
+    $('db-sub').textContent = `${g.sides[g.over.winner].name} wins after ${mmss(g.over.t)}: ${g.over.reason}. You ${g.sides[me].role === 'attack' ? 'attacked' : 'defended'} against ${TIER_NAMES[app.tier]}.`;
+    const men = (s) => g.men.filter(m => m.side === s && m.state === OK).length, all = (s) => g.men.filter(m => m.side === s).length;
+    const stat = (v, label) => `<div><b>${esc(v)}</b>${esc(label)}</div>`;
+    $('db-stats').innerHTML = stat(`${g.held(me)} / ${g.flags.length}`, 'flags you hold') + stat(`${all(me) - men(me)} of ${all(me)}`, 'your men lost') + stat(`${all(1 - me) - men(1 - me)} of ${all(1 - me)}`, 'enemy men lost')
+      + stat(g.buildings.filter(b => b.state === 2).length, 'buildings destroyed') + stat(g.units.filter(u => u.kind === 'tank' && !u.alive).map(u => g.sides[u.side].name).join(' and ') || 'none', 'tanks lost')
+      + (rc ? stat(`${rc.stats.ok} / ${rc.stats.calls}`, `enemy plans received · ${Math.round((rc.stats.inTokens + rc.stats.outTokens) / 1000)}k tokens`) : '');
+    const rows = [];
+    if (rc) for (const h of rc.history) rows.push({ t: h.t, html: `<div class="tl plan"><time>${mmss(h.t)}</time><div><div>${esc(h.intent)}</div>${h.radio ? `<div class="radio">“${esc(h.radio)}”</div>` : ''}<div class="ords">${h.results.map(r => `<span class="${r.ok ? '' : 'no'}">${esc(r.unit)} ${esc(r.order)}${r.at ? ' ' + esc(r.at) : ''}${r.ok ? '' : ' (refused: ' + esc(r.why) + ')'}</span>`).join(' · ') || 'no new orders'}</div>${h.notes ? `<div class="notes">${esc(h.notes)}</div>` : ''}</div></div>` });
+    for (const d of app.downLog) rows.push({ t: d.t, html: `<div class="tl down"><time>${mmss(d.t)}</time><div>${esc(d.text)}</div></div>` });
+    for (const e of g.log) if (['flag', 'tankdead', 'collapse', 'wiped', 'end'].includes(e.type)) rows.push({ t: e.t, html: `<div class="tl event"><time>${mmss(e.t)}</time><div>${esc(e.text)}</div></div>` });
+    rows.sort((a, b) => a.t - b.t);
+    $('db-timeline').innerHTML = rows.map(r => r.html).join('') || '<div class="tl event"><time></time><div>The enemy was commanded by the script: there is no thinking to show.</div></div>';
+    this.screen('debrief');
+  }
+}

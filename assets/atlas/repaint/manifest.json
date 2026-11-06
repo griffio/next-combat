@@ -1,0 +1,251 @@
+{
+ "sol_blue_crouch_rifle": {
+  "alpha": "a6b66169eb0927a7",
+  "kept": true,
+  "match": 0.96,
+  "model": "gemini-3.1-flash-image",
+  "variant": 0
+ },
+ "sol_blue_crouch_rocket": {
+  "alpha": "46cc8e5dd1867022",
+  "kept": true,
+  "match": 0.999,
+  "model": "gemini-3.1-flash-image",
+  "variant": 0
+ },
+ "sol_blue_crouch_sniper": {
+  "alpha": "2239229861ed669b",
+  "kept": true,
+  "match": 0.996,
+  "model": "gemini-3.1-flash-image",
+  "variant": 0
+ },
+ "sol_blue_down_0": {
+  "alpha": "8e9a7779058f9dfd",
+  "kept": false,
+  "match": 0.941,
+  "model": "gemini-3.1-flash-image",
+  "variant": 0,
+  "why": "outline match under 0.95 on the one take the budget allowed: the model fills the limbs out beyond the modelled outline"
+ },
+ "sol_blue_down_1": {
+  "alpha": "3c15a19a65f47224",
+  "kept": false,
+  "match": 0.92,
+  "model": "gemini-3.1-flash-image",
+  "variant": 0,
+  "why": "outline match under 0.95 on the one take the budget allowed: the model fills the limbs out beyond the modelled outline"
+ },
+ "sol_blue_prone_rifle": {
+  "alpha": "9da6ef7c5de486cd",
+  "kept": true,
+  "match": 1.0,
+  "model": "gemini-3.1-flash-image",
+  "variant": 0
+ },
+ "sol_blue_prone_rocket": {
+  "alpha": "740afc884c8d1105",
+  "kept": true,
+  "match": 1.0,
+  "model": "gemini-3.1-flash-image",
+  "variant": 0
+ },
+ "sol_blue_prone_sniper": {
+  "alpha": "e97d80ab9344b55f",
+  "kept": true,
+  "match": 1.0,
+  "model": "gemini-3.1-flash-image",
+  "variant": 0
+ },
+ "sol_blue_stand_rifle": {
+  "alpha": "4e3fb9440805c34e",
+  "kept": true,
+  "match": 0.997,
+  "model": "gemini-3.1-flash-image",
+  "variant": 0
+ },
+ "sol_blue_stand_rocket": {
+  "alpha": "4478ba2fbc001221",
+  "kept": true,
+  "match": 0.998,
+  "model": "gemini-3.1-flash-image",
+  "variant": 0
+ },
+ "sol_blue_stand_sniper": {
+  "alpha": "aaeaa23dd4c78b70",
+  "kept": true,
+  "match": 0.997,
+  "model": "gemini-3.1-flash-image",
+  "variant": 0
+ },
+ "sol_red_crouch_rifle": {
+  "alpha": "a6b66169eb0927a7",
+  "kept": true,
+  "match": 0.999,
+  "model": "gemini-3.1-flash-image",
+  "variant": 0
+ },
+ "sol_red_crouch_rocket": {
+  "alpha": "46cc8e5dd1867022",
+  "kept": true,
+  "match": 1.0,
+  "model": "gemini-3.1-flash-image",
+  "variant": 1
+ },
+ "sol_red_crouch_sniper": {
+  "alpha": "bed02d0cf1d83371",
+  "kept": true,
+  "match": 1.0,
+  "model": "gemini-3.1-flash-image",
+  "variant": 0
+ },
+ "sol_red_down_0": {
+  "alpha": "8e9a7779058f9dfd",
+  "kept": false,
+  "match": 0.97,
+  "model": "gemini-3.1-flash-image",
+  "variant": 0,
+  "why": "its take passed (0.970) but the other three casualties did not; left as modelled so the four match"
+ },
+ "sol_red_down_1": {
+  "alpha": "3c15a19a65f47224",
+  "kept": false,
+  "match": 0.93,
+  "model": "gemini-3.1-flash-image",
+  "variant": 0,
+  "why": "outline match under 0.95 on the one take the budget allowed: the model fills the limbs out beyond the modelled outline"
+ },
+ "sol_red_prone_rifle": {
+  "alpha": "9da6ef7c5de486cd",
+  "kept": true,
+  "match": 1.0,
+  "model": "gemini-3.1-flash-image",
+  "variant": 0
+ },
+ "sol_red_prone_rocket": {
+  "alpha": "740afc884c8d1105",
+  "kept": true,
+  "match": 1.0,
+  "model": "gemini-3.1-flash-image",
+  "variant": 0
+ },
+ "sol_red_prone_sniper": {
+  "alpha": "1eb8e0e57a526107",
+  "kept": true,
+  "match": 0.998,
+  "model": "gemini-3.1-flash-image",
+  "variant": 0
+ },
+ "sol_red_stand_rifle": {
+  "alpha": "4e3fb9440805c34e",
+  "kept": true,
+  "match": 0.999,
+  "model": "gemini-3.1-flash-image",
+  "variant": 0
+ },
+ "sol_red_stand_rocket": {
+  "alpha": "4478ba2fbc001221",
+  "kept": true,
+  "match": 1.0,
+  "model": "gemini-3.1-flash-image",
+  "variant": 0
+ },
+ "sol_red_stand_sniper": {
+  "alpha": "f2da19f477b0d127",
+  "kept": true,
+  "match": 1.0,
+  "model": "gemini-3.1-flash-image",
+  "variant": 0
+ },
+ "tank_blue_hull": {
+  "alpha": "60e97304a270d7f8",
+  "kept": true,
+  "match": 1.0,
+  "model": "gemini-3.1-flash-image",
+  "variant": 2
+ },
+ "tank_blue_turret": {
+  "alpha": "9be3fa9ab1ee54a1",
+  "kept": true,
+  "match": 1.0,
+  "model": "gemini-3.1-flash-image",
+  "variant": 0
+ },
+ "tank_red_hull": {
+  "alpha": "60e97304a270d7f8",
+  "kept": true,
+  "match": 1.0,
+  "model": "gemini-3.1-flash-image",
+  "variant": 0
+ },
+ "tank_red_turret": {
+  "alpha": "88675754b787c678",
+  "kept": true,
+  "match": 1.0,
+  "model": "gemini-3.1-flash-image",
+  "variant": 0
+ },
+ "tree_0": {
+  "alpha": "ee9b935e63443e80",
+  "kept": true,
+  "match": 1.0,
+  "model": "gemini-3.1-flash-image",
+  "variant": 0
+ },
+ "tree_1": {
+  "alpha": "c6ecae4858157461",
+  "kept": true,
+  "match": 1.0,
+  "model": "gemini-3.1-flash-image",
+  "variant": 0
+ },
+ "tree_2": {
+  "alpha": "a2924f6392fe988d",
+  "kept": true,
+  "match": 1.0,
+  "model": "gemini-3.1-flash-image",
+  "variant": 0
+ },
+ "tree_3": {
+  "alpha": "783650485e0eadae",
+  "kept": true,
+  "match": 1.0,
+  "model": "gemini-3.1-flash-image",
+  "variant": 0
+ },
+ "tree_4": {
+  "alpha": "383a663833e7a500",
+  "kept": true,
+  "match": 1.0,
+  "model": "gemini-3.1-flash-image",
+  "variant": 0
+ },
+ "tree_5": {
+  "alpha": "e84148fdc6b708ab",
+  "kept": true,
+  "match": 1.0,
+  "model": "gemini-3.1-flash-image",
+  "variant": 0
+ },
+ "tree_torn_0": {
+  "alpha": "b06490d6b4150b4d",
+  "kept": true,
+  "match": 1.0,
+  "model": "gemini-3.1-flash-image",
+  "variant": 0
+ },
+ "tree_torn_1": {
+  "alpha": "b06ff0e4ff25386c",
+  "kept": true,
+  "match": 1.0,
+  "model": "gemini-3.1-flash-image",
+  "variant": 0
+ },
+ "tree_torn_2": {
+  "alpha": "7148f6b235ae4da2",
+  "kept": true,
+  "match": 1.0,
+  "model": "gemini-3.1-flash-image",
+  "variant": 0
+ }
+}

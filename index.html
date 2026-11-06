@@ -1,0 +1,102 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<title>Next Combat</title>
+<meta name="viewport" content="width=device-width, initial-scale=1, maximum-scale=1, user-scalable=no, viewport-fit=cover">
+<meta name="apple-mobile-web-app-capable" content="yes">
+<meta name="mobile-web-app-capable" content="yes">
+<meta name="apple-mobile-web-app-status-bar-style" content="black-translucent">
+<meta name="theme-color" content="#14170f">
+<link rel="icon" href="data:,">
+<link rel="manifest" href="manifest.json">
+<link rel="stylesheet" href="style.css">
+</head>
+<body>
+<canvas id="gl"></canvas>
+<canvas id="ov"></canvas>
+
+<div id="hud" class="hidden">
+  <div id="topbar">
+    <div id="clock" title="Time left">20:00</div>
+    <div id="flags"></div>
+    <div id="hq" title="The enemy commander"></div>
+    <div class="spacer"></div>
+    <div id="speed" role="group" aria-label="Game speed">
+      <button data-speed="0" title="Pause (Space)">II</button>
+      <button data-speed="1" class="on">1×</button>
+      <button data-speed="2">2×</button>
+      <button data-speed="4">4×</button>
+    </div>
+    <button id="btn-contours" title="Elevation contours (C)">Relief</button>
+    <button id="btn-los" title="Line-of-sight ruler from the selected unit (L)">Sight</button>
+    <button id="btn-sound" title="Sound on/off">Sound</button>
+    <button id="btn-quit" title="End the battle">Quit</button>
+  </div>
+  <div id="feed" aria-live="polite"></div>
+  <div id="intercept" aria-live="polite"></div>
+  <div id="bottom">
+    <div id="cards"></div>
+    <div id="orders">
+      <button data-order="move" title="Advance by a covered route, returning fire (M)">Move</button>
+      <button data-order="rush" title="Run there, no firing (R)">Rush</button>
+      <button data-order="defend" title="Take cover or man a building there (D)">Defend</button>
+      <button data-order="ambush" title="Defend and hold fire until they are close (A)">Ambush</button>
+      <button data-order="fire" title="Fire on a place or an enemy (F)">Fire</button>
+      <button data-order="hold" title="Stop (H)">Hold</button>
+      <button id="btn-arty" title="Call a fire mission on a point (G)">Artillery <b id="arty-n">0</b></button>
+    </div>
+  </div>
+  <div id="hint"></div>
+</div>
+
+<div id="radial" class="hidden"></div>
+
+<section id="lobby" class="screen">
+  <div class="panel">
+    <h1>Next Combat</h1>
+    <p class="sub">Close-quarters tactics on one square kilometre. Blue against Red; the enemy commander is an LLM.</p>
+    <div class="row">
+      <div class="col">
+        <h2>Your mission</h2>
+        <div class="choice" id="pick-role">
+          <button data-role="attack" class="on"><b>Attack</b><span>Enter from the south. Take all three flags, or hold two when the 20-minute clock runs out. Ten units, five fire missions.</span></button>
+          <button data-role="defend"><b>Defend</b><span>You hold the Farm, the Church and Orchard Hill. Keep two of them to the end. Eight units, three fire missions.</span></button>
+        </div>
+      </div>
+      <div class="col">
+        <h2>Enemy commander</h2>
+        <div class="choice" id="pick-tier">
+          <button data-tier="recruit"><b>Recruit</b><span>Scripted, no model. Works offline.</span></button>
+          <button data-tier="regular" class="on"><b>Regular</b><span>Claude Haiku 5.5. Thinks about 3 s; a few cents a battle.</span></button>
+          <button data-tier="veteran"><b>Veteran</b><span>Claude Sonnet 5.5. About 4 s; about 30 cents a battle.</span></button>
+          <button data-tier="elite"><b>Elite</b><span>Claude Opus 5.5. About 11 s; about $1.50 a battle.</span></button>
+        </div>
+      </div>
+    </div>
+    <div class="how">
+      <b>How to play.</b> Tap a unit or its card, then tap the ground and pick an order. Drag to pan, pinch or scroll to zoom. Enemy units appear only while your men can see them. Fire pins teams down; pinned teams will not advance; broken teams run. Buildings and hedges are cover until they are blown apart.
+    </div>
+    <div class="actions"><button id="start" class="primary">Start the battle</button></div>
+    <p id="lobby-note" class="note"></p>
+  </div>
+</section>
+
+<section id="debrief" class="screen hidden">
+  <div class="panel wide">
+    <h1 id="db-title">Debrief</h1>
+    <p class="sub" id="db-sub"></p>
+    <div id="db-stats"></div>
+    <h2>What the enemy commander was thinking</h2>
+    <div id="db-timeline"></div>
+    <div class="actions"><button id="again" class="primary">Fight again</button></div>
+  </div>
+</section>
+
+<section id="fatal" class="screen hidden">
+  <div class="panel"><h1>Next Combat</h1><p id="fatal-msg"></p></div>
+</section>
+
+<script type="module" src="src/main.js"></script>
+</body>
+</html>

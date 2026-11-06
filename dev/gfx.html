@@ -1,0 +1,13 @@
+<!doctype html>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>gfx harness</title>
+<link rel="icon" href="data:,">
+<style>
+  html, body { margin: 0; height: 100%; overflow: hidden; background: #111; }
+  canvas { width: 100vw; height: 100vh; display: block; touch-action: none; }
+  #hud { position: fixed; left: 8px; top: 6px; color: #fff; font: 12px/1.4 ui-monospace, Menlo, monospace; text-shadow: 0 1px 2px #000; white-space: pre; pointer-events: none; }
+</style>
+<canvas id="c"></canvas>
+<div id="hud"></div>
+<script type="module" src="gfx-harness.js"></script>

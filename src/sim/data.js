@@ -1,0 +1,67 @@
+// Every tuning number of the game, in one place. Distances in metres, times in seconds.
+
+export const STAND = 0, CROUCH = 1, PRONE = 2;
+export const STANCE_H = [1.75, 1.0, 0.42];        // body height by stance
+export const STANCE_EYE = [1.6, 0.95, 0.36];      // eye height
+export const STANCE_EXPOSE = [1, 0.68, 0.34];     // share of the body a bullet can find
+export const STANCE_SPOT = [1, 0.7, 0.45];        // how easily he is seen
+export const STANCE_AIM = [0.85, 1, 1.15];        // steadier the lower he is
+export const OK = 0, DOWN = 1, DEAD = 2;          // a man's state: fit, down (out of the fight), dead
+
+// Weapons. eff: effective range; range: maximum; rate: seconds between bursts at mid range; burst: rounds;
+// acc: chance scale per round; sup: suppression per round; lethal: share of hits that kill outright (the rest put
+// the man down); aim: seconds to lay on a new target; proj: shell speed (m/s) for weapons whose round is seen in
+// flight; he: blast power and radius; pen: armour (mm) it defeats; vsVeh: damage to a vehicle it penetrates;
+// vsStruct: building hit points per hit.
+export const W = {
+  rifle:  { name: 'assault rifle', eff: 200, range: 400, rate: 2.4, burst: 3, acc: 0.42, sup: 6, lethal: 0.5, aim: 0.6 },
+  sniper: { name: 'sniper rifle', eff: 500, range: 800, rate: 5, burst: 1, acc: 0.9, sup: 14, lethal: 0.75, aim: 2.2, fear: 5 },
+  rocket: { name: 'rocket launcher', eff: 120, range: 220, min: 12, rate: 8, burst: 1, acc: 0.75, sup: 0, aim: 1.5, proj: 95, he: { power: 1.6, r: 5 }, pen: 120, vsVeh: 130, vsStruct: 1 },
+  cannon: { name: 'tank gun', eff: 600, range: 1000, min: 20, rate: 6, burst: 1, acc: 0.85, sup: 0, aim: 1.2, proj: 420, he: { power: 2.4, r: 8 }, pen: 110, vsVeh: 120, vsStruct: 1.5 },
+  coax:   { name: 'coaxial MG', eff: 400, range: 700, rate: 1.7, burst: 8, acc: 0.3, sup: 11, lethal: 0.5, aim: 0.4 },
+  shell:  { name: 'artillery', he: { power: 2.4, r: 14 }, pen: 40, vsVeh: 90, vsStruct: 2 },
+};
+
+// Teams: the men's weapons, first man is the leader. eyeQ: how well the team spots.
+export const UNITS = {
+  rifle:  { name: 'Rifle team', men: ['rifle', 'rifle', 'rifle', 'rifle'], eyeQ: 1 },
+  sniper: { name: 'Sniper team', men: ['sniper', 'rifle'], eyeQ: 1.5 },
+  rocket: { name: 'Rocket team', men: ['rocket', 'rifle'], eyeQ: 1, rockets: 6 },
+  tank:   { name: 'Tank', men: [], eyeQ: 0.55 },
+};
+// armor: front, side, rear (mm). A rocket (pen 120 +/- 20%) rarely beats the front and always the side and rear.
+export const TANK = { len: 7, wid: 3.4, height: 2.5, road: 7, cross: 4.5, accel: 1.4, turn: 0.6, turret: 0.8, hp: 300, armor: [110, 45, 25], sight: 600 };
+
+// Order of battle by role. The defender has the buildings and the first shot; the attacker has two more rifle teams
+// and more artillery (RULES.arty).
+const CORE = [['R1', 'rifle'], ['R2', 'rifle'], ['R3', 'rifle'], ['R4', 'rifle'], ['S1', 'sniper'], ['K1', 'rocket'], ['K2', 'rocket'], ['T1', 'tank']];
+export const OOB = { defend: CORE, attack: [...CORE.slice(0, 4), ['R5', 'rifle'], ['R6', 'rifle'], ...CORE.slice(4)] };
+
+export const RULES = {
+  dt: 0.05,                 // fixed sim step: 20 Hz
+  matchTime: 1200,          // 20 minutes
+  hitScale: 0.22,           // global scale on small-arms hit chance: sets how long a firefight lasts
+  speed: { move: 1.7, rush: 3.9, flee: 4.2 },
+  // a man's suppression, 0..100: bullets and blasts add to it, time takes it off
+  supp: { suppressed: 32, pinned: 62, decay: 7, decayCover: 3, near: 4, nearShare: 0.45, flank: 1.5, inBuilding: 0.4 },
+  // a team's morale, 0..100, with four states and hysteresis: it drops below the first number of a pair to enter the
+  // worse state and must climb back to the second to leave it
+  morale: {
+    shaken: [60, 70], pinned: [35, 45], broken: [15, 30],
+    killed: 15, down: 10, leader: 5, nearLoss: 3, nearRadius: 40,   // a casualty in the team; extra for the leader; one in a friendly team nearby
+    suppDrain: 1.2,           // per second at full suppression, scaled by the team's mean suppression
+    blast: 4,                 // per shell bursting close
+    tankDrain: 1.0, tankRadius: 80,   // enemy armour close with no launcher in the team
+    nearBreak: 6, breakRadius: 60,    // a friendly team breaking nearby
+    recover: 1.2, recoverBroken: 2.0, calmAfter: 5, capBase: 40,     // back up when calm; never above capBase + (100 - capBase) * strength
+    inBuilding: 2, friends: 1.5, friendRadius: 60,
+    threatRadius: 300, fleeRun: 60,
+  },
+  spot: { R: 800, interval: 0.5, hold: 3.5, lastSeen: 60, fired: 1.5 },
+  flag: { r: 25, capture: 10, decay: 20 },
+  arty: { delay: 25, shells: 6, over: 8, scatter: 17, cooldown: 45, attack: 5, defend: 3, warn: 1.4, duck: 40 },   // warn: the whistle before each shell; men within duck metres go flat
+  ambushRange: 60,          // an ambushing team holds its fire until an enemy is this close, or it is fired on
+  coverRoute: 5,            // how strongly a cautious attacker's route keeps out of sight of the flags (0: shortest way)
+  breakShare: 0.7,          // a side gives up when this share of its units is broken or gone
+  building: { cover: [0.35, 0.55], spot: 0.12, spotFiring: 0.6, ignore: 3.2 },   // exposure intact / damaged; how hard a garrison is to see
+};

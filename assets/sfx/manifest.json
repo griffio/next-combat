@@ -1,0 +1,335 @@
+{
+ "_note": "Written by tools/gen_sfx.mjs. sounds.<id>.takes are files in this folder (src: elevenlabs = generated, cc0:<name> = CC0 recording carried over from Tarawa); the engine never plays the same take twice running and synthesises a stand-in for a sound with no file. cat names the level the clip was mastered to (levels: peak-RMS over the loudest 50 ms, dBFS; loops: mean RMS). Loops are WAV and wrap seamlessly.",
+ "levels": {
+  "gun": -14,
+  "explosion": -8,
+  "impact": -22,
+  "ui": -20,
+  "loop": -24
+ },
+ "sounds": {
+  "rifle_burst": {
+   "cat": "gun",
+   "takes": [
+    {
+     "file": "rifle_burst_a.mp3",
+     "dur": 0.62,
+     "src": "elevenlabs"
+    },
+    {
+     "file": "rifle_burst_b.mp3",
+     "dur": 1,
+     "src": "elevenlabs"
+    },
+    {
+     "file": "rifle_burst_c.mp3",
+     "dur": 0.87,
+     "src": "elevenlabs"
+    }
+   ]
+  },
+  "sniper_shot": {
+   "cat": "gun",
+   "takes": [
+    {
+     "file": "sniper_shot_a.mp3",
+     "dur": 2.48,
+     "src": "elevenlabs"
+    },
+    {
+     "file": "sniper_shot_b.mp3",
+     "dur": 2.48,
+     "src": "elevenlabs"
+    }
+   ]
+  },
+  "mg_burst": {
+   "cat": "gun",
+   "takes": [
+    {
+     "file": "mg_burst_a.mp3",
+     "dur": 0.71,
+     "src": "elevenlabs"
+    },
+    {
+     "file": "mg_burst_b.mp3",
+     "dur": 1.04,
+     "src": "elevenlabs"
+    }
+   ]
+  },
+  "rocket_launch": {
+   "cat": "gun",
+   "takes": [
+    {
+     "file": "rocket_launch_a.mp3",
+     "dur": 1.49,
+     "src": "elevenlabs"
+    },
+    {
+     "file": "rocket_launch_b.mp3",
+     "dur": 1.76,
+     "src": "elevenlabs"
+    }
+   ]
+  },
+  "tank_cannon": {
+   "cat": "gun",
+   "takes": [
+    {
+     "file": "tank_cannon_a.mp3",
+     "dur": 1.79,
+     "src": "elevenlabs"
+    },
+    {
+     "file": "tank_cannon_b.mp3",
+     "dur": 2.48,
+     "src": "elevenlabs"
+    }
+   ]
+  },
+  "explosion_small": {
+   "cat": "explosion",
+   "takes": [
+    {
+     "file": "explosion_small_a.mp3",
+     "dur": 1.76,
+     "src": "elevenlabs"
+    },
+    {
+     "file": "explosion_small_b.mp3",
+     "dur": 1.76,
+     "src": "elevenlabs"
+    }
+   ]
+  },
+  "explosion_medium": {
+   "cat": "explosion",
+   "takes": [
+    {
+     "file": "explosion_medium_a.mp3",
+     "dur": 2.48,
+     "src": "elevenlabs"
+    },
+    {
+     "file": "explosion_medium_b.mp3",
+     "dur": 2.48,
+     "src": "elevenlabs"
+    }
+   ]
+  },
+  "explosion_large": {
+   "cat": "explosion",
+   "takes": [
+    {
+     "file": "explosion_large_a.mp3",
+     "dur": 3.48,
+     "src": "elevenlabs"
+    },
+    {
+     "file": "explosion_large_b.mp3",
+     "dur": 3.48,
+     "src": "elevenlabs"
+    }
+   ]
+  },
+  "shell_incoming": {
+   "cat": "impact",
+   "takes": [
+    {
+     "file": "shell_incoming_a.mp3",
+     "dur": 1.6,
+     "src": "elevenlabs"
+    },
+    {
+     "file": "shell_incoming_b.mp3",
+     "dur": 1.6,
+     "src": "elevenlabs"
+    }
+   ]
+  },
+  "collapse": {
+   "cat": "impact",
+   "takes": [
+    {
+     "file": "collapse_a.mp3",
+     "dur": 3.48,
+     "src": "elevenlabs"
+    },
+    {
+     "file": "collapse_b.mp3",
+     "dur": 2.72,
+     "src": "elevenlabs"
+    }
+   ]
+  },
+  "bullet_crack": {
+   "cat": "impact",
+   "takes": [
+    {
+     "file": "bullet_crack_a.mp3",
+     "dur": 0.3,
+     "src": "elevenlabs"
+    },
+    {
+     "file": "bullet_crack_b.mp3",
+     "dur": 0.38,
+     "src": "elevenlabs"
+    }
+   ]
+  },
+  "ricochet": {
+   "cat": "impact",
+   "takes": [
+    {
+     "file": "ricochet_a.mp3",
+     "dur": 0.88,
+     "src": "elevenlabs"
+    }
+   ]
+  },
+  "metal_clang": {
+   "cat": "impact",
+   "takes": [
+    {
+     "file": "metal_clang_a.mp3",
+     "dur": 1.48,
+     "src": "elevenlabs"
+    }
+   ]
+  },
+  "crunch": {
+   "cat": "impact",
+   "takes": [
+    {
+     "file": "crunch_a.mp3",
+     "dur": 0.86,
+     "src": "elevenlabs"
+    }
+   ]
+  },
+  "debris": {
+   "cat": "impact",
+   "takes": [
+    {
+     "file": "debris_a.mp3",
+     "dur": 1.88,
+     "src": "cc0:debris"
+    }
+   ]
+  },
+  "engine_tank": {
+   "cat": "loop",
+   "loop": true,
+   "takes": [
+    {
+     "file": "engine_tank_a.wav",
+     "dur": 4.41,
+     "src": "elevenlabs"
+    }
+   ]
+  },
+  "ambience": {
+   "cat": "loop",
+   "loop": true,
+   "takes": [
+    {
+     "file": "ambience_a.wav",
+     "dur": 8.91,
+     "src": "elevenlabs"
+    }
+   ]
+  },
+  "battle": {
+   "cat": "loop",
+   "loop": true,
+   "takes": [
+    {
+     "file": "battle_a.wav",
+     "dur": 7.11,
+     "src": "elevenlabs"
+    }
+   ]
+  },
+  "ui_select": {
+   "cat": "ui",
+   "takes": [
+    {
+     "file": "ui_select_a.mp3",
+     "dur": 0.14,
+     "src": "elevenlabs"
+    }
+   ]
+  },
+  "ui_order": {
+   "cat": "ui",
+   "takes": [
+    {
+     "file": "ui_order_a.mp3",
+     "dur": 0.48,
+     "src": "elevenlabs"
+    }
+   ]
+  },
+  "ui_deny": {
+   "cat": "ui",
+   "takes": [
+    {
+     "file": "ui_deny_a.mp3",
+     "dur": 0.46,
+     "src": "elevenlabs"
+    }
+   ]
+  },
+  "ui_radio": {
+   "cat": "ui",
+   "takes": [
+    {
+     "file": "ui_radio_a.mp3",
+     "dur": 0.6,
+     "src": "elevenlabs"
+    }
+   ]
+  },
+  "ui_flag_won": {
+   "cat": "ui",
+   "takes": [
+    {
+     "file": "ui_flag_won_a.mp3",
+     "dur": 1.48,
+     "src": "elevenlabs"
+    }
+   ]
+  },
+  "ui_flag_lost": {
+   "cat": "ui",
+   "takes": [
+    {
+     "file": "ui_flag_lost_a.mp3",
+     "dur": 1.48,
+     "src": "elevenlabs"
+    }
+   ]
+  },
+  "ui_win": {
+   "cat": "ui",
+   "takes": [
+    {
+     "file": "ui_win_a.mp3",
+     "dur": 2.09,
+     "src": "elevenlabs"
+    }
+   ]
+  },
+  "ui_lose": {
+   "cat": "ui",
+   "takes": [
+    {
+     "file": "ui_lose_a.mp3",
+     "dur": 3,
+     "src": "elevenlabs"
+    }
+   ]
+  }
+ }
+}

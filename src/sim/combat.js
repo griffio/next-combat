@@ -1,0 +1,331 @@
+// Fire: who shoots at whom, what a round does, suppression, casualties, shells in flight, blasts, artillery, and
+// what blasts do to buildings, hedges, trees and the tank. Hit maths is Tarawa's (range falloff x shooter x exposure).
+import { clamp, dist, normAngle } from '../util.js';
+import { F } from '../world/terrain.js';
+import { W, RULES, TANK, STANCE_H, STANCE_EYE, STANCE_EXPOSE, STANCE_AIM, STAND, CROUCH, PRONE, OK, DOWN, DEAD } from './data.js';
+
+const S = RULES.supp, B = RULES.building;
+const COMPASS = ['E', 'SE', 'S', 'SW', 'W', 'NW', 'N', 'NE'];
+export const bearing = (ax, ay, bx, by) => COMPASS[((Math.round(Math.atan2(by - ay, bx - ax) / (Math.PI / 4)) % 8) + 8) % 8];
+
+// full inside effective range falling to 55% at its edge, then away to nothing at maximum range
+export function rangeFactor(w, d) { return d <= w.eff ? 1 - 0.45 * (d / w.eff) ** 2 : 0.55 * Math.max(0, 1 - (d - w.eff) / (w.range - w.eff)); }
+
+// the highest a man may rise to shoot: pinned men stay flat, suppressed men kneel at most
+const topStance = (m) => (m.supp >= S.pinned || m.unit.state === 'pinned') ? PRONE : m.supp >= S.suppressed ? CROUCH : STAND;
+// line from a man (at a stance) to a target man; a garrison looks out of, and is seen at, its windows
+function losMan(g, m, e, stance) {
+  const T = g.T, eb = T.groundAt(e.x, e.y);
+  return T.los(m.x, m.y, T.groundAt(m.x, m.y) + (m.inB ? 1.5 : STANCE_EYE[stance]), e.x, e.y, eb, eb + (e.inB ? 1.6 : STANCE_H[e.stance]), m.inB ? B.ignore : 1.2, e.inB ? B.ignore : 1.2);
+}
+// how much of a target a bullet can find, given the line to him
+const exposure = (g, e, frac, conceal) => frac * (e.inB && e.unit.bld >= 0 ? B.cover[Math.min(1, g.buildings[e.unit.bld].state)] : STANCE_EXPOSE[e.stance]) * (e.moving ? 0.8 : 1) * Math.exp(-1.2 * conceal);
+
+export function suppress(g, m, amount, fx, fy) {
+  const u = m.unit;
+  if (Math.abs(normAngle(Math.atan2(fy - m.y, fx - m.x) - u.facing)) > 1.75) amount *= S.flank;   // from the flank or behind
+  m.supp = Math.min(100, m.supp + amount * (m.inB ? S.inBuilding : 1));
+  for (const o of u.men) if (o !== m && o.state === OK && dist(o.x, o.y, m.x, m.y) < S.near) o.supp = Math.min(100, o.supp + amount * S.nearShare * (o.inB ? S.inBuilding : 1));
+  if (u.order.ambush) u.sprung = true;
+}
+
+// A hit is a casualty: dead, or down and out of the fight. by: the unit that did it (or null); cause: for the log.
+export function casualty(g, m, lethal, by, cause) {
+  if (m.state !== OK) return;
+  const u = m.unit, M = RULES.morale;
+  m.state = g.rng() < lethal ? DEAD : DOWN; m.target = null; m.moving = false; m.stance = PRONE; m.bodySeen = m.visT > g.t;
+  u.hitAt = g.t;
+  u.morale = Math.max(0, u.morale - (m.state === DEAD ? M.killed : M.down) - (m.leader ? M.leader : 0));
+  g.sides[m.side].lost++; if (by && by.side !== m.side) g.sides[by.side].kills++;
+  for (const o of g.units) if (o !== u && o.side === u.side && o.alive && o.kind !== 'tank' && dist(o.x, o.y, m.x, m.y) < M.nearRadius) o.morale = Math.max(0, o.morale - M.nearLoss);
+  if (m.w !== 'rifle') { const o = u.men.find(x => x.state === OK && x.w === 'rifle'); if (o) { o.w = m.w; m.w = 'rifle'; o.cd = 4; o.target = null; o.pickT = 0; } }   // a team-mate takes up the launcher or the scoped rifle
+  g.ev({ type: 'casualty', side: m.side, x: m.x, y: m.y, dead: m.state === DEAD });
+  g.say(m.side, 'casualty', `${u.id} lost a man to ${cause || (by ? 'fire from the ' + bearing(m.x, m.y, by.x, by.y) : 'enemy fire')}`, m.x, m.y);
+}
+
+// one burst of small-arms fire at a man. sx,sy: the muzzle; mod: the shooter's steadiness. Returns whether it hit.
+function burst(g, w, side, by, sx, sy, tg, d, mod, frac, conceal) {
+  const pr = w.acc * RULES.hitScale * rangeFactor(w, d) * mod * exposure(g, tg, frac, conceal);
+  let hit = false;
+  for (let r = 0; r < w.burst; r++) {
+    const h = !hit && g.rng() < pr * (r ? 0.55 : 1);
+    if (h) hit = true;
+    suppress(g, tg, w.sup * (1 - (1 - frac) * 0.5) * (h ? 1.4 : 1), sx, sy);
+  }
+  g.ev({ type: 'shot', w: w.name, side, x: sx, y: sy, tx: tg.x, ty: tg.y, n: w.burst, hit });
+  if (hit) { if (w.fear) tg.unit.morale = Math.max(0, tg.unit.morale - w.fear); casualty(g, tg, w.lethal, by); }
+  return hit;
+}
+
+function pickTarget(g, m) {
+  const u = m.unit, w = W[m.w], t = g.t, hold = u.order.ambush && !u.sprung;
+  const cands = [];
+  for (const e of g.men) {
+    if (e.side === m.side || e.state !== OK || e.visT <= t) continue;
+    const d = dist(m.x, m.y, e.x, e.y);
+    if (d > w.range || (hold && d > RULES.ambushRange)) continue;
+    cands.push([rangeFactor(w, d) * (e === m.target ? 1.3 : 1) * (e.w !== 'rifle' ? 1.2 : 1), e, d]);
+  }
+  cands.sort((a, b) => b[0] - a[0]);
+  let best = null, bs = 0.02, bd = 0;
+  const st = m.inB ? CROUCH : topStance(m);
+  for (let k = 0; k < Math.min(3, cands.length); k++) {
+    const [s, e, d] = cands[k], L = losMan(g, m, e, st), v = s * L.frac * Math.exp(-1.2 * L.conceal);
+    if (v > bs) { bs = v; best = e; bd = d; }
+  }
+  if (best && best !== m.target) m.aimT = w.aim * (0.5 + bd / w.range) * (1 + m.supp / 100);
+  m.target = best;
+}
+
+function shoot(g, m, tg, d) {
+  const u = m.unit, w = W[m.w];
+  let L = null, st = CROUCH;
+  if (m.inB) L = losMan(g, m, tg, CROUCH);
+  else for (st = m.moving ? STAND : PRONE; st >= topStance(m); st--) { L = losMan(g, m, tg, st); if (L.frac > 0.15) break; }   // as low as still gives a line
+  if (!L || L.frac <= 0.15) { m.cd = 0.5; m.pickT = 0; m.target = null; return; }
+  if (!m.moving) { m.stance = Math.max(st, 0); m.upT = g.t; m.dir = Math.atan2(tg.y - m.y, tg.x - m.x); }
+  const mod = STANCE_AIM[st] * (1 - m.supp / 130) * (m.moving ? 0.35 : 1) * (u.state === 'shaken' ? 0.85 : u.state === 'pinned' ? 0.7 : 1);
+  burst(g, w, m.side, u, m.x, m.y, tg, d, mod, L.frac, L.conceal);
+  m.firedT = g.t; u.firedAt = g.t; if (u.order.ambush) u.sprung = true;
+  m.cd = w.rate * (0.6 + 0.9 * d / w.range) * g.rng.range(0.8, 1.2) * (m.supp >= S.pinned ? 2.2 : 1);
+}
+
+// ordered to fire on a place with nothing in sight there: rounds land about the point and keep heads down
+function areaFire(g, m) {
+  const u = m.unit, o = u.order, w = W[m.w], T = g.T;
+  if (o.type !== 'fire' || m.moving || m.w === 'sniper' || m.cd > 0) return;
+  const d = dist(m.x, m.y, o.fx, o.fy);
+  if (d > w.range || d < 6) return;
+  const st = m.inB ? CROUCH : Math.max(topStance(m), CROUCH), b = T.groundAt(o.fx, o.fy);      // kneeling, or flat if that is as high as he may rise
+  const L = T.los(m.x, m.y, T.groundAt(m.x, m.y) + (m.inB ? 1.5 : STANCE_EYE[st]), o.fx, o.fy, b, b + 1.6, m.inB ? B.ignore : 1.2, 1);
+  if (L.frac <= 0 && (L.blockD < 0 || L.blockD < d - 14)) { m.cd = 1.5; return; }    // no line to the place or to the wall in front of it
+  m.stance = st; m.upT = g.t; m.dir = Math.atan2(o.fy - m.y, o.fx - m.x);
+  const s = 3 + d * 0.02;
+  for (let r = 0; r < w.burst; r++) {
+    const px = o.fx + g.rng.gauss() * s, py = o.fy + g.rng.gauss() * s;
+    for (const e of g.men) {
+      if (e.side === m.side || e.state !== OK) continue;
+      const dd = dist(px, py, e.x, e.y); if (dd > S.near) continue;
+      suppress(g, e, w.sup * (1 - dd / S.near) * 0.8, m.x, m.y);
+      if (dd < 1.2 && g.rng() < 0.06 * (e.inB ? B.cover[0] : STANCE_EXPOSE[e.stance])) casualty(g, e, w.lethal, u);
+    }
+  }
+  g.ev({ type: 'shot', w: w.name, side: m.side, x: m.x, y: m.y, tx: o.fx, ty: o.fy, n: w.burst, hit: false });
+  m.firedT = g.t; u.firedAt = g.t;
+  m.cd = w.rate * 1.3 * g.rng.range(0.8, 1.2);
+}
+
+// the man with the launcher: the enemy tank first, then a place he was ordered to hit, then a garrison in sight
+function stepRocket(g, m, dt) {
+  const u = m.unit, w = W.rocket, T = g.T;
+  if (u.rockets <= 0) { m.w = 'rifle'; m.target = null; return; }
+  if ((m.pickT -= dt) <= 0) {
+    m.pickT = 0.8;
+    const hold = u.order.ambush && !u.sprung;
+    let tg = null;
+    const tk = g.units.find(e => e.side !== m.side && e.kind === 'tank' && e.alive && e.visT > g.t);
+    if (tk) {
+      const d = dist(m.x, m.y, tk.x, tk.y), b = T.groundAt(tk.x, tk.y);
+      if (d >= w.min && d <= (hold ? 90 : w.range) && T.los(m.x, m.y, T.groundAt(m.x, m.y) + 1.5, tk.x, tk.y, b, b + TANK.height, m.inB ? B.ignore : 1.2, 3).frac > 0.3) tg = { tank: tk };
+    }
+    if (!tg && u.order.type === 'fire') { const d = dist(m.x, m.y, u.order.fx, u.order.fy); if (d >= w.min && d <= w.range) tg = { x: u.order.fx, y: u.order.fy }; }
+    if (!tg && u.rockets > 2 && !hold) {
+      let bd = w.range;
+      for (const e of g.men) if (e.side !== m.side && e.state === OK && e.inB && e.visT > g.t) { const d = dist(m.x, m.y, e.x, e.y); if (d >= w.min && d < bd) { bd = d; tg = { x: e.x, y: e.y }; } }
+    }
+    if (tg && !m.target) m.aimT = w.aim;
+    m.target = tg;
+  }
+  const tg = m.target;
+  if (!tg || m.moving) return;
+  if (m.aimT > 0) { m.aimT -= dt; return; }
+  if (m.cd > 0) return;
+  const tx = tg.tank ? tg.tank.x : tg.x, ty = tg.tank ? tg.tank.y : tg.y, d = dist(m.x, m.y, tx, ty);
+  m.stance = CROUCH; m.upT = g.t; m.dir = Math.atan2(ty - m.y, tx - m.x);
+  const p = w.acc * rangeFactor(w, d) * (1 - m.supp / 130) * (u.state === 'shaken' ? 0.85 : 1) * (tg.tank && Math.abs(tg.tank.speed) > 1 ? 0.7 : 1);
+  const hit = g.rng() < p, sc = hit ? 0 : 2 + d * 0.05;
+  fireShell(g, { w: 'rocket', side: m.side, by: u, x: m.x, y: m.y, tx: tx + g.rng.gauss() * sc, ty: ty + g.rng.gauss() * sc, hitUnit: hit && tg.tank ? tg.tank : null });
+  u.rockets--; m.cd = w.rate; m.firedT = g.t; u.firedAt = g.t; u.sprung = true; m.pickT = 0; m.target = null;
+}
+
+export function stepCombat(g, dt, fwd) {
+  const men = g.men, n = men.length;
+  for (let i = 0; i < n; i++) {
+    const m = men[fwd ? i : n - 1 - i];
+    if (m.state !== OK) continue;
+    const u = m.unit;
+    if (m.supp > 0) m.supp = Math.max(0, m.supp - (S.decay + (m.inB || m.stance === PRONE ? S.decayCover : 0)) * dt);
+    if (m.cd > 0) m.cd -= dt;
+    if (u.state === 'broken' || (m.moving && (u.order.type === 'rush' || u.fleeing))) { m.target = null; continue; }
+    if (m.w === 'rocket') { stepRocket(g, m, dt); continue; }
+    if ((m.pickT -= dt) <= 0) { m.pickT = 0.6; pickTarget(g, m); }
+    const tg = m.target;
+    if (!tg) { areaFire(g, m); continue; }
+    const d = dist(m.x, m.y, tg.x, tg.y), w = W[m.w];
+    if (tg.state !== OK || tg.visT <= g.t || d > w.range) { m.target = null; continue; }
+    if (m.moving && d > 60) continue;        // men on the move only snap-shoot close in
+    if (m.aimT > 0) { m.aimT -= dt; continue; }
+    if (m.cd <= 0) shoot(g, m, tg, d);
+  }
+}
+
+// ---- the tank's guns (called from vehicles.js) -----------------------------------------------------------------
+export function tankCoax(g, u, tg, d) {
+  const T = g.T, eb = T.groundAt(tg.x, tg.y);
+  const L = T.los(u.x, u.y, T.groundAt(u.x, u.y) + 2.1, tg.x, tg.y, eb, eb + (tg.inB ? 1.6 : STANCE_H[tg.stance]), 2.5, tg.inB ? B.ignore : 1.2);
+  if (L.frac <= 0.1) return false;
+  burst(g, W.coax, u.side, u, u.x + Math.cos(u.tdir) * 2.5, u.y + Math.sin(u.tdir) * 2.5, tg, d, (Math.abs(u.speed) > 0.5 ? 0.5 : 1) * (g.t < u.shockT ? 0.7 : 1), L.frac, L.conceal);
+  u.firedT = g.t; u.firedAt = g.t;
+  return true;
+}
+// tx,ty: where it is laid; hitUnit: the tank it will strike, when the roll was a hit
+export function tankCannon(g, u, tx, ty, hitUnit) {
+  const mx = u.x + Math.cos(u.tdir) * 5.5, my = u.y + Math.sin(u.tdir) * 5.5;      // the muzzle of the drawn gun
+  fireShell(g, { w: 'cannon', side: u.side, by: u, x: mx, y: my, tx, ty, hitUnit });
+  u.firedT = g.t; u.firedAt = g.t; u.recoil = 1;
+}
+
+// ---- shells ---------------------------------------------------------------------------------------------------
+// A direct-fire round flies until it reaches its mark or the first thing in its way (a wall, a crest, a house).
+export function fireShell(g, s) {
+  const T = g.T, w = W[s.w], d = dist(s.x, s.y, s.tx, s.ty), b = T.groundAt(s.tx, s.ty);
+  if (!s.hitUnit && d > 3) {
+    const L = T.los(s.x, s.y, T.groundAt(s.x, s.y) + (s.w === 'cannon' ? 2.1 : 1.3), s.tx, s.ty, b + 0.1, b + 1.3, 3.2, 1);
+    if (L.frac <= 0 && L.blockD > 0) { const k = Math.min(1, (L.blockD + 1.2) / d); s.tx = s.x + (s.tx - s.x) * k; s.ty = s.y + (s.ty - s.y) * k; }
+  }
+  s.sx = s.x; s.sy = s.y; s.d = dist(s.x, s.y, s.tx, s.ty); s.go = 0; s.speed = w.proj; s.dir = Math.atan2(s.ty - s.y, s.tx - s.x);
+  g.shells.push(s);
+  g.ev({ type: 'launch', w: w.name, side: s.side, x: s.x, y: s.y, tx: s.tx, ty: s.ty });
+}
+export function stepShells(g, dt) {
+  for (let i = g.shells.length - 1; i >= 0; i--) {
+    const s = g.shells[i];
+    s.go += s.speed * dt;
+    if (s.go < s.d) { const k = s.go / s.d; s.x = s.sx + (s.tx - s.sx) * k; s.y = s.sy + (s.ty - s.sy) * k; continue; }
+    g.shells.splice(i, 1);
+    const w = W[s.w], tk = s.hitUnit && s.hitUnit.alive ? s.hitUnit : null;
+    if (tk) { s.tx = tk.x; s.ty = tk.y; damageVehicle(g, tk, w, s.sx, s.sy, s.by, false); }
+    explode(g, s.tx, s.ty, w, s.by, tk);
+  }
+}
+
+// A blast at a point: casualties and suppression by distance and by what stands between, a crater, torn trees,
+// damage to the building it lands on, and to a tank it lands on or beside. by: the unit that fired it, or null.
+export function explode(g, x, y, w, by, struck = null) {
+  const he = w.he, T = g.T, gz = T.groundAt(x, y) + 0.6, M = RULES.morale, bid = T.bldAt(x, y);
+  g.ev({ type: 'explosion', x, y, r: he.r, power: he.power, w: w.name });
+  for (const m of g.men) {
+    if (m.state !== OK) continue;
+    const d = dist(x, y, m.x, m.y); if (d > he.r * 3) continue;
+    const u = m.unit, inner = clamp(1 - d / he.r, 0, 1), sheltered = m.inB && u.bld !== bid;
+    m.supp = Math.min(100, m.supp + (25 + 75 * inner) * clamp(1.5 - d / (he.r * 2), 0, 1) * (sheltered ? 0.5 : 1));
+    if (u.order.ambush && inner > 0) u.sprung = true;
+    if (inner <= 0) continue;
+    const b = T.groundAt(m.x, m.y), L = T.los(x, y, gz, m.x, m.y, b, b + STANCE_H[m.stance], 0.5, m.inB ? B.ignore : 1.2);
+    const pk = he.power * Math.pow(inner, 1.4) * (0.2 + 0.8 * L.frac) * (m.stance === PRONE ? 0.5 : 1) * (sheltered ? 0.4 : 1);
+    u.morale = Math.max(0, u.morale - M.blast * inner); u.hitAt = Math.max(u.hitAt, g.t - 2);
+    if (g.rng() < pk * 0.72) casualty(g, m, 0.58, by, 'a shell burst');
+  }
+  for (const tk of g.units) {
+    if (tk.kind !== 'tank' || !tk.alive || tk === struck) continue;
+    const d = dist(x, y, tk.x, tk.y);
+    if (d < 3) damageVehicle(g, tk, w, x, y, by, true);
+    else if (d < he.r * 0.6 && !tk.immob && g.rng() < 0.04 * he.power) { tk.immob = true; g.say(tk.side, 'tankhit', 'T1 lost a track to a near miss: immobilised', tk.x, tk.y); g.ev({ type: 'ricochet', x: tk.x, y: tk.y, side: tk.side }); }
+  }
+  const b = bid >= 0 ? g.buildings[bid] : g.buildingNear(x, y, 3);
+  if (b && w.vsStruct) damageBuilding(g, b, w.vsStruct * (bid >= 0 ? 1 : 0.5), by);
+  if (he.power >= 1.3 && bid < 0) T.addCrater(x, y, he.r * 0.3, he.power * 0.3);
+  let torn = false;
+  for (const tr of g.map.trees) {
+    if (tr.state === 2) continue;
+    const d = dist(x, y, tr.x, tr.y);
+    if (d < he.r * 0.45) { tr.state = 2; torn = true; } else if (d < he.r && tr.state === 0 && g.rng() < 0.7) { tr.state = 1; torn = true; }
+  }
+  if (torn) g.map.treesRev = (g.map.treesRev || 0) + 1;
+}
+
+export function damageBuilding(g, b, dmg, by) {
+  if (b.state === 2) return;
+  b.hp -= dmg;
+  for (const m of g.men) if (m.state === OK && m.inB && m.unit.bld === b.id) { m.supp = Math.min(100, m.supp + 30 * dmg); if (g.rng() < 0.1 * dmg) casualty(g, m, 0.5, by, 'a hit on the building'); }
+  if (b.hp <= 0) collapse(g, b, by);
+  else if (b.hp <= b.hp0 / 2 && b.state === 0) { b.state = 1; g.ev({ type: 'bdamage', id: b.id, x: b.x, y: b.y }); }
+}
+// The building comes down: whoever was in it is lucky to walk out; what is left is a heap of rubble that gives low
+// cover, no longer blocks sight, and that paths now cross.
+function collapse(g, b, by) {
+  const T = g.T;
+  b.state = 2; b.hp = 0;
+  for (const m of g.men) if (m.state === OK && m.inB && m.unit.bld === b.id) { if (g.rng() < 0.6) casualty(g, m, 0.58, by, 'the collapse'); else m.supp = 100; }
+  for (const u of g.units) if (u.bld === b.id) { u.bld = -1; u.settled = false; u.morale = Math.max(0, u.morale - 15); for (const m of u.men) m.inB = false; }
+  T.stampRect(b.x, b.y, b.w + 5, b.h + 5, b.rot, (k) => { T.rubble[k] = Math.max(T.rubble[k], 0.5); });
+  T.stampRect(b.x, b.y, b.w, b.h, b.rot, (k) => { T.obj[k] = 0.4 + g.rng() * 1.0; T.flags[k] = (T.flags[k] & ~F.BUILDING) | F.RUBBLE; T.rubble[k] = 1; T.bld[k] = -1; });
+  g.ev({ type: 'collapse', id: b.id, x: b.x, y: b.y, w: b.w, h: b.h, rot: b.rot });
+  g.say(-1, 'collapse', `${b.name || 'A building'} at ${g.nearestLandmark(b.x, b.y).name} collapsed`, b.x, b.y);
+}
+
+// fx,fy: where the round came from, which decides the face it strikes; top: plunging fire meets the thin roof
+export function damageVehicle(g, tk, w, fx, fy, by, top) {
+  const a = Math.abs(normAngle(Math.atan2(fy - tk.y, fx - tk.x) - tk.dir));
+  const face = top ? 2 : a < 0.8 ? 0 : a > 2.35 ? 2 : 1, where = top ? 'top' : ['front', 'side', 'rear'][face];
+  tk.shockT = g.t + 5; tk.hitAt = g.t;
+  if (w.pen * g.rng.range(0.8, 1.2) > TANK.armor[face]) {
+    tk.hp -= w.vsVeh * g.rng.range(0.7, 1.3);
+    if (g.rng() < 0.25) tk.immob = true;
+    g.ev({ type: 'penetration', x: tk.x, y: tk.y, side: tk.side });
+    if (tk.hp <= 0) return destroyTank(g, tk, by);
+    g.say(tk.side, 'tankhit', `T1 hit in the ${where} and damaged` + (tk.immob ? ', immobilised' : ''), tk.x, tk.y);
+  } else {
+    g.ev({ type: 'ricochet', x: tk.x, y: tk.y, side: tk.side });
+    g.say(tk.side, 'tankhit', `T1 hit in the ${where}: no penetration`, tk.x, tk.y);
+  }
+}
+function destroyTank(g, tk, by) {
+  const T = g.T;
+  tk.alive = false; tk.wreck = true; tk.speed = 0; tk.path = null; tk.hp = 0; tk.moving = false;
+  T.stampRect(tk.x, tk.y, TANK.len, TANK.wid, tk.dir, (k) => { T.obj[k] = 1.7; T.flags[k] |= F.WRECK; });
+  g.fires.push({ x: tk.x, y: tk.y, r: 3, until: g.t + 900 });
+  g.sides[tk.side].lost++; if (by && by.side !== tk.side) g.sides[by.side].kills++;
+  for (const o of g.units) if (o.alive && o.kind !== 'tank') {
+    if (o.side === tk.side) { if (dist(o.x, o.y, tk.x, tk.y) < 150) o.morale = Math.max(0, o.morale - 8); } else o.morale = Math.min(100, o.morale + 5);
+  }
+  g.ev({ type: 'tankdead', x: tk.x, y: tk.y, side: tk.side });
+  g.say(-1, 'tankdead', `${g.sides[tk.side].name} tank destroyed`, tk.x, tk.y);
+}
+
+// ---- artillery --------------------------------------------------------------------------------------------------
+// Off-map guns: any point on the map, no line of sight needed, a wait and a wide scatter. That makes it speculative:
+// it is aimed at where the enemy probably is.
+export function callArtillery(g, side, x, y) {
+  const s = g.sides[side], A = RULES.arty;
+  if (typeof x !== 'number' || typeof y !== 'number' || !Number.isFinite(x) || !Number.isFinite(y)) return { ok: false, why: 'no target' };
+  if (s.arty.left <= 0) return { ok: false, why: 'no fire missions left' };
+  if (g.t < s.arty.readyAt) return { ok: false, why: `battery busy for another ${Math.ceil(s.arty.readyAt - g.t)} s` };
+  x = clamp(x, 0, g.map.w); y = clamp(y, 0, g.map.h);
+  s.arty.left--; s.arty.readyAt = g.t + A.cooldown;
+  const shells = [];
+  for (let i = 0; i < A.shells; i++) shells.push({ t: g.t + A.delay + (i / (A.shells - 1)) * A.over + g.rng.range(-0.4, 0.4), x: clamp(x + g.rng.gauss() * A.scatter, 1, g.map.w - 1), y: clamp(y + g.rng.gauss() * A.scatter, 1, g.map.h - 1), warned: false });
+  g.missions.push({ side, x, y, t0: g.t, land: g.t + A.delay, shells, told: false });
+  g.ev({ type: 'artycall', side, x, y });
+  g.say(side, 'arty', `Fire mission called on ${g.nearestLandmark(x, y).name}, landing in ${A.delay} s`, x, y);
+  return { ok: true, lands: A.delay };
+}
+export function stepArtillery(g, dt) {
+  const A = RULES.arty;
+  for (let i = g.missions.length - 1; i >= 0; i--) {
+    const ms = g.missions[i];
+    for (let k = ms.shells.length - 1; k >= 0; k--) {
+      const sh = ms.shells[k];
+      if (!sh.warned && g.t >= sh.t - A.warn) {       // the whistle: everyone near goes flat
+        sh.warned = true; g.ev({ type: 'incoming', x: sh.x, y: sh.y });
+        for (const m of g.men) if (m.state === OK && !m.inB && dist(m.x, m.y, sh.x, sh.y) < A.duck) { m.supp = Math.max(m.supp, S.pinned + 6); if (!m.moving) m.stance = PRONE; }
+      }
+      if (g.t >= sh.t) {
+        ms.shells.splice(k, 1);
+        if (!ms.told) { ms.told = true; g.say(-1, 'shelling', `Artillery falling on ${g.nearestLandmark(ms.x, ms.y).name}`, ms.x, ms.y); }
+        explode(g, sh.x, sh.y, W.shell, null);
+      }
+    }
+    if (!ms.shells.length) g.missions.splice(i, 1);
+  }
+}

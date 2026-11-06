@@ -1,0 +1,123 @@
+// The tactical markings drawn over the world on a 2D canvas: flags and their capture rings, unit labels and far-zoom
+// counters, selection, order paths, last-known enemy markers, artillery reticles, the sight ruler, landmark names.
+import { RULES, OK } from '../sim/data.js';
+import { sightLine } from './viewshed.js';
+
+const COL = ['#6fb1e6', '#e8705a'], AMBER = '#e6b455', INK = '#e9e6d6';
+const STATE_COL = { steady: '#9fc77a', shaken: AMBER, pinned: '#e8705a', broken: '#ff4d3a' };
+const KIND = { rifle: 'R', sniper: 'S', rocket: 'K', tank: 'T' };
+
+export class Overlay {
+  constructor(canvas) { this.c = canvas; this.ctx = canvas.getContext('2d'); this.w = 0; this.h = 0; this.dpr = 1; }
+  resize(w, h, dpr) { this.w = w; this.h = h; this.dpr = dpr; this.c.width = Math.round(w * dpr); this.c.height = Math.round(h * dpr); }
+  clear() { this.ctx.setTransform(1, 0, 0, 1, 0, 0); this.ctx.clearRect(0, 0, this.c.width, this.c.height); }
+
+  draw(app) {
+    const g = app.game, ctx = this.ctx, cam = app.cam, z = cam.zoom, k = app.k, me = app.side;
+    const sh = app.gfx && app.gfx.shake ? app.gfx.shake : { x: 0, y: 0 };
+    const X = (wx) => (wx - cam.x - sh.x) * z + this.w / 2, Y = (wy) => (wy - cam.y - sh.y) * z + this.h / 2;
+    this.clear(); ctx.setTransform(this.dpr, 0, 0, this.dpr, 0, 0);
+    ctx.lineCap = 'round'; ctx.lineJoin = 'round'; ctx.textAlign = 'center'; ctx.textBaseline = 'middle';
+    const far = z < 3.2, t = g.t;
+    const ux = (u) => u.px + (u.x - u.px) * k, uy = (u) => u.py + (u.y - u.py) * k;
+
+    // landmark names, while the view is wide enough for them to help
+    if (z < 9) {
+      ctx.font = '600 11px "Avenir Next Condensed", "Arial Narrow", sans-serif'; ctx.fillStyle = 'rgba(233,230,214,0.55)'; ctx.strokeStyle = 'rgba(15,18,10,0.6)'; ctx.lineWidth = 3;
+      for (const l of g.map.landmarks) { if (l.kind === 'flag') continue; const s = l.name.toUpperCase(); ctx.strokeText(s, X(l.x), Y(l.y) - 14); ctx.fillText(s, X(l.x), Y(l.y) - 14); }
+    }
+
+    // flags
+    for (const f of g.flags) {
+      const x = X(f.x), y = Y(f.y), r = Math.max(10, f.r * z), c = COL[f.owner];
+      ctx.setLineDash([6, 6]); ctx.lineWidth = 1.5; ctx.strokeStyle = c; ctx.globalAlpha = 0.8;
+      ctx.beginPath(); ctx.arc(x, y, r, 0, 6.2832); ctx.stroke(); ctx.setLineDash([]);
+      if (f.capBy >= 0 && f.prog > 0) { ctx.strokeStyle = COL[f.capBy]; ctx.lineWidth = 4; ctx.globalAlpha = 1; ctx.beginPath(); ctx.arc(x, y, r, -1.5708, -1.5708 + f.prog * 6.2832); ctx.stroke(); }
+      ctx.globalAlpha = 1;
+      ctx.strokeStyle = '#1a1d12'; ctx.lineWidth = 2; ctx.beginPath(); ctx.moveTo(x, y + 4); ctx.lineTo(x, y - 20); ctx.stroke();
+      ctx.fillStyle = c; ctx.beginPath(); ctx.moveTo(x + 1, y - 20); ctx.lineTo(x + 17, y - 15 + Math.sin(app.time * 3 + f.x) * 1.5); ctx.lineTo(x + 1, y - 9); ctx.closePath(); ctx.fill(); ctx.stroke();
+      ctx.font = '700 12px sans-serif'; ctx.fillStyle = INK; ctx.strokeStyle = 'rgba(15,18,10,0.8)'; ctx.lineWidth = 3;
+      ctx.strokeText(f.name.toUpperCase(), x, y + 16); ctx.fillText(f.name.toUpperCase(), x, y + 16);
+    }
+
+    // our fire missions on the way, and the one being aimed
+    const A = RULES.arty;
+    const reticle = (x, y, label, alpha) => {
+      ctx.globalAlpha = alpha; ctx.strokeStyle = AMBER; ctx.lineWidth = 1.5; ctx.setLineDash([4, 5]);
+      ctx.beginPath(); ctx.arc(x, y, A.scatter * 1.8 * z, 0, 6.2832); ctx.stroke(); ctx.setLineDash([]);
+      ctx.beginPath(); ctx.moveTo(x - 9, y); ctx.lineTo(x + 9, y); ctx.moveTo(x, y - 9); ctx.lineTo(x, y + 9); ctx.stroke();
+      if (label) { ctx.font = '700 12px sans-serif'; ctx.fillStyle = AMBER; ctx.fillText(label, x, y - A.scatter * 1.8 * z - 9); }
+      ctx.globalAlpha = 1;
+    };
+    for (const m of g.missions) if (m.side === me || app.reveal) reticle(X(m.x), Y(m.y), m.land > t ? `SPLASH ${Math.ceil(m.land - t)}s` : 'SPLASH', 0.9);
+    if (app.armed === 'arty' && app.cursor) reticle(app.cursor.x, app.cursor.y, 'FIRE MISSION', 0.7);
+
+    // where enemy units were last seen
+    ctx.font = '700 11px sans-serif';
+    for (const u of g.units) {
+      if (u.side === me || !u.alive || app.reveal || u.visT > t || !u.lastSeen || t - u.lastSeen.t > RULES.spot.lastSeen) continue;
+      const a = 1 - (t - u.lastSeen.t) / RULES.spot.lastSeen, x = X(u.lastSeen.x), y = Y(u.lastSeen.y);
+      ctx.globalAlpha = 0.25 + 0.6 * a; ctx.strokeStyle = COL[1]; ctx.lineWidth = 1.5;
+      ctx.beginPath(); ctx.moveTo(x, y - 9); ctx.lineTo(x + 9, y); ctx.lineTo(x, y + 9); ctx.lineTo(x - 9, y); ctx.closePath(); ctx.stroke();
+      ctx.fillStyle = COL[1]; ctx.fillText('?', x, y + 0.5); ctx.globalAlpha = 1;
+    }
+
+    // units
+    for (const u of g.units) {
+      const own = u.side === me, seen = own || app.reveal || u.visT > t;
+      if (!u.alive || !seen) continue;
+      const x = X(ux(u)), y = Y(uy(u)), sel = app.selected.has(u.uid), c = COL[u.side];
+      if (sel) {
+        ctx.strokeStyle = '#ffffff'; ctx.lineWidth = 1.5; ctx.globalAlpha = 0.9;
+        if (u.kind === 'tank') { ctx.beginPath(); ctx.arc(x, y, Math.max(12, 4.6 * z), 0, 6.2832); ctx.stroke(); }
+        else for (const m of u.men) if (m.state === OK) { ctx.beginPath(); ctx.arc(X(m.px + (m.x - m.px) * k), Y(m.py + (m.y - m.py) * k), Math.max(5, 0.75 * z), 0, 6.2832); ctx.stroke(); }
+        ctx.globalAlpha = 1;
+        this.orderMarks(app, u, X, Y, x, y);
+      }
+      if (far) {
+        ctx.fillStyle = c; ctx.strokeStyle = sel ? '#fff' : STATE_COL[u.state] || '#1a1d12'; ctx.lineWidth = sel ? 2.5 : 2;
+        ctx.beginPath(); ctx.roundRect(x - 13, y - 9, 26, 18, 3); ctx.fill(); ctx.stroke();
+        ctx.fillStyle = '#10130b'; ctx.font = '700 11px sans-serif'; ctx.fillText(own ? u.id : KIND[u.kind], x, y + 0.5);
+      } else if (own) {
+        const ly = y - Math.max(16, (u.kind === 'tank' ? 4.5 : 2.6) * z) - 4;
+        const txt = u.state === 'steady' ? u.id : `${u.id} ${u.state.toUpperCase()}`;
+        ctx.font = '700 11px sans-serif'; const w = ctx.measureText(txt).width + 10;
+        ctx.fillStyle = 'rgba(20,23,15,0.78)'; ctx.beginPath(); ctx.roundRect(x - w / 2, ly - 8, w, 16, 3); ctx.fill();
+        ctx.fillStyle = STATE_COL[u.state] || INK; if (u.state === 'steady') ctx.fillStyle = COL[0];
+        ctx.fillText(txt, x, ly + 0.5);
+        if (u.suppAvg > 8) { ctx.fillStyle = '#e8705a'; ctx.fillRect(x - w / 2, ly + 9, w * Math.min(1, u.suppAvg / 100), 2.5); }
+      }
+    }
+
+    // the sight ruler: from the selected unit to the pointer, green as far as it runs clear, red beyond
+    if (app.losTool && app.cursor && app.selected.size === 1) {
+      const u = g.units[[...app.selected][0]];
+      if (u && u.alive) {
+        const wx = cam.x + (app.cursor.x - this.w / 2) / z, wy = cam.y + (app.cursor.y - this.h / 2) / z;
+        const L = sightLine(g.T, u.x, u.y, u.kind === 'tank' ? 2.4 : 1.6, wx, wy, u.bld >= 0 ? RULES.building.ignore : 1.5);
+        const x0 = X(u.x), y0 = Y(u.y), x1 = app.cursor.x, y1 = app.cursor.y, kb = L.blockD > 0 ? Math.min(1, L.blockD / L.d) : 1;
+        ctx.lineWidth = 2; ctx.strokeStyle = '#9fc77a'; ctx.beginPath(); ctx.moveTo(x0, y0); ctx.lineTo(x0 + (x1 - x0) * kb, y0 + (y1 - y0) * kb); ctx.stroke();
+        if (kb < 1) { ctx.strokeStyle = '#e8705a'; ctx.setLineDash([5, 5]); ctx.beginPath(); ctx.moveTo(x0 + (x1 - x0) * kb, y0 + (y1 - y0) * kb); ctx.lineTo(x1, y1); ctx.stroke(); ctx.setLineDash([]); }
+        const txt = `${Math.round(L.d)} m · ${L.state}`; ctx.font = '700 12px sans-serif'; const w = ctx.measureText(txt).width + 12;
+        ctx.fillStyle = 'rgba(20,23,15,0.85)'; ctx.beginPath(); ctx.roundRect(x1 - w / 2, y1 - 30, w, 18, 3); ctx.fill();
+        ctx.fillStyle = L.state === 'clear' ? '#9fc77a' : L.state === 'blocked' ? '#e8705a' : AMBER; ctx.fillText(txt, x1, y1 - 21);
+      }
+    }
+  }
+
+  // a selected unit's order: the way it is going, what it fires on, what it faces
+  orderMarks(app, u, X, Y, x, y) {
+    const ctx = this.ctx, o = u.order;
+    if (u.path) {
+      ctx.strokeStyle = o.type === 'rush' ? AMBER : '#cfe6f7'; ctx.lineWidth = 1.5; ctx.setLineDash([5, 6]); ctx.globalAlpha = 0.85;
+      ctx.beginPath(); ctx.moveTo(x, y); for (let i = u.pathI; i < u.path.length; i++) ctx.lineTo(X(u.path[i][0]), Y(u.path[i][1])); ctx.stroke(); ctx.setLineDash([]);
+      const e = u.path[u.path.length - 1]; ctx.beginPath(); ctx.arc(X(e[0]), Y(e[1]), 5, 0, 6.2832); ctx.stroke(); ctx.globalAlpha = 1;
+    }
+    if (o.type === 'fire' && o.fx !== null) {
+      ctx.strokeStyle = '#e8705a'; ctx.lineWidth = 1.5; ctx.setLineDash([2, 6]); ctx.beginPath(); ctx.moveTo(x, y); ctx.lineTo(X(o.fx), Y(o.fy)); ctx.stroke(); ctx.setLineDash([]);
+      ctx.beginPath(); ctx.arc(X(o.fx), Y(o.fy), 7, 0, 6.2832); ctx.stroke();
+    } else if (!u.path && u.kind !== 'tank' && (o.type === 'defend' || o.type === 'hold')) {
+      ctx.strokeStyle = 'rgba(207,230,247,0.7)'; ctx.lineWidth = 2; ctx.beginPath(); ctx.arc(x, y, 26, u.facing - 0.7, u.facing + 0.7); ctx.stroke();
+    }
+  }
+}

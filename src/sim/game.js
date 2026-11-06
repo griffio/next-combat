@@ -1,0 +1,352 @@
+// The simulation. No browser or GPU imports: it runs headless in Node (tools/sim-test.mjs) and in the page alike.
+// One Game is one match: two sides of eight units on the Crossroads map, stepped at a fixed 20 Hz from a seeded RNG.
+// Orders come in through order() and callArtillery() from the player, the scripted commander or the LLM commander.
+import { makeRng, clamp, dist } from '../util.js';
+import { F } from '../world/terrain.js';
+import { makeCrossroads } from '../world/crossroads.js';
+import { Nav, MC } from './nav.js';
+import { UNITS, TANK, OOB, RULES, STANCE_H, STANCE_EYE, STANCE_SPOT, STAND, CROUCH, PRONE, OK, DEAD } from './data.js';
+import { stepCombat, stepShells, stepArtillery, callArtillery } from './combat.js';
+import { stepMorale } from './morale.js';
+import { stepTank, tankOrder } from './vehicles.js';
+
+const GOLD = 2.39996;
+const num = (v) => typeof v === 'number' && Number.isFinite(v);      // null, '' and undefined are not coordinates (+null is 0)
+const SPOT_EVERY = Math.round(RULES.spot.interval / RULES.dt), MORALE_EVERY = 5;      // in ticks: an accumulated float drifts a tick late
+let EXPOSURE = null;    // per nav cell, the share of the flags' defensive positions that can see a man there (static; built once)
+const FORMATION = [[0, 0], [-3, 2.2], [-3, -2.2], [-6, 0]];   // staggered column behind the leader: [back, side] metres
+export const ORDER_TYPES = ['move', 'rush', 'defend', 'fire', 'hold'];
+
+export class Game {
+  constructor({ seed = 1, blueRole = 'attack' } = {}) {
+    this.seed = seed; this.rng = makeRng(seed);
+    this.map = makeCrossroads(7);            // the map is always the same; the seed only drives the dice
+    this.T = this.map.terrain; this.nav = new Nav(this.T);
+    this.t = 0; this.tickN = 0; this.over = null;
+    const redRole = blueRole === 'attack' ? 'defend' : 'attack';
+    const A = RULES.arty;
+    this.sides = [blueRole, redRole].map((role, id) => ({ id, name: id ? 'Red' : 'Blue', role, arty: { left: A[role], readyAt: 0 }, lost: 0, kills: 0 }));
+    this.attacker = blueRole === 'attack' ? 0 : 1; this.defender = 1 - this.attacker;
+    this.flags = this.map.flags.map(f => ({ ...f, r: RULES.flag.r, owner: this.defender, prog: 0, capBy: -1 }));
+    this.buildings = this.map.buildings;
+    this.units = []; this.men = [];
+    this.shells = []; this.missions = []; this.fires = [];
+    this.events = [];    // transient, for sound and effects: the page drains it every frame
+    this.log = [];       // the match's history: {t, side (who knows it, -1 both), type, text, x, y}
+    this.exposure = EXPOSURE || (EXPOSURE = this.buildExposure());
+    for (const s of this.sides) for (const [id, kind] of OOB[s.role]) this.spawn(s.id, id, kind);
+    // everyone starts in place: in their windows or behind their cover, not walking to it in plain view
+    for (const u of this.units) if (u.kind !== 'tank') { this.settle(u); for (const m of u.men) { m.x = m.px = m.sx; m.y = m.py = m.sy; m.inB = u.bld >= 0 && this.T.bldAt(m.x, m.y) === u.bld; } }
+  }
+
+  spawn(side, id, kind) {
+    const [x, y, facing] = this.map.spawns[this.sides[side].role][id];
+    const spec = UNITS[kind];
+    const u = {
+      uid: this.units.length, id, side, kind, name: spec.name, x, y, px: x, py: y, facing, alive: true, men: [], fit: spec.men.length,
+      morale: 100, state: 'steady', mstate: 'steady', pinned: false, suppAvg: 0, threat: null, hitAt: -99, firedAt: -99,
+      order: { type: 'hold', x, y, fx: null, fy: null, ambush: false, t: 0 }, path: null, pathI: 0, moving: false, haltUntil: 0, nextHalt: 0, settled: false,
+      bld: -1, visT: -1, lastSeen: null, refused: null, fleeing: false, fleeAt: -99, sprung: false, rockets: spec.rockets || 0,
+    };
+    if (kind === 'tank') Object.assign(u, { dir: facing, pdir: facing, tdir: facing, ptdir: facing, speed: 0, hp: TANK.hp, immob: false, cdMain: 2, cdCoax: 1, target: null, aimT: 0, shockT: -99, firedT: -99, wreck: false, recoil: 0 });
+    this.units.push(u);
+    spec.men.forEach((w, i) => {
+      const a = i * GOLD, r = i ? 2.5 : 0;
+      const m = { id: this.men.length, unit: u, side, w, leader: i === 0, x: x + Math.cos(a) * r, y: y + Math.sin(a) * r, px: 0, py: 0, sx: 0, sy: 0, dir: facing,
+        stance: CROUCH, supp: 0, state: OK, cd: this.rng.range(0.5, 2.5), aimT: 0, pickT: this.rng() * 0.6, target: null, tFrac: 0, tConceal: 0,
+        visT: -1, firedT: -99, upT: -99, moving: false, inB: false, anim: this.rng() * 6, bodySeen: false };
+      m.px = m.sx = m.x; m.py = m.sy = m.y;
+      u.men.push(m); this.men.push(m);
+    });
+    return u;
+  }
+
+  // How exposed each nav cell is to the places a defender is likely to be: eyes at the upper windows of each flag's
+  // defensive positions. A cautious attacker's route weighs it (RULES.coverRoute), so "move" finds the gully, the
+  // hedges and the woods on its own. Built on every other cell and copied to its neighbours.
+  buildExposure() {
+    const T = this.T, nav = this.nav, out = new Float32Array(nav.nx * nav.ny), eyes = [];
+    for (const f of this.map.flags) for (const d of f.def) eyes.push([d[0], d[1], T.groundAt(d[0], d[1]) + 4.5]);
+    for (let cy = 0; cy < nav.ny; cy += 2) for (let cx = 0; cx < nav.nx; cx += 2) {
+      const x = (cx + 1) * nav.cell, y = (cy + 1) * nav.cell, b = T.groundAt(x, y);
+      let n = 0;
+      for (const e of eyes) { const L = T.los(e[0], e[1], e[2], x, y, b, b + 1.2, 8, 1.2); if (L.frac > 0.3 && L.conceal < 1.2) n++; }
+      const v = n / eyes.length;
+      for (let j = 0; j < 2; j++) for (let i = 0; i < 2; i++) if (cx + i < nav.nx && cy + j < nav.ny) out[(cy + j) * nav.nx + cx + i] = v;
+    }
+    return out;
+  }
+  // the options a unit's route is found with
+  routeOpts(side, type) { return this.sides[side].role === 'attack' && type !== 'rush' ? { danger: this.exposure, dangerW: RULES.coverRoute } : {}; }
+
+  unit(side, id) { return this.units.find(u => u.side === side && u.id === id) || null; }
+  say(side, type, text, x, y) { this.log.push({ t: +this.t.toFixed(1), side, type, text, x: x === undefined ? null : Math.round(x), y: y === undefined ? null : Math.round(y) }); }
+  ev(e) { this.events.push(e); }
+  // the direction a side expects its enemy from, when it knows nothing better
+  defaultThreat(side) { return { x: 500, y: this.sides[side].role === 'attack' ? 300 : 900 }; }
+  nearestLandmark(x, y) { let best = null, bd = 1e9; for (const l of this.map.landmarks) { const d = dist(x, y, l.x, l.y); if (d < bd) { bd = d; best = l; } } return { name: best.name, d: Math.round(bd) }; }
+  // a standing (not collapsed) building whose footprint is within pad metres of the point
+  buildingNear(x, y, pad = 0) {
+    const id = this.T.bldAt(x, y); if (id >= 0 && this.buildings[id].state < 2) return this.buildings[id];
+    if (pad > 0) for (let k = 0; k < 8; k++) { const a = k * Math.PI / 4, i = this.T.bldAt(x + Math.cos(a) * pad, y + Math.sin(a) * pad); if (i >= 0 && this.buildings[i].state < 2) return this.buildings[i]; }
+    return null;
+  }
+
+  // ---- orders ------------------------------------------------------------------------------------------------
+  // o: { type: move | rush | defend | fire | hold, x, y, fx, fy (a point to face), ambush }. Returns { ok } or
+  // { ok: false, why }. A refusal is remembered on the unit (u.refused) so the commander hears about it.
+  order(side, id, o) {
+    const u = this.unit(side, id);
+    if (!u || !u.alive) return { ok: false, why: 'no such unit' };
+    if (!o || !ORDER_TYPES.includes(o.type)) return { ok: false, why: 'unknown order' };
+    const refuse = (why) => { u.refused = { why, t: this.t, type: o.type }; return { ok: false, why }; };
+    if (u.state === 'broken') return refuse('broken: takes no orders until it rallies');
+    const x = clamp(num(o.x) ? o.x : u.x, 4, this.map.w - 4), y = clamp(num(o.y) ? o.y : u.y, 4, this.map.h - 4), face = num(o.fx) && num(o.fy);
+    const ord = { type: o.type, x, y, fx: face ? o.fx : null, fy: face ? o.fy : null, ambush: !!o.ambush && o.type === 'defend', t: this.t };
+    if (ord.type === 'fire') { ord.fx = x; ord.fy = y; ord.x = u.x; ord.y = u.y; ord.until = this.t + 45; }
+    if (u.kind === 'tank') return tankOrder(this, u, ord, refuse);
+    const goes = (ord.type === 'move' || ord.type === 'rush' || ord.type === 'defend') && dist(u.x, u.y, x, y) > 6;   // told to go where it already is: it stays
+    if (goes) {
+      const th = u.threat;
+      if (u.state === 'pinned' && th && dist(x, y, th.x, th.y) < dist(u.x, u.y, th.x, th.y) - 5) return refuse('pinned: will not advance on an enemy it can see');
+      const path = this.nav.find(MC.INF, u.x, u.y, x, y, this.routeOpts(side, ord.type));
+      if (!path || path.length < 2) return refuse('no way there');
+      const end = path[path.length - 1]; ord.x = end[0]; ord.y = end[1];
+      u.path = path; u.pathI = 1; u.settled = false; u.bld = -1; u.haltUntil = 0; u.nextHalt = this.t + 4;
+      for (const m of u.men) m.inB = false;
+    } else {
+      u.path = null;
+      if (ord.type !== 'fire') { u.settled = false; ord.x = u.x; ord.y = u.y; if (ord.type !== 'defend') ord.type = 'hold'; }
+    }
+    u.order = ord; u.refused = null; u.sprung = false; u.fleeing = false;
+    if (!u.path && !u.settled && ord.type !== 'fire') this.settle(u);
+    return { ok: true };
+  }
+
+  callArtillery(side, x, y) { return callArtillery(this, side, x, y); }
+
+  // ---- taking cover ------------------------------------------------------------------------------------------
+  // The team stops here: in or beside a standing building its men take the windows that face the threat; anywhere
+  // else each man picks the best cover within a few metres (Tarawa's findCover: golden-angle samples, scored by
+  // what stands between the spot and the threat, the hollow it sits in, and the vegetation).
+  settle(u) {
+    const T = this.T, o = u.order;
+    const th = (o.fx !== null && o.type !== 'fire') ? { x: o.fx, y: o.fy } : (u.threat || this.defaultThreat(u.side));
+    const fit = u.men.filter(m => m.state === OK);
+    u.settled = true; u.facing = Math.atan2(th.y - u.y, th.x - u.x);
+    const b = this.buildingNear(u.x, u.y, o.type === 'defend' || o.type === 'hold' ? 6 : 0);
+    if (b) {
+      const taken = new Set();
+      for (const m of this.men) if (m.state === OK && m.unit !== u && m.unit.bld === b.id) taken.add(Math.round(m.sx) + ',' + Math.round(m.sy));
+      const dx = th.x - b.x, dy = th.y - b.y, dl = Math.hypot(dx, dy) || 1;
+      const slots = b.slots.filter(s => !taken.has(Math.round(s[0]) + ',' + Math.round(s[1]))).map(s => ({ s, v: (s[2] * dx + s[3] * dy) / dl + this.rng() * 0.3 })).sort((a, c) => c.v - a.v);
+      if (slots.length >= fit.length) { u.bld = b.id; fit.forEach((m, i) => { m.sx = slots[i].s[0]; m.sy = slots[i].s[1]; }); return; }
+    }
+    u.bld = -1;
+    const used = [];
+    fit.forEach((m, i) => {
+      let best = null, bs = -1e9;
+      for (let k = 0; k <= 13; k++) {
+        const r = k ? 2 + 7 * Math.sqrt((k - 0.5) / 13) : 0, a = k * GOLD + i * 1.3;
+        const cx = clamp(u.x + Math.cos(a) * r, 2, this.map.w - 2), cy = clamp(u.y + Math.sin(a) * r, 2, this.map.h - 2);
+        const fl = T.flagsAt(cx, cy);
+        if (fl & (F.BUILDING | F.WRECK)) continue;
+        let s = Math.min(T.coverToward(cx, cy, th.x, th.y), 1.8) * 1.2 + Math.min(T.coverAny(cx, cy), 1.2) * 0.5 + T.vegAt(cx, cy) * 0.7 - r * 0.04;
+        if (fl & (F.HEDGE | F.WALL)) s -= 1.5;      // behind it, not in it
+        for (const p of used) if (dist(cx, cy, p[0], p[1]) < 2.4) s -= 2;
+        if (s > bs) { bs = s; best = [cx, cy]; }
+      }
+      if (!best) best = [u.x, u.y];
+      used.push(best); m.sx = best[0]; m.sy = best[1];
+    });
+  }
+
+  // ---- movement ----------------------------------------------------------------------------------------------
+  stepUnit(u, dt) {
+    const fit = u.men.filter(m => m.state === OK);
+    u.fit = fit.length;
+    if (!fit.length) { if (u.alive) { u.alive = false; u.path = null; this.say(-1, 'wiped', `${this.sides[u.side].name} ${u.id} wiped out`, u.x, u.y); this.ev({ type: 'wiped', side: u.side, id: u.id, x: u.x, y: u.y }); } return; }
+    let sp = 0; for (const m of fit) sp += m.supp; u.suppAvg = sp / fit.length;
+    const o = u.order;
+    if (o.type === 'fire' && this.t > o.until) { o.type = 'hold'; o.fx = o.fy = null; }
+    if (u.path) {
+      const contact = u.suppAvg > 18 || this.t - u.hitAt < 4 || fit.some(m => m.target);
+      const cautious = o.type !== 'rush' && !u.fleeing;
+      let go = u.state !== 'pinned' || u.fleeing;
+      if (go && cautious && contact) {       // advance by bounds: a few seconds forward, a few seconds down and firing
+        if (u.suppAvg > 40) u.haltUntil = Math.max(u.haltUntil, this.t + 2);
+        else if (this.t >= u.nextHalt && this.t >= u.haltUntil) { u.haltUntil = this.t + 5; u.nextHalt = this.t + 11; }
+        if (this.t < u.haltUntil) go = false;
+      }
+      if (!go) { if (!u.settled) this.settle(u); u.moving = false; }
+      else {
+        u.settled = false; u.moving = true;
+        let lag = 0; for (const m of fit) lag = Math.max(lag, dist(m.x, m.y, m.sx, m.sy));
+        const cost = Math.min(3, this.nav.cost(MC.INF, this.nav.idx(u.x, u.y)) || 3);
+        let step = RULES.speed[u.fleeing ? 'flee' : o.type === 'rush' ? 'rush' : 'move'] / cost * (lag > 9 ? 0.3 : 1) * dt;
+        while (step > 0 && u.path) {
+          const p = u.path[u.pathI], d = dist(u.x, u.y, p[0], p[1]);
+          if (d > 0.01) u.facing = Math.atan2(p[1] - u.y, p[0] - u.x);
+          if (d <= step) { u.x = p[0]; u.y = p[1]; step -= d; if (++u.pathI >= u.path.length) { u.path = null; this.arrive(u); } }
+          else { u.x += (p[0] - u.x) / d * step; u.y += (p[1] - u.y) / d * step; step = 0; }
+        }
+        if (u.path) { const ca = Math.cos(u.facing), sa = Math.sin(u.facing); fit.forEach((m, i) => { const f = FORMATION[i % 4]; m.sx = u.x + f[0] * ca - f[1] * sa; m.sy = u.y + f[0] * sa + f[1] * ca; }); }
+      }
+    } else { u.moving = false; if (!u.settled && o.type !== 'fire') this.settle(u); }
+    // the men walk to their places
+    const run = RULES.speed[u.fleeing ? 'flee' : (o.type === 'rush' && u.path) ? 'rush' : 'move'] * 1.25;
+    let cx = 0, cy = 0;
+    for (const m of fit) {
+      const d = dist(m.x, m.y, m.sx, m.sy), held = m.supp >= RULES.supp.pinned && !u.fleeing;
+      m.moving = d > 0.4 && !held;
+      if (m.moving) {
+        const s = Math.min(d, run * (m.supp >= RULES.supp.suppressed && !u.fleeing ? 0.75 : 1) * dt);
+        m.dir = Math.atan2(m.sy - m.y, m.sx - m.x); m.x += (m.sx - m.x) / d * s; m.y += (m.sy - m.y) / d * s; m.anim += s * 1.4;
+      }
+      m.inB = u.bld >= 0 && this.T.bldAt(m.x, m.y) === u.bld;
+      // stance: up to move, down when the bullets come close, kneeling otherwise; firing lifts him as far as he must (combat.js)
+      if (m.moving) m.stance = STAND;
+      else if (this.t - m.upT > 1.2) m.stance = (u.state === 'pinned' || m.supp >= RULES.supp.suppressed) ? PRONE : CROUCH;
+      cx += m.x; cy += m.y;
+    }
+    if (!u.path) { u.x = cx / fit.length; u.y = cy / fit.length; }
+  }
+  arrive(u) {
+    u.moving = false; u.settled = false;
+    const o = u.order;
+    if (u.fleeing) { u.fleeing = false; o.type = 'hold'; }
+    else if (o.type === 'move' || o.type === 'rush') { o.type = 'hold'; o.done = true; }
+    this.settle(u);
+  }
+
+  // ---- spotting ----------------------------------------------------------------------------------------------
+  // Each enemy man (and tank) rolls once per interval against his best observer, never once per observer: with
+  // many eyes on him a roll each made everything visible at once (Tarawa's spotting fix). He stays seen for
+  // RULES.spot.hold seconds after a successful roll.
+  eyes(side) {
+    const out = [];
+    for (const u of this.units) {
+      if (u.side !== side || !u.alive) continue;
+      if (u.kind === 'tank') out.push({ x: u.x, y: u.y, z: this.T.groundAt(u.x, u.y) + TANK.height, q: UNITS.tank.eyeQ, R: TANK.sight, ig: 1.2 });
+      else for (const m of u.men) if (m.state === OK && !(u.state === 'broken'))
+        out.push({ x: m.x, y: m.y, z: this.T.groundAt(m.x, m.y) + STANCE_EYE[Math.min(m.stance, CROUCH)], q: UNITS[u.kind].eyeQ * (m.supp >= RULES.supp.pinned ? 0.4 : 1), R: RULES.spot.R, ig: m.inB ? RULES.building.ignore : 1.2 });
+    }
+    return out;
+  }
+  spotChance(eyes, x, y, base, top, mult, ig, still) {
+    let best = 0;
+    for (const e of eyes) {
+      const d = dist(e.x, e.y, x, y); if (d > e.R) continue;
+      const pb = clamp(1.15 - d / e.R, 0.04, 1) * e.q * mult * (still && d > 60 ? clamp(1.3 - d / 250, 0.1, 1) : 1);   // a still, silent target is hard to pick out at range
+      if (pb <= best && d >= 25) continue;
+      const L = this.T.los(e.x, e.y, e.z, x, y, base, top, e.ig, ig);
+      if (L.frac <= 0) continue;
+      let p = pb * Math.pow(L.frac, 0.6) * Math.exp(-1.6 * L.conceal);
+      if (d < 25) p = Math.max(p, 0.8);
+      if (p > best) best = p;
+    }
+    return best;
+  }
+  stepSpotting() {
+    const S = RULES.spot, B = RULES.building, t = this.t;
+    for (let side = 0; side < 2; side++) {
+      const eyes = this.eyes(1 - side);      // the other side looks at this side's units
+      for (const u of this.units) {
+        if (u.side !== side || !u.alive) continue;
+        let seen = false, vt = -1;
+        if (u.kind === 'tank') {
+          const g = this.T.groundAt(u.x, u.y), mult = 1.6 * (Math.abs(u.speed) > 0.3 ? 1.6 : 1) * (t - u.firedT < S.fired ? 3 : 1);
+          if (this.rng() < this.spotChance(eyes, u.x, u.y, g, g + TANK.height, mult, 1.2, false)) u.visT = t + S.hold;
+          seen = u.visT > t;
+        } else {
+          for (const m of u.men) {
+            if (m.state !== OK) continue;
+            const firing = t - m.firedT < S.fired;
+            let mult = STANCE_SPOT[m.stance] * (m.moving ? 1.6 : 1) * (firing ? 3 : 1);
+            if (m.inB) mult *= firing ? B.spotFiring : B.spot;
+            if (u.order.ambush && !firing && !m.moving) mult *= 0.5;
+            const g = this.T.groundAt(m.x, m.y);
+            if (this.rng() < this.spotChance(eyes, m.x, m.y, g, g + STANCE_H[m.stance], mult, m.inB ? B.ignore : 1.2, !firing && !m.moving)) m.visT = t + S.hold;
+            if (m.visT > vt) vt = m.visT;
+          }
+          u.visT = vt; seen = vt > t;      // the team is in sight for as long as any of its men is
+        }
+        if (seen) {
+          if (!u.lastSeen || t - u.lastSeen.t > 20) this.ev({ type: 'spotted', side: 1 - side, x: u.x, y: u.y, kind: u.kind });
+          u.lastSeen = { x: u.x, y: u.y, t, men: u.kind === 'tank' ? 0 : u.men.filter(m => m.state === OK && m.visT > t).length };
+        }
+      }
+      // the fallen are seen where they fell once anyone looks closely
+      for (const m of this.men) if (m.side === side && m.state !== OK && !m.bodySeen) for (const e of eyes) if (dist(e.x, e.y, m.x, m.y) < 45) { m.bodySeen = true; break; }
+    }
+  }
+  // what a side knows of the enemy: units in sight now (age 0) and those seen within the last minute
+  contacts(side) {
+    const out = [], t = this.t;
+    for (const u of this.units) {
+      if (u.side === side || !u.lastSeen || !u.alive) continue;
+      const vis = u.visT > t, age = vis ? 0 : Math.round(t - u.lastSeen.t);
+      if (age > RULES.spot.lastSeen) continue;
+      out.push({ id: 'c' + u.uid, uid: u.uid, kind: u.kind, x: vis ? u.x : u.lastSeen.x, y: vis ? u.y : u.lastSeen.y, age, men: u.lastSeen.men, moving: vis && u.moving, firing: vis && t - u.firedAt < 3, inBuilding: vis && u.bld >= 0 });
+    }
+    return out;
+  }
+
+  // ---- flags and the end -------------------------------------------------------------------------------------
+  stepFlags(dt) {
+    const R = RULES.flag;
+    for (const f of this.flags) {
+      const n = [0, 0];
+      for (const m of this.men) if (m.state === OK && m.unit.state !== 'broken' && m.unit.state !== 'pinned' && dist(m.x, m.y, f.x, f.y) <= f.r) n[m.side]++;
+      f.n = n;
+      const taker = n[0] && !n[1] ? 0 : n[1] && !n[0] ? 1 : -1;
+      if (taker >= 0 && taker !== f.owner) {
+        if (f.capBy !== taker) { f.capBy = taker; f.prog = 0; }
+        f.prog += dt / R.capture;
+        if (f.prog >= 1) {
+          f.owner = taker; f.prog = 0; f.capBy = -1;
+          this.say(-1, 'flag', `${this.sides[taker].name} took ${f.name}`, f.x, f.y); this.ev({ type: 'flag', side: taker, id: f.id, x: f.x, y: f.y });
+        }
+      } else if (f.prog > 0) { f.prog = Math.max(0, f.prog - dt / R.decay); if (!f.prog) f.capBy = -1; }
+    }
+  }
+  held(side) { return this.flags.filter(f => f.owner === side).length; }
+  strength(side) { let n = 0; for (const u of this.units) if (u.side === side && u.alive && u.state !== 'broken') n++; return n; }
+  checkEnd() {
+    if (this.over) return;
+    const A = this.attacker, D = this.defender;
+    const end = (winner, reason) => { this.over = { winner, reason, t: this.t, flags: [this.held(0), this.held(1)] }; this.say(-1, 'end', `${this.sides[winner].name} wins: ${reason}`); this.ev({ type: 'end', winner }); };
+    if (this.held(A) === this.flags.length) return end(A, 'all three flags taken');
+    for (const s of [A, D]) { const all = OOB[this.sides[s].role].length; if (all - this.strength(s) >= Math.ceil(all * RULES.breakShare)) return end(1 - s, `${this.sides[s].name} force broken`); }
+    if (this.t >= RULES.matchTime) return end(this.held(A) >= 2 ? A : D, this.held(A) >= 2 ? 'two flags held at the end' : 'the defence held');
+  }
+
+  // ---- one step ----------------------------------------------------------------------------------------------
+  step(dt = RULES.dt) {
+    if (this.over) return;
+    this.t += dt; this.tickN++;
+    for (const m of this.men) { m.px = m.x; m.py = m.y; }
+    for (const u of this.units) { u.px = u.x; u.py = u.y; if (u.kind === 'tank') { u.pdir = u.dir; u.ptdir = u.tdir; } }
+    // neither side always acts first: the order of the units flips every tick
+    const us = this.units, n = us.length, fwd = (this.tickN & 1) === 0;
+    for (let i = 0; i < n; i++) { const u = us[fwd ? i : n - 1 - i]; if (!u.alive) continue; if (u.kind === 'tank') stepTank(this, u, dt); else this.stepUnit(u, dt); }
+    if (this.tickN % SPOT_EVERY === 0) this.stepSpotting();
+    stepCombat(this, dt, fwd);
+    stepShells(this, dt);
+    stepArtillery(this, dt);
+    if (this.tickN % MORALE_EVERY === 0) stepMorale(this, MORALE_EVERY * dt);
+    this.stepFlags(dt);
+    for (let i = this.fires.length - 1; i >= 0; i--) if (this.fires[i].until < this.t) this.fires.splice(i, 1);
+    this.checkEnd();
+  }
+
+  // a short fingerprint of the whole state, for the determinism test
+  hash() {
+    let h = 2166136261 >>> 0;
+    const mix = (v) => { h ^= Math.round(v * 100) | 0; h = Math.imul(h, 16777619) >>> 0; };
+    for (const m of this.men) { mix(m.x); mix(m.y); mix(m.state); mix(m.supp); }
+    for (const u of this.units) { mix(u.x); mix(u.y); mix(u.morale); if (u.kind === 'tank') mix(u.hp); }
+    for (const f of this.flags) mix(f.owner);
+    return h;
+  }
+}

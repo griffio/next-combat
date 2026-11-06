@@ -1,0 +1,189 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Next Combat: sound test</title>
+<style>
+  :root { color-scheme: dark; }
+  body { margin: 0; padding: 16px; background: #14171a; color: #d8dcd6; font: 14px/1.4 system-ui, sans-serif; }
+  h1 { font-size: 18px; margin: 0 0 8px; }
+  #status { font-weight: 600; margin: 0 0 4px; }
+  #errors { color: #f08a6b; white-space: pre-wrap; margin: 0 0 8px; }
+  .cols { display: flex; flex-wrap: wrap; gap: 16px; }
+  canvas { background: #23301f; border: 1px solid #3a4236; max-width: 100%; touch-action: none; }
+  fieldset { border: 1px solid #3a4236; margin: 0 0 10px; padding: 8px; }
+  legend { color: #9aa394; }
+  button { font: inherit; margin: 2px; padding: 5px 9px; background: #2a3138; color: inherit; border: 1px solid #47525c; border-radius: 4px; }
+  button:active { background: #3b4650; }
+  label { display: inline-block; margin: 2px 10px 2px 0; }
+  input[type=range] { vertical-align: middle; width: 150px; }
+  small { color: #9aa394; }
+</style>
+</head>
+<body>
+<h1>Next Combat: sound test</h1>
+<p id="status">loading the manifest…</p>
+<pre id="errors"></pre>
+<div class="cols">
+  <div>
+    <canvas id="map" width="500" height="500"></canvas><br>
+    <small>The 1000 m map. Click: where the next event happens (red). Shift-click: move the camera (white).<br>The blue square is the player's tank, driving in a circle; the first click also unlocks the audio.<br>
+    <code>?sweep</code> fires every event once (a throw shows above); <code>?render</code> renders a scripted scene offline and prints its levels; <code>?nofiles</code> plays the synthesised stand-ins only.</small>
+  </div>
+  <div style="flex: 1; min-width: 320px">
+    <fieldset><legend>listener</legend>
+      <label>zoom <input id="zoom" type="range" min="-0.36" max="3.47" step="0.01" value="1.8"> <span id="zoomv"></span> px/m</label>
+      <label>game speed <input id="speed" type="range" min="1" max="4" step="1" value="1"> <span id="speedv">1</span>x</label>
+      <label><input id="paused" type="checkbox"> paused</label>
+      <label>volume <input id="vol" type="range" min="0" max="1" step="0.01" value="0.8"></label>
+      <label><input id="mute" type="checkbox"> muted</label>
+      <label>tank speed <input id="tspeed" type="range" min="0" max="7" step="0.1" value="3"> <span id="tspeedv">3</span> m/s</label>
+    </fieldset>
+    <fieldset><legend>events (at the red point)</legend><div id="events"></div></fieldset>
+    <fieldset><legend>scenes</legend><div id="scenes"></div></fieldset>
+    <fieldset><legend>ui(name)</legend><div id="ui"></div></fieldset>
+    <fieldset><legend>each clip, flat (no distance, no layers)</legend><div id="clips"></div></fieldset>
+  </div>
+</div>
+<script type="module">
+import { Sound } from '../src/audio/audio.js';
+const $ = (id) => document.getElementById(id);
+const errors = [];
+const fail = (e) => { errors.push(String(e && e.stack || e)); $('errors').textContent = errors.join('\n'); };
+// Hold the window's load event until the checks below are done (an iframe left open is still "loading"), so that
+// headless Chrome's --dump-dom shows their result and not the page half-way.
+const hold = document.createElement('iframe'); hold.hidden = true; document.body.appendChild(hold);
+try { hold.contentDocument.open(); } catch { }
+const release = () => { try { hold.contentDocument.close(); } catch { } hold.remove(); };
+setTimeout(release, 60000);
+addEventListener('error', (e) => fail(e.error || e.message));
+addEventListener('unhandledrejection', (e) => fail(e.reason));
+
+// ?nofiles: every clip 404s, so the whole game is heard through the synthesised stand-ins
+if (location.search.includes('nofiles')) { const f = window.fetch; window.fetch = (u, ...a) => (/\.(mp3|wav)$/.test(String(u)) ? Promise.resolve(new Response('', { status: 404 })) : f(u, ...a)); }
+const sound = await Sound.create('../assets/sfx/');
+window.sound = sound;
+const cam = { x: 500, y: 500, zoom: 6 }, at = { x: 560, y: 500 };
+const game = { t: 0, over: null, fires: [], units: [
+  { uid: 0, kind: 'tank', side: 0, alive: true, x: 520, y: 520, speed: 3, visT: -1 },
+  { uid: 1, kind: 'tank', side: 1, alive: true, x: 700, y: 300, speed: 0, visT: 1e9 } ] };
+const ev = (e) => { try { sound.event({ x: at.x, y: at.y, ...e }, game); } catch (err) { fail(err); } };
+const shot = (w, n, from = { x: at.x, y: at.y }, to = { x: cam.x + 3, y: cam.y + 2 }, side = 1) => ev({ type: 'shot', w, side, x: from.x, y: from.y, tx: to.x, ty: to.y, n, hit: false });
+const later = (s, f) => setTimeout(f, s * 1000 / +$('speed').value);
+
+const EVENTS = {
+  'rifle burst': () => shot('assault rifle', 3), 'sniper': () => shot('sniper rifle', 1), 'coax MG': () => shot('coaxial MG', 8),
+  'rocket launch': () => ev({ type: 'launch', w: 'rocket launcher', side: 0 }), 'tank gun': () => ev({ type: 'launch', w: 'tank gun', side: 0 }),
+  'explosion r5': () => ev({ type: 'explosion', r: 5, power: 1.6, w: 'rocket launcher' }), 'explosion r8': () => ev({ type: 'explosion', r: 8, power: 2.4, w: 'tank gun' }),
+  'explosion r14': () => ev({ type: 'explosion', r: 14, power: 2.4, w: 'artillery' }),
+  'incoming + burst': () => { const p = { ...at }; ev({ type: 'incoming' }); later(1.4, () => ev({ type: 'explosion', ...p, r: 14, power: 2.4, w: 'artillery' })); },
+  'collapse': () => ev({ type: 'collapse', w: 14, h: 10 }), 'bdamage': () => ev({ type: 'bdamage' }),
+  'penetration': () => ev({ type: 'penetration', side: 1 }), 'ricochet': () => ev({ type: 'ricochet', side: 1 }),
+  'tankdead (+fire)': () => { ev({ type: 'tankdead', side: 1 }); game.fires.push({ x: at.x, y: at.y, r: 3, until: 1e9 }); },
+  'fires out': () => { game.fires.length = 0; }, 'crush': () => ev({ type: 'crush' }),
+  'flag won': () => ev({ type: 'flag', side: 0, id: 0 }), 'flag lost': () => ev({ type: 'flag', side: 1, id: 0 }),
+  'state pinned': () => ev({ type: 'state', side: 0, id: 'R1', state: 'pinned', was: 'shaken' }), 'state broken': () => ev({ type: 'state', side: 0, id: 'R1', state: 'broken', was: 'pinned' }),
+  'wiped': () => ev({ type: 'wiped', side: 0, id: 'R1' }), 'artycall': () => ev({ type: 'artycall', side: 0 }),
+  'end: win': () => ev({ type: 'end', winner: 0 }), 'end: lose': () => ev({ type: 'end', winner: 1 }),
+};
+const R = (a, b) => a + Math.random() * (b - a);
+const SCENES = {
+  // two groups 150 m apart trading fire across the red point for 15 s, with a tank and a few shells joining in
+  'firefight 15 s': () => {
+    const a = { x: at.x - 75, y: at.y }, b = { x: at.x + 75, y: at.y + 20 };
+    for (let t = 0; t < 15; t += R(0.1, 0.45)) later(t, () => { const f = Math.random() < 0.5; shot(Math.random() < 0.12 ? 'coaxial MG' : 'assault rifle', 3, { x: (f ? a : b).x + R(-12, 12), y: (f ? a : b).y + R(-12, 12) }, { x: (f ? b : a).x + R(-8, 8), y: (f ? b : a).y + R(-8, 8) }, f ? 0 : 1); });
+    for (let t = 2; t < 15; t += R(2.5, 5)) later(t, () => { sound.event({ type: 'launch', w: 'tank gun', side: 0, x: a.x - 60, y: a.y + 30 }, game); later(0.4, () => sound.event({ type: 'explosion', x: b.x + R(-10, 10), y: b.y + R(-10, 10), r: 8, power: 2.4, w: 'tank gun' }, game)); });
+  },
+  'fire mission (6 shells)': () => { const p = { ...at }; for (let i = 0; i < 6; i++) later(i * 1.6 + R(0, 0.4), () => { const q = { x: p.x + R(-17, 17), y: p.y + R(-17, 17) }; sound.event({ type: 'incoming', ...q }, game); later(1.4, () => sound.event({ type: 'explosion', ...q, r: 14, power: 2.4, w: 'artillery' }, game)); }); },
+  'rounds past the camera': () => { for (let i = 0; i < 6; i++) later(i * 0.5, () => shot(i % 3 ? 'assault rifle' : 'coaxial MG', i % 3 ? 3 : 8, { x: cam.x - 220, y: cam.y + R(-20, 20) }, { x: cam.x + R(2, 14), y: cam.y + R(-6, 6) })); },
+  'sniper, 600 m off': () => shot('sniper rifle', 1, { x: cam.x - 600, y: cam.y }, { x: cam.x + 4, y: cam.y + 3 }),
+};
+const buttons = (host, map) => { for (const k in map) { const b = document.createElement('button'); b.textContent = k; b.onclick = () => { sound.unlock(); try { map[k](); } catch (e) { fail(e); } }; $(host).appendChild(b); } };
+buttons('events', EVENTS); buttons('scenes', SCENES);
+buttons('ui', Object.fromEntries(['select', 'order', 'deny', 'arty', 'flag_won', 'flag_lost', 'win', 'lose', 'radio'].map(n => [n, () => sound.ui(n)])));
+// one take of a clip straight to the output chain, at the level it was mastered to
+const flat = (id) => { const c = sound.ctx; if (!c) return; const s = c.createBufferSource(); s.buffer = sound.take(id); s.connect(sound.uiBus); s.start(); };
+buttons('clips', Object.fromEntries(Object.keys(sound.snd).map(id => [id + ' x' + sound.files.filter(f => f.id === id).length, () => flat(id)])));
+
+// controls
+const sync = () => { cam.zoom = Math.exp(+$('zoom').value); $('zoomv').textContent = cam.zoom.toFixed(1); $('speedv').textContent = $('speed').value; $('tspeedv').textContent = $('tspeed').value; game.units[0].speed = +$('tspeed').value; sound.setVolume(+$('vol').value); sound.muted = $('mute').checked; };
+for (const id of ['zoom', 'speed', 'vol', 'mute', 'tspeed']) $(id).oninput = sync;
+sync();
+const map = $('map'), g2 = map.getContext('2d'), K = map.width / 1000;
+map.addEventListener('pointerup', (e) => { sound.unlock(); const r = map.getBoundingClientRect(), p = { x: (e.clientX - r.left) / r.width * 1000, y: (e.clientY - r.top) / r.height * 1000 }; Object.assign(e.shiftKey ? cam : at, p); });
+addEventListener('pointerup', () => sound.unlock(), true);
+addEventListener('keydown', () => sound.unlock(), true);
+
+let prev = performance.now(), ang = 0;
+function frame(now) {
+  const dt = Math.min(0.1, (now - prev) / 1000), paused = $('paused').checked, speed = +$('speed').value; prev = now;
+  if (!paused) { game.t += dt * speed; const tk = game.units[0]; ang += tk.speed * dt * speed / 60; tk.x = 500 + Math.cos(ang) * 60; tk.y = 500 + Math.sin(ang) * 60; }
+  try { sound.frame({ cam, game, dt, paused, speed, viewW: innerWidth * devicePixelRatio, viewH: innerHeight * devicePixelRatio }); } catch (e) { fail(e); }
+  g2.clearRect(0, 0, map.width, map.height);
+  const w = innerWidth * devicePixelRatio / cam.zoom, h = innerHeight * devicePixelRatio / cam.zoom;
+  g2.strokeStyle = '#fff8'; g2.strokeRect((cam.x - w / 2) * K, (cam.y - h / 2) * K, w * K, h * K);       // what the game's view would show
+  g2.fillStyle = '#fff'; g2.fillRect(cam.x * K - 3, cam.y * K - 3, 6, 6);
+  g2.fillStyle = '#e5533d'; g2.beginPath(); g2.arc(at.x * K, at.y * K, 4, 0, 7); g2.fill();
+  g2.fillStyle = '#4d8fe0'; g2.fillRect(game.units[0].x * K - 3, game.units[0].y * K - 3, 6, 6);
+  g2.fillStyle = '#f5a623'; for (const f of game.fires) g2.fillRect(f.x * K - 2, f.y * K - 2, 4, 4);
+  requestAnimationFrame(frame);
+}
+requestAnimationFrame(frame);
+
+// load check: every clip the manifest names must decode (a browser may keep the context suspended until a gesture; decoding works anyway)
+sound.unlock();
+$('status').textContent = 'decoding…';
+await sound.ready;
+const st = sound.status();
+$('status').textContent = `decoded ${st.decoded} of ${st.total}` + (st.failed.length ? ` (FAILED: ${st.failed.length > 4 ? st.failed.length + ' files' : st.failed.join(', ')})` : '') + `; sounds: ${Object.keys(sound.snd).length}; context: ${st.context}`;
+// ?render: a scripted scene rendered offline through the same engine and measured, to judge the mix without ears
+if (location.search.includes('render')) {
+  try { $('status').textContent += '; ' + await renderScene(); } catch (e) { fail(e); }
+}
+async function renderScene() {
+  const secs = 31, sr = 44100, step = 0.05;
+  const S = await Sound.create('../assets/sfx/');
+  S.AC = function () { return new OfflineAudioContext(2, secs * sr, sr); };
+  S.unlock(); await S.ready;
+  Object.defineProperty(S, 'live', { get: () => true }); S.unlockAt = Infinity;     // the offline context is "suspended" whenever we may touch it
+  const c = S.ctx, view = { x: 500, y: 500, zoom: 6 }, tank = { uid: 0, kind: 'tank', side: 0, alive: true, x: 530, y: 500, speed: 4 };
+  const G = { t: 0, over: null, fires: [], units: [] };
+  const E = (e) => S.event(e, G), P = (dx, dy) => ({ x: 500 + dx, y: 500 + dy });
+  const burst = (w = 'assault rifle', n = 3) => E({ type: 'shot', w, side: Math.random() < 0.5 ? 0 : 1, ...P(R(-150, 150), R(-60, 60)), tx: 500 + R(-80, 80), ty: 500 + R(-40, 40), n, hit: false });
+  const shots = () => { if (Math.random() < 0.16) burst(Math.random() < 0.15 ? 'coaxial MG' : 'assault rifle', 3); };
+  const once = {}, at = (t, k, f) => { if (t >= k && !once[k]) { once[k] = 1; f(); } };
+  let paused = false;
+  const script = (t) => {
+    at(t, 2, () => G.units.push(tank));
+    at(t, 4, () => E({ type: 'shot', w: 'assault rifle', side: 1, ...P(50, 0), tx: 300, ty: 300, n: 3, hit: false }));     // one burst 50 m off, alone
+    if (t >= 5.5 && t < 11) shots();
+    at(t, 11, () => E({ type: 'launch', w: 'tank gun', side: 0, ...P(-80, 20) })); at(t, 11.3, () => E({ type: 'explosion', ...P(120, 0), r: 8, power: 2.4 }));
+    at(t, 13, () => E({ type: 'incoming', ...P(40, 10) })); at(t, 14.4, () => E({ type: 'explosion', ...P(40, 10), r: 14, power: 2.4 }));
+    at(t, 16, () => E({ type: 'collapse', ...P(-60, -20), w: 14, h: 10 }));
+    at(t, 18, () => S.ui('select')); at(t, 18.5, () => S.ui('order')); at(t, 19, () => E({ type: 'flag', side: 0 }));
+    at(t, 21, () => { view.zoom = 1; });        // out to the overview: the same fight from far
+    if (t >= 21.5 && t < 25.5) shots();
+    at(t, 24.5, () => E({ type: 'explosion', ...P(120, 0), r: 14, power: 2.4 }));
+    at(t, 28.5, () => { paused = true; });
+  };
+  for (let t = step; t < secs - step; t += step) c.suspend(t).then(() => { G.t = t; try { S.frame({ cam: view, game: G, paused, viewW: 1600, viewH: 1000 }); script(t); } catch (e) { fail(e); } c.resume(); });
+  const buf = await c.startRendering(), L = buf.getChannelData(0), Rr = buf.getChannelData(1);
+  const seg = (name, a, b) => { let pk = 0, sq = 0, over = 0, n = 0; for (let i = Math.floor(a * sr); i < Math.floor(b * sr); i++) { const v = Math.max(Math.abs(L[i]), Math.abs(Rr[i])); if (v > pk) pk = v; if (v >= 0.999) over++; sq += (L[i] * L[i] + Rr[i] * Rr[i]) / 2; n++; } return `${name}: peak ${(20 * Math.log10(pk + 1e-9)).toFixed(1)} rms ${(10 * Math.log10(sq / n + 1e-12)).toFixed(1)}${over ? ' CLIPPED ' + over : ''}`; };
+  return 'render (dBFS at master volume ' + S.volume + '): ' + [seg('ambience alone 1-2s', 1, 2), seg('+ tank 30 m off, moving 3-4s', 3, 4), seg('one rifle burst at 50 m 4.1-4.6s', 4.1, 4.6), seg('firefight 6-11s', 6, 11), seg('tank gun + shell 11-13s', 11, 13), seg('whistle 13.1-14.4s', 13.1, 14.4), seg('artillery burst at 40 m 14.4-16s', 14.4, 16),
+    seg('collapse 16-18s', 16, 18), seg('ui select 18-18.4s', 18, 18.4), seg('ui order 18.5-18.9s', 18.5, 18.9), seg('flag sting 19-20.5s', 19, 20.5), seg('far zoom: firefight 22-24.5s', 22, 24.5), seg('far zoom: artillery 24.5-26.5s', 24.5, 26.5), seg('far zoom: after 27.5-28.5s', 27.5, 28.5), seg('paused 29.5-30.5s', 29.5, 30.5)].join(' | ');
+}
+// ?sweep: every event and ui name once, to catch a throw (headless check)
+if (location.search.includes('sweep')) {
+  for (let i = 0; i < 40 && sound.ctx.state !== 'running'; i++) await new Promise(r => setTimeout(r, 50));
+  let n = 0;
+  for (const k in EVENTS) { try { EVENTS[k](); n++; } catch (e) { fail(k + ': ' + e); } }
+  for (const k in SCENES) { try { SCENES[k](); n++; } catch (e) { fail(k + ': ' + e); } }
+  for (const k of ['select', 'order', 'deny', 'arty', 'flag_won', 'flag_lost', 'win', 'lose', 'radio']) { try { sound.ui(k); n++; } catch (e) { fail(k + ': ' + e); } }
+  await new Promise(r => setTimeout(r, 1500));
+  $('status').textContent += `; sweep: ${n} calls, ${errors.length} error(s), context ${sound.ctx.state}, voices ${sound.voices}, heat ${sound.heat.toFixed(2)}, loops ${Object.keys(sound.loops).join(' ')}`;
+}
+release();
+</script>
+</body>
+</html>

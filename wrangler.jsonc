@@ -1,0 +1,14 @@
+{
+  // Next Combat on Cloudflare: the game as static assets plus /commander (worker/index.js -> server/commander.js).
+  // Only for a public deploy; `node serve.mjs` runs everything locally. .assetsignore keeps .env, server code and
+  // tooling out of the published files.
+  //   set -a; . ./.env; set +a; export CLOUDFLARE_API_TOKEN="$CLOUDFLARE_API_KEY" CLOUDFLARE_ACCOUNT_ID="$CLOUDFLARE_API_ACCOUNT"
+  //   npx wrangler secret put CF_AIG_TOKEN && npx wrangler deploy
+  "name": "next-combat",
+  "main": "worker/index.js",
+  "compatibility_date": "2026-10-01",
+  "assets": { "directory": ".", "binding": "ASSETS" },
+  "ai": { "binding": "AI" },
+  "vars": { "GATEWAY": "pixel-ops" },
+  "observability": { "enabled": true }
+}

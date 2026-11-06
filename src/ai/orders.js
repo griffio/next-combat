@@ -1,0 +1,77 @@
+// What an LLM commander may answer, and the validation that turns any answer into orders the game can carry out.
+// Shared by the page, the Node dev server and the Cloudflare Worker, so it stays free of browser and server specifics.
+export const ORDER_KINDS = ['move', 'rush', 'defend', 'ambush', 'fire', 'hold'];
+
+export const ORDERS_SCHEMA = {
+  type: 'object', additionalProperties: false,
+  properties: {
+    intent: { type: 'string', description: 'your plan for the next few minutes in one or two sentences. Private: the enemy never sees it during the battle' },
+    orders: {
+      type: 'array', description: 'new orders, only for units whose order should change; a unit you leave out carries on with what it is doing',
+      items: {
+        type: 'object', additionalProperties: false, required: ['unit', 'order', 'at', 'face'],
+        properties: {
+          unit: { type: 'string', description: 'a unit id from the sitrep, e.g. R2, S1, K1, T1' },
+          order: { type: 'string', enum: ORDER_KINDS, description: 'move: go there cautiously by a covered route, stopping to return fire. rush: run there by the direct route without firing. defend: go there (or stay), take the best cover or the windows of a building, face "face". ambush: defend, but hold fire until an enemy is within 60 m or the unit is fired on. fire: stay put and fire on the place or contact in "at" for 45 s (the tank shells it, a launcher fires rockets at it, rifles suppress it). hold: stop where it is' },
+          at: { type: 'string', description: 'where: a landmark name exactly as listed in the briefing, a contact id such as c12, or map coordinates "x,y" in metres. "" for hold' },
+          face: { type: 'string', description: 'for defend and ambush: what to face, as a landmark name, a contact id or "x,y". "" otherwise or when unsure' },
+        },
+      },
+    },
+    artillery: { type: 'string', description: 'the target of one fire mission, as a landmark name, a contact id or "x,y"; "" for none. Six shells land about 25 s later scattered over roughly 30 m' },
+    radio: { type: 'string', description: 'one short radio transmission to your own troops, in character, under 140 characters. The enemy may intercept it late and garbled' },
+    notes: { type: 'string', description: 'your own notes for next time, under 300 characters: what you are waiting for and why. They come back to you unchanged' },
+    nextReviewIn: { type: 'integer', description: 'seconds until you want to be consulted again, 10 to 45: short while things are fluid, long when a plan needs time to work' },
+  },
+  required: ['intent', 'orders', 'artillery', 'radio', 'notes', 'nextReviewIn'],
+};
+
+const clean = (v, n) => typeof v === 'string' ? v.replace(/\s+/g, ' ').trim().slice(0, n) : '';
+
+// ctx: { units: [ids of our live units], landmarks: [{name, x, y}], contacts: [{id, x, y}], w, h }.
+// Returns { intent, orders: [{unit, order, x, y, fx, fy, at}], artillery: {x, y, at} | null, radio, notes, nextReviewIn,
+// dropped: [{unit, why}] } or null when the answer is not usable at all. Unknown units and places are dropped, never guessed.
+// It also accepts its own output (places already resolved to x, y), so the server and then the page can both run it.
+export function validateOrders(raw, ctx) {
+  if (!raw || typeof raw !== 'object' || !Array.isArray(raw.orders)) return null;
+  const W = ctx.w || 1000, H = ctx.h || 1000;
+  const fin = (v) => typeof v === 'number' && Number.isFinite(v);
+  const xy = (x, y, at) => ({ x: Math.min(W - 4, Math.max(4, x)), y: Math.min(H - 4, Math.max(4, y)), at: at || `${Math.round(x)},${Math.round(y)}` });
+  const place = (s) => {
+    if (s && typeof s === 'object') return fin(s.x) && fin(s.y) ? xy(s.x, s.y, clean(s.at, 60)) : null;      // resolved already
+    s = clean(s, 60); if (!s) return null;
+    const lm = ctx.landmarks.find(l => l.name.toLowerCase() === s.toLowerCase()); if (lm) return { x: lm.x, y: lm.y, at: lm.name };
+    const c = (ctx.contacts || []).find(k => k.id === s); if (c) return { x: c.x, y: c.y, at: s };
+    const m = /^\[?\s*(-?\d+(?:\.\d+)?)\s*[, ]\s*(-?\d+(?:\.\d+)?)\s*\]?$/.exec(s);
+    if (m) return xy(+m[1], +m[2]);
+    return null;
+  };
+  const orders = [], dropped = [], seen = new Set();
+  for (const o of raw.orders.slice(0, 16)) {
+    if (!o || typeof o !== 'object') continue;
+    const unit = clean(o.unit, 8).toUpperCase();
+    if (!ctx.units.includes(unit)) { dropped.push({ unit: unit || '?', why: 'no such unit' }); continue; }
+    if (seen.has(unit)) continue;
+    if (!ORDER_KINDS.includes(o.order)) { dropped.push({ unit, why: 'unknown order' }); continue; }
+    const p = place(o.at) || (fin(o.x) && fin(o.y) ? xy(o.x, o.y, clean(o.at, 60)) : null), f = place(o.face) || (fin(o.fx) && fin(o.fy) ? xy(o.fx, o.fy) : null);
+    if (o.order !== 'hold' && !p) { dropped.push({ unit, why: `no such place "${clean(o.at, 30)}"` }); continue; }
+    seen.add(unit);
+    orders.push({ unit, order: o.order, x: p ? p.x : null, y: p ? p.y : null, at: p ? p.at : '', fx: f ? f.x : null, fy: f ? f.y : null });
+  }
+  const a = place(raw.artillery);
+  const n = Number.isFinite(+raw.nextReviewIn) ? Math.round(Math.min(45, Math.max(10, +raw.nextReviewIn))) : 20;
+  return { intent: clean(raw.intent, 400), orders, artillery: a, radio: clean(raw.radio, 140), notes: clean(raw.notes, 300), nextReviewIn: n, dropped };
+}
+
+// Carry a validated plan out. Returns what happened to each order: [{unit, order, at, ok, why}]. A refusal (a pinned
+// team told to advance, a broken one told anything) also stays on the unit, and so reaches the next sitrep.
+export function applyOrders(game, side, plan) {
+  const out = [];
+  for (const o of plan.orders) {
+    const type = o.order === 'ambush' ? 'defend' : o.order;
+    const r = game.order(side, o.unit, { type, x: o.x, y: o.y, fx: o.fx, fy: o.fy, ambush: o.order === 'ambush' });
+    out.push({ unit: o.unit, order: o.order, at: o.at, ok: r.ok, why: r.ok ? undefined : r.why });
+  }
+  if (plan.artillery) { const r = game.callArtillery(side, plan.artillery.x, plan.artillery.y); out.push({ unit: 'ARTY', order: 'fire mission', at: plan.artillery.at, ok: r.ok, why: r.ok ? undefined : r.why }); }
+  return out;
+}

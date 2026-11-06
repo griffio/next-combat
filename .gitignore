@@ -1,0 +1,11 @@
+node_modules/
+.DS_Store
+*.log
+
+# secrets
+.env*
+.wrangler/
+
+# tool caches
+tools/.cache/
+tools/__pycache__/

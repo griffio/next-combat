@@ -1,0 +1,14 @@
+{
+  "name": "next-combat",
+  "version": "0.1.0",
+  "private": true,
+  "type": "module",
+  "scripts": {
+    "start": "node serve.mjs",
+    "https": "node serve.mjs --https",
+    "test": "node tools/sim-test.mjs --seeds 30 && node tools/sitrep-test.mjs"
+  },
+  "dependencies": {
+    "@anthropic-ai/sdk": "^1.6.0"
+  }
+}

@@ -1,0 +1,19 @@
+# files not served as the game
+.git
+.gitignore
+.assetsignore
+.env*
+.claude
+.DS_Store
+node_modules
+server
+worker
+tools
+wrangler.jsonc
+package.json
+package-lock.json
+*.md
+*.log
+.wrangler
+dev
+assets/atlas/repaint

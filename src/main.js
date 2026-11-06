@@ -1,0 +1,293 @@
+// The page: boots the renderer and sound, runs the fixed-step sim with interpolation, turns mouse and touch into
+// selection and orders, runs the enemy commander (LLM with the scripted one standing in), and moves between the
+// lobby (with a scripted battle playing behind it), the battle and the debrief.
+//   ?autoplay=1  both sides on the script      ?role=attack|defend   ?tier=recruit|regular|veteran|elite
+//   ?seed=N      the dice                      ?speed=4              ?reveal=1  show every unit
+import { clamp, dist } from './util.js';
+import { Game } from './sim/game.js';
+import { ScriptedCommander } from './sim/scripted.js';
+import { RULES, OK } from './sim/data.js';
+import { RemoteCommander } from './ai/remote.js';
+import { Overlay } from './ui/overlay.js';
+import { Hud } from './ui/hud.js';
+import { viewshed } from './ui/viewshed.js';
+
+const Q = new URLSearchParams(location.search);
+const $ = (id) => document.getElementById(id);
+const ORDER_KEYS = { KeyM: 'move', KeyR: 'rush', KeyD: 'defend', KeyA: 'ambush', KeyF: 'fire', KeyH: 'hold', KeyG: 'arty' };
+// an intercepted transmission arrives late and with words missing
+const garble = (s) => s.split(' ').map(w => Math.random() < 0.3 ? '▒'.repeat(Math.min(6, Math.max(2, w.length))) : w).join(' ');
+
+class App {
+  constructor() {
+    this.side = 0; this.cam = { x: 500, y: 520, zoom: 2.4 }; this.selected = new Set();
+    this.speed = +Q.get('speed') || 1; this.paused = false; this.armed = null; this.contours = false; this.losTool = false; this.muted = false;
+    this.reveal = Q.has('reveal'); this.k = 1; this.time = 0; this.acc = 0; this.last = 0; this.keys = new Set(); this.cursor = null; this.fly = null;
+    this.game = null; this.gfx = null; this.sound = null; this.remote = null; this.scripted = [null, null]; this.tier = 'recruit';
+    this.downLog = []; this.intercepts = []; this.vis = null; this.visAt = null; this.visRev = 0; this.hudT = 0; this.screen = 'boot';
+    this.gl = $('gl'); this.ov = $('ov'); this.overlay = new Overlay(this.ov); this.hud = new Hud(this);
+    this.viewW = 1; this.viewH = 1; this.dpr = 1; this.scale = 0; this.ftAcc = 0; this.ftN = 0;
+  }
+
+  async boot() {
+    this.resize();
+    try { const { Sound } = await import('./audio/audio.js'); this.sound = await Sound.create(); } catch (e) { console.warn('sound unavailable:', e); }
+    this.game = new Game({ seed: 1, blueRole: 'attack' });
+    try { const { Gfx } = await import('./gpu/gfx.js'); this.gfx = await Gfx.create(this.gl, this.game); }
+    catch (e) { console.error(e); return this.hud.fatal(`${e && e.message ? e.message : e} This game needs WebGPU: Chrome or Edge on a desktop, or Safari 26 or later on an iPad (over HTTPS).`); }
+    this.resize();
+    this.bindInput();
+    window.addEventListener('resize', () => this.resize());
+    if (Q.has('autoplay') || Q.has('role')) this.start({ role: Q.get('role') || 'attack', tier: Q.get('tier') || 'recruit' }); else this.toLobby();
+    requestAnimationFrame((t) => { this.last = t; this.frame(t); });
+  }
+
+  // ---- screens ---------------------------------------------------------------------------------------------------
+  // the lobby has a scripted battle playing behind it
+  toLobby() {
+    if (this.remote) this.remote.stop();
+    this.game = new Game({ seed: 1 + Math.floor(Math.random() * 9999), blueRole: Math.random() < 0.5 ? 'attack' : 'defend' });
+    this.scripted = [new ScriptedCommander(this.game, 0), new ScriptedCommander(this.game, 1)]; this.remote = null;
+    this.gfx.setGame(this.game); this.selected.clear(); this.armed = null; this.vis = null; this.acc = 0; this.ended = false;
+    this.screen = 'lobby'; this.hud.screen('lobby'); this.overlay.clear();
+    if (this.sound) this.sound.setVolume(this.muted ? 0 : 0.25);
+    fetch('/commander').then(r => r.ok ? r.json() : null).then(j => this.hud.lobbyNote(j && j.ok ? '' : 'The commander server is not answering: only Recruit will play. Start the game with "node serve.mjs".')).catch(() => this.hud.lobbyNote('The commander server is not answering: only Recruit will play. Start the game with "node serve.mjs".'));
+  }
+  start({ role, tier }) {
+    if (this.remote) this.remote.stop();
+    const g = this.game = new Game({ seed: Q.has('seed') ? +Q.get('seed') : 1 + Math.floor(Math.random() * 99999), blueRole: role });
+    this.tier = tier; this.scripted = [Q.has('autoplay') ? new ScriptedCommander(g, 0) : null, new ScriptedCommander(g, 1)];
+    this.remote = tier === 'recruit' ? null : new RemoteCommander(g, 1, { tier });
+    this.downLog = []; this.intercepts = [];
+    if (this.remote) {
+      this.remote.onPlan = (h) => { if (h.radio) this.intercepts.push({ at: g.t + 40, text: garble(h.radio) }); };
+      this.remote.onDown = (why) => { this.downLog.push({ t: g.t, text: `The enemy commander stopped answering (${why}); the scripted commander took over.` }); this.hud.feed('Enemy HQ has gone quiet: their scripted commander is in charge', 'warn'); };
+      this.remote.onUp = () => { this.downLog.push({ t: g.t, text: 'The enemy commander is answering again.' }); };
+    }
+    this.gfx.setGame(g); this.hud.newGame(g);
+    this.selected.clear(); this.armed = null; this.vis = null; this.visAt = null; this.acc = 0; this.paused = false; this.ended = false; this.fly = null;
+    const mine = g.units.filter(u => u.side === this.side);
+    this.cam.x = mine.reduce((s, u) => s + u.x, 0) / mine.length; this.cam.y = mine.reduce((s, u) => s + u.y, 0) / mine.length + (role === 'attack' ? -90 : 40);
+    this.cam.zoom = clamp(this.viewH / 420, this.minZoom(), 6);
+    this.screen = 'battle'; this.hud.screen('battle'); this.hud.update();
+    if (this.sound) this.sound.setVolume(this.muted ? 0 : 1);
+    this.hud.feed(role === 'attack' ? 'Take the flags: all three, or two by the end.' : 'Hold the flags: keep two of them to the end.', 'good');
+  }
+  quit() { if (this.game && !this.game.over && !confirm('End this battle?')) return; this.toLobby(); }
+
+  // ---- controls ---------------------------------------------------------------------------------------------------
+  setSpeed(s) { if (s === 0) this.paused = !this.paused; else { this.speed = s; this.paused = false; } this.hud.update(); }
+  toggle(key) { this[key] = !this[key]; if (key === 'muted' && this.sound) this.sound.setVolume(this.muted ? 0 : 1); if (key === 'losTool') this.hud.hint(this.losTool ? 'Sight ruler: select one unit, then point (or drag) to a place' : ''); this.hud.update(); }
+  ui(name) { if (this.sound && this.sound.ui) this.sound.ui(name); }
+  select(uid, add) {
+    if (!add) this.selected.clear();
+    if (this.selected.has(uid) && add) this.selected.delete(uid); else this.selected.add(uid);
+    this.visAt = null; this.ui('select'); this.hud.update();
+  }
+  centreOn(u) { this.fly = { x: u.x, y: u.y }; }
+  arm(kind) {
+    if (kind === 'hold') { this.issue('hold'); return; }
+    if (kind === 'arty' && this.game.sides[this.side].arty.left <= 0) return;
+    this.armed = this.armed === kind ? null : kind;
+    this.hud.hint(this.armed === 'arty' ? 'Tap the map to call the fire mission (lands in 25 s, scatters about 30 m)' : this.armed ? `Tap the map: ${this.armed}` : '');
+    this.hud.update();
+  }
+  issue(kind, wx, wy, foe) {
+    const g = this.game, us = [...this.selected].map(uid => g.units[uid]).filter(u => u.alive);
+    let deny = false;
+    us.forEach((u, i) => {
+      const ox = us.length > 1 ? ((i % 3) - 1) * 14 : 0, oy = us.length > 1 ? Math.floor(i / 3) * 14 : 0;
+      const o = kind === 'hold' ? { type: 'hold' } : kind === 'fire' ? { type: 'fire', x: foe ? foe.x : wx, y: foe ? foe.y : wy } : { type: kind === 'ambush' ? 'defend' : kind, x: wx + ox, y: wy + oy, ambush: kind === 'ambush' };
+      const r = g.order(this.side, u.id, o);
+      if (!r.ok) { deny = true; this.hud.feed(`${u.id}: ${r.why}`, 'warn'); }
+    });
+    this.armed = null; this.hud.hint(''); this.ui(deny ? 'deny' : 'order'); this.hud.update();
+  }
+
+  // ---- input ------------------------------------------------------------------------------------------------------
+  s2w(sx, sy) { return [this.cam.x + (sx - this.viewW / 2) / this.cam.zoom, this.cam.y + (sy - this.viewH / 2) / this.cam.zoom]; }
+  minZoom() { return Math.min(this.viewW, this.viewH) / 1120; }
+  zoomAt(sx, sy, f) {
+    const [wx, wy] = this.s2w(sx, sy);
+    this.cam.zoom = clamp(this.cam.zoom * f, this.minZoom(), 30);
+    this.cam.x = wx - (sx - this.viewW / 2) / this.cam.zoom; this.cam.y = wy - (sy - this.viewH / 2) / this.cam.zoom;
+  }
+  // the unit of a side under a point: a man within reach when close in, the unit's counter when far out
+  pick(wx, wy, side) {
+    const g = this.game, z = this.cam.zoom, reach = Math.max(1.4, 18 / z);
+    let best = null, bd = reach;
+    for (const u of g.units) {
+      if (u.side !== side || !u.alive || (side !== this.side && u.visT <= g.t && !this.reveal)) continue;
+      let d = dist(wx, wy, u.x, u.y) - (u.kind === 'tank' ? 2.5 : 0);
+      if (u.kind !== 'tank' && z >= 3.2) for (const m of u.men) if (m.state === OK) d = Math.min(d, dist(wx, wy, m.x, m.y));
+      if (d < bd) { bd = d; best = u; }
+    }
+    return best;
+  }
+  tap(sx, sy, add) {
+    if (this.screen !== 'battle' || this.game.over) return;
+    const g = this.game, [wx, wy] = this.s2w(sx, sy);
+    if (wx < 0 || wy < 0 || wx > g.map.w || wy > g.map.h) return;
+    if (this.armed === 'arty') {
+      const r = g.callArtillery(this.side, wx, wy);
+      if (r.ok) this.ui('arty'); else { this.ui('deny'); this.hud.feed('Artillery: ' + r.why, 'warn'); }
+      this.armed = null; this.hud.hint(''); this.hud.update(); return;
+    }
+    const own = this.pick(wx, wy, this.side);
+    if (own && !this.armed) return this.select(own.uid, add);
+    if (!this.selected.size) return;
+    const foe = this.pick(wx, wy, 1 - this.side);
+    if (this.armed) return this.issue(this.armed, wx, wy, foe);
+    this.hud.openRadial(sx, sy, foe ? ['fire', 'move'] : ['move', 'rush', 'defend', 'ambush', 'fire'], (k) => this.issue(k, wx, wy, foe));
+  }
+  context(sx, sy) {      // right-click: the obvious order, at once
+    if (this.screen !== 'battle' || !this.selected.size || this.game.over) return;
+    const [wx, wy] = this.s2w(sx, sy), foe = this.pick(wx, wy, 1 - this.side);
+    this.issue(foe ? 'fire' : 'move', wx, wy, foe);
+  }
+  bindInput() {
+    const el = this.ov, P = new Map();
+    let gesture = 'none', pinch = null, lp = null, down = null;
+    el.addEventListener('contextmenu', (e) => e.preventDefault());
+    el.addEventListener('pointerdown', (e) => {
+      if (this.screen !== 'battle') return;
+      try { el.setPointerCapture(e.pointerId); } catch { /* a pointer that cannot be captured still works */ }
+      if (this.hud.radialOpen) { this.hud.closeRadial(); gesture = 'consumed'; P.set(e.pointerId, { x: e.clientX, y: e.clientY }); return; }
+      P.set(e.pointerId, { x: e.clientX, y: e.clientY });
+      if (gesture === 'pinch') return;
+      if (P.size >= 2) {
+        clearTimeout(lp);
+        const [a, b] = [...P.values()], cx = (a.x + b.x) / 2, cy = (a.y + b.y) / 2;
+        pinch = { d: Math.hypot(a.x - b.x, a.y - b.y), zoom: this.cam.zoom, w: this.s2w(cx, cy) }; gesture = 'pinch'; return;
+      }
+      down = { x: e.clientX, y: e.clientY, button: e.button, type: e.pointerType, add: e.shiftKey || e.metaKey || e.ctrlKey };
+      gesture = 'pending';
+      if (e.pointerType !== 'mouse') { clearTimeout(lp); lp = setTimeout(() => { if (gesture === 'pending') { gesture = 'consumed'; if (navigator.vibrate) navigator.vibrate(15); this.tap(down.x, down.y, true); } }, 520); }
+    });
+    el.addEventListener('pointermove', (e) => {
+      const p = P.get(e.pointerId);
+      if (e.pointerType === 'mouse' || this.losTool) this.cursor = { x: e.clientX, y: e.clientY };
+      if (!p) return;
+      const dx = e.clientX - p.x, dy = e.clientY - p.y; p.x = e.clientX; p.y = e.clientY;
+      if (gesture === 'pinch' && P.size >= 2) {       // the ground under the fingers' midpoint stays under it
+        const [a, b] = [...P.values()], cx = (a.x + b.x) / 2, cy = (a.y + b.y) / 2;
+        this.cam.zoom = clamp(pinch.zoom * Math.hypot(a.x - b.x, a.y - b.y) / Math.max(10, pinch.d), this.minZoom(), 30);
+        this.cam.x = pinch.w[0] - (cx - this.viewW / 2) / this.cam.zoom; this.cam.y = pinch.w[1] - (cy - this.viewH / 2) / this.cam.zoom; this.fly = null; return;
+      }
+      if (gesture === 'pending' && Math.hypot(e.clientX - down.x, e.clientY - down.y) > 8) { clearTimeout(lp); gesture = this.losTool && down.type !== 'mouse' && this.selected.size === 1 ? 'ruler' : 'pan'; }
+      if (gesture === 'pan') { this.cam.x -= dx / this.cam.zoom; this.cam.y -= dy / this.cam.zoom; this.fly = null; }
+    });
+    const up = (e) => {
+      const p = P.get(e.pointerId); P.delete(e.pointerId); clearTimeout(lp);
+      if (!p) return;
+      if (gesture === 'pinch') { if (!P.size) gesture = 'none'; return; }
+      if (gesture === 'pending' && e.type === 'pointerup') { if (down.type === 'mouse' && down.button === 2) this.context(e.clientX, e.clientY); else this.tap(e.clientX, e.clientY, down.add); }
+      gesture = 'none';
+    };
+    el.addEventListener('pointerup', up); el.addEventListener('pointercancel', up);
+    el.addEventListener('pointerleave', (e) => { if (e.pointerType === 'mouse') this.cursor = null; });
+    el.addEventListener('wheel', (e) => { e.preventDefault(); if (this.screen === 'battle') { this.zoomAt(e.clientX, e.clientY, Math.exp(-e.deltaY * (e.ctrlKey ? 0.01 : 0.0015))); this.fly = null; } }, { passive: false });
+    for (const t of ['gesturestart', 'gesturechange']) document.addEventListener(t, (e) => e.preventDefault());      // iOS Safari: no page zoom
+    const unlock = () => { if (this.sound) this.sound.unlock(); };
+    document.addEventListener('pointerup', unlock, true); document.addEventListener('click', unlock, true); document.addEventListener('keydown', unlock, true);
+    window.addEventListener('keydown', (e) => {
+      if (this.screen !== 'battle' || e.metaKey || e.ctrlKey) return;
+      this.keys.add(e.code);
+      if (e.code === 'Space') { e.preventDefault(); this.setSpeed(0); }
+      else if (e.code === 'Digit1') this.setSpeed(1); else if (e.code === 'Digit2') this.setSpeed(2); else if (e.code === 'Digit3' || e.code === 'Digit4') this.setSpeed(4);
+      else if (ORDER_KEYS[e.code] && !e.repeat && (this.selected.size || e.code === 'KeyG')) this.arm(ORDER_KEYS[e.code]);
+      else if (e.code === 'KeyC') this.toggle('contours'); else if (e.code === 'KeyL') this.toggle('losTool');
+      else if (e.code === 'Escape') { if (this.hud.radialOpen) this.hud.closeRadial(); else if (this.armed) { this.armed = null; this.hud.hint(''); } else this.selected.clear(); this.hud.update(); }
+      else if (e.code === 'Tab') {
+        e.preventDefault();
+        const mine = this.game.units.filter(u => u.side === this.side && u.alive), cur = mine.findIndex(u => this.selected.has(u.uid));
+        const u = mine[(cur + (e.shiftKey ? mine.length - 1 : 1)) % mine.length]; if (u) { this.select(u.uid, false); this.centreOn(u); }
+      } else if (e.code === 'Equal') this.zoomAt(this.viewW / 2, this.viewH / 2, 1.25); else if (e.code === 'Minus') this.zoomAt(this.viewW / 2, this.viewH / 2, 0.8);
+    });
+    window.addEventListener('keyup', (e) => this.keys.delete(e.code));
+    window.addEventListener('blur', () => this.keys.clear());
+    document.addEventListener('visibilitychange', () => { this.keys.clear(); if (document.hidden && this.screen === 'battle' && !this.paused) { this.paused = true; this.autoPaused = true; } else if (!document.hidden && this.autoPaused) { this.autoPaused = false; this.paused = false; } });
+  }
+
+  // ---- frame ------------------------------------------------------------------------------------------------------
+  resize() {
+    this.viewW = window.innerWidth; this.viewH = window.innerHeight;
+    this.dpr = Math.min(window.devicePixelRatio || 1, 2);
+    if (!this.scale || this.scale > this.dpr) this.scale = this.dpr;
+    const w = Math.max(1, Math.round(this.viewW * this.scale)), h = Math.max(1, Math.round(this.viewH * this.scale));
+    if (this.gfx) this.gfx.resize(w, h); else { this.gl.width = w; this.gl.height = h; }
+    this.overlay.resize(this.viewW, this.viewH, this.dpr);
+  }
+  // render scale down when frames are slow (iPad thermals, wide views), back up when fast
+  adapt(dt) {
+    if (document.hidden) return;
+    this.ftAcc += dt; this.ftN++;
+    if (this.ftAcc < 2) return;
+    const avg = this.ftAcc / this.ftN; this.ftAcc = 0; this.ftN = 0;
+    let next = this.scale;
+    if (avg > 1 / 40 && this.scale > 0.75) next = Math.max(0.75, this.scale - 0.25); else if (avg < 1 / 55 && this.scale < this.dpr) next = Math.min(this.dpr, this.scale + 0.125);
+    if (next !== this.scale) { this.scale = next; this.resize(); }
+  }
+  stepSim(dt) {
+    const g = this.game;
+    if (this.remote) { this.remote.tick(dt); if (this.remote.standIn) this.scripted[1].tick(dt); } else this.scripted[1].tick(dt);
+    if (this.scripted[0]) this.scripted[0].tick(dt);
+    g.step(dt);
+    const battle = this.screen === 'battle';
+    for (const e of g.events) {
+      this.gfx.event(e);
+      if (this.sound) this.sound.event(e, g);
+      if (battle && e.type === 'flag') this.ui(e.side === this.side ? 'flag_won' : 'flag_lost');
+      if (battle && e.type === 'end') this.ui(e.winner === this.side ? 'win' : 'lose');
+    }
+    g.events.length = 0;
+  }
+  updateVis() {
+    if (this.screen !== 'battle' || this.selected.size !== 1) { this.vis = null; this.visAt = null; return; }
+    const g = this.game, u = g.units[[...this.selected][0]];
+    if (!u || !u.alive) { this.vis = null; return; }
+    const a = this.visAt;
+    if (a && a.uid === u.uid && dist(a.x, a.y, u.x, u.y) < 4 && this.time - a.at < 2) return;      // again when it has moved, and now and then for what has been knocked down
+    this.vis = { ...viewshed(g.T, u.x, u.y, u.kind === 'tank' ? 2.4 : 1.6, u.bld >= 0 ? RULES.building.ignore : 1.5), rev: ++this.visRev };
+    this.visAt = { uid: u.uid, x: u.x, y: u.y, at: this.time };
+  }
+  frame(now) {
+    requestAnimationFrame((t) => this.frame(t));
+    const dtReal = Math.min(0.1, Math.max(0, (now - this.last) / 1000)); this.last = now; this.time += dtReal;
+    const g = this.game, battle = this.screen === 'battle', lobby = this.screen === 'lobby';
+    // camera
+    if (battle) {
+      const pan = 420 / this.cam.zoom * dtReal, K = this.keys;
+      if (K.has('ArrowLeft')) this.cam.x -= pan; if (K.has('ArrowRight')) this.cam.x += pan; if (K.has('ArrowUp')) this.cam.y -= pan; if (K.has('ArrowDown')) this.cam.y += pan;
+      if (K.has('ArrowLeft') || K.has('ArrowRight') || K.has('ArrowUp') || K.has('ArrowDown')) this.fly = null;
+      if (this.fly) { const f = 1 - Math.exp(-dtReal * 6); this.cam.x += (this.fly.x - this.cam.x) * f; this.cam.y += (this.fly.y - this.cam.y) * f; if (dist(this.cam.x, this.cam.y, this.fly.x, this.fly.y) < 1) this.fly = null; }
+    } else { this.cam.x = 500 + 190 * Math.sin(this.time * 0.045); this.cam.y = 500 + 130 * Math.sin(this.time * 0.031 + 1); this.cam.zoom = clamp(this.viewH / 300, 2, 5); }
+    this.cam.zoom = clamp(this.cam.zoom, this.minZoom(), 30);
+    this.cam.x = clamp(this.cam.x, -60, g.map.w + 60); this.cam.y = clamp(this.cam.y, -60, g.map.h + 60);
+    // sim
+    const running = (battle || lobby) && !this.paused && !g.over, speed = lobby ? 2 : this.speed;
+    if (running) {
+      this.acc += dtReal * speed;
+      const t0 = performance.now(); let n = 0;
+      while (this.acc >= RULES.dt && n < 12) { this.stepSim(RULES.dt); this.acc -= RULES.dt; n++; if (performance.now() - t0 > 28) { this.acc = Math.min(this.acc, RULES.dt); break; } }
+      this.k = clamp(this.acc / RULES.dt, 0, 1);
+    } else this.k = 1;
+    if (lobby && g.over) this.toLobby();
+    if (battle && g.over && !this.ended) { this.ended = true; this.selected.clear(); setTimeout(() => { if (this.game === g && this.screen === 'battle') { this.screen = 'debrief'; this.hud.debrief(this); } }, 3500); }
+    // intercepted enemy radio
+    if (battle) for (let i = this.intercepts.length - 1; i >= 0; i--) if (g.t >= this.intercepts[i].at) { this.hud.intercept(this.intercepts[i].text); this.ui('radio'); this.intercepts.splice(i, 1); }
+    // draw
+    this.updateVis();
+    this.gfx.frame({ cam: { x: this.cam.x, y: this.cam.y, zoom: this.cam.zoom * this.scale }, px: this.scale, k: this.k, side: this.side, selected: this.selected, dt: running ? dtReal * speed : 0,
+      time: this.time, reveal: this.reveal || !battle || !!g.over, contours: this.contours, vis: this.vis });
+    if (battle) { this.overlay.draw(this); if ((this.hudT += dtReal) > 0.25) { this.hudT = 0; this.hud.update(); } }
+    if (this.sound) this.sound.frame({ cam: this.cam, game: g, dt: dtReal, paused: !running, speed, viewW: this.viewW, viewH: this.viewH });
+    this.adapt(dtReal);
+    if (this.gfx.lost && !this.lostShown) { this.lostShown = true; this.hud.fatal('The graphics device was lost. Reload the page to carry on.'); }
+    window.__ready = true;      // a frame has been drawn (dev/shot.mjs waits for this)
+  }
+}
+
+const app = new App();
+window.nextCombat = app;      // for the console and the test harness
+app.boot();

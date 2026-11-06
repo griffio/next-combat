@@ -1,0 +1,10 @@
+{
+  "name": "Next Combat",
+  "short_name": "Next Combat",
+  "description": "Close-quarters tactics against an LLM commander",
+  "start_url": ".",
+  "display": "standalone",
+  "orientation": "landscape",
+  "background_color": "#14170f",
+  "theme_color": "#14170f"
+}
