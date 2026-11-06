@@ -357,7 +357,7 @@ export class Sound {
     const now = this.ctx.currentTime;
     switch (e.type) {
       case 'shot': {
-        const id = e.w === 'sniper rifle' ? 'sniper_shot' : e.w === 'coaxial MG' ? 'mg_burst' : 'rifle_burst', n = e.n || 1;
+        const id = e.w === 'sniper rifle' ? 'sniper_shot' : e.w === 'coaxial MG' || e.w === 'machine gun' ? 'mg_burst' : 'rifle_burst', n = e.n || 1;
         // the two sides' weapons sit a little apart in pitch, and no two bursts are quite alike
         const rate = (e.side === this.player ? 1.03 : 0.95) * rnd(0.96, 1.04);
         this.play(id, e.x, e.y, { rate });

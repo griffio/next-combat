@@ -24,6 +24,21 @@ key). Without the server, or with the Recruit commander, the game plays against 
 
 - Pick Attack or Defend and the enemy commander: Recruit (scripted), Regular (Claude Haiku 5.5), Veteran (Sonnet 5.5)
   or Elite (Opus 5.5).
+- Build your force: 1300 points to attack, 950 to defend, at most 12 units. The lobby keeps a force for each mission
+  between visits; Standard puts it back. The enemy brings one of the computer's forces for its role and you learn
+  what is in it when your men see it.
+
+  | Unit | Men | Points | Most | |
+  |---|---|---|---|---|
+  | Rifle squad (R) | 7 | 100 | 8 | assault rifles, 8 frag and 3 smoke grenades |
+  | Commandos (C) | 4 | 150 | 4 | machine guns, 8 frag and 2 smoke grenades; 30% faster, take 40% less suppression and morale loss |
+  | Snipers (S) | 2 | 70 | 3 | two sniper rifles, the best eyes on the field |
+  | Rocket team (K) | 2 | 70 | 4 | a launcher and its loader, 6 rockets; with one man left it fires half as often |
+  | Mortar team (M) | 2 | 110 | 2 | 18 HE and 6 smoke rounds, 60 to 650 m |
+  | Tank (T) | | 250 | 1 | cannon and machine gun |
+
+  A force needs at least one rifle squad or commandos. A force with no tank may start, but in scripted matches it
+  lost to a force with one nearly every time: only rocket teams, from the side or rear, stop a tank.
 - Tap a unit or its card, then tap the ground and pick an order: Move (cautious, by a covered route), Sneak (a slow
   crawl, prone all the way, hard to see and to hit, no firing), Rush, Defend, Ambush, Fire, Smoke. Right-click is Move, or
   Fire on an enemy. Keys: M N R D A F H S, G artillery, Space pause, 1 2 3 speed,
@@ -31,13 +46,13 @@ key). Without the server, or with the Recruit commander, the game plays against 
 - Artillery (G) is off the map: a mission is six shells on any point, the first 25 s after the call. If one of your
   units can see the place, ranging shells are corrected and the rest fall on target; the spot is then registered, and a
   later mission on it arrives in 15 s. If nobody can see it, the whole mission falls at once and may be 50 m or more off.
-- The mortar team (M1) carries 18 HE and 6 smoke rounds and reaches 60 to 650 m without needing to see the target
+- A mortar team (M1, M2) carries 18 HE and 6 smoke rounds and reaches 60 to 650 m without needing to see the target
   itself. Fire is a mission of six HE rounds, Smoke a mission of three smoke rounds. It must stand still (8 s to set
   up after moving) and cannot fire from inside a building. Its accuracy depends on observation: the first round is
   off by about 15 m at 300 m if the crew sees the target, 27 m if another of your units does, 55 m if nobody does;
   every round one of your units sees land is corrected, and once it is ranged in it fires for effect within a few
   metres and remembers the spot until it moves. The circle on the map is how far off the rounds are likely to fall.
-- Rifle teams carry six frag grenades and two smoke grenades. Frags are thrown without orders at enemies within
+- Rifle squads and commandos carry frag and smoke grenades. Frags are thrown without orders at enemies within
   32 m (in buildings, flat on the ground, bunched, or very close). Smoke (S, or the Smoke order) is thrown up to 35 m:
   the cloud lasts about 50 seconds and neither side sees or shoots well through it.
 - Drag to pan, scroll or pinch to zoom, long-press to add a unit to the selection.
@@ -64,14 +79,16 @@ key). Without the server, or with the Recruit commander, the game plays against 
 ## Check it
 
 ```
-npm test                        # 60 scripted matches (determinism, win-rate band) + sitrep / fog-of-war / validator tests
+npm test                        # 60 scripted matches (determinism, win-rate band, odd forces) + the rules, sitrep and validator tests
+node tools/sim-test.mjs --forces --seeds 12    # the attacker's win rate for every pairing of the computer's forces
 node tools/commander-test.mjs   # one live call per Claude tier (a few cents)
 node tools/sim-test.mjs --probe --seed 3    # one match, per-minute morale table
 node dev/shot.mjs "http://localhost:8080/?autoplay=1&speed=30&reveal=1" out.png --wait 12000    # a screenshot
 ```
 
 URL parameters: `autoplay=1` (both sides scripted), `role=attack|defend`, `tier=recruit|regular|veteran|elite`,
-`seed=N`, `speed=N`, `reveal=1`.
+`seed=N`, `speed=N`, `reveal=1`, `force=4,2,1,2,1,1` (your rifle squads, commandos, snipers, rocket teams, mortars,
+tanks; needs `role` or `autoplay`).
 
 ## Regenerate the assets
 

@@ -62,8 +62,8 @@
       <div class="col">
         <h2>Your mission</h2>
         <div class="choice" id="pick-role">
-          <button data-role="attack" class="on"><b>Attack</b><span>Enter from the south. Take all three flags, or hold two when the 20-minute clock runs out. Ten units, five fire missions.</span></button>
-          <button data-role="defend"><b>Defend</b><span>You hold the Farm, the Church and Orchard Hill. Keep two of them to the end. Eight units, three fire missions.</span></button>
+          <button data-role="attack" class="on"><b>Attack</b><span>Enter from the south. Take all three flags, or hold two when the 20-minute clock runs out.</span></button>
+          <button data-role="defend"><b>Defend</b><span>You hold the Farm, the Church and Orchard Hill. Keep two of them to the end.</span></button>
         </div>
       </div>
       <div class="col">
@@ -76,8 +76,18 @@
         </div>
       </div>
     </div>
+    <div id="force">
+      <div class="fhead">
+        <h2>Your force</h2>
+        <div id="force-sum" aria-live="polite"></div>
+        <button id="force-reset" title="Back to the standard force for this mission">Standard</button>
+      </div>
+      <div id="force-bar"><i></i></div>
+      <div id="force-rows"></div>
+      <p id="force-note" class="note"></p>
+    </div>
     <div class="how">
-      <b>How to play.</b> Tap a unit or its card, then tap the ground and pick an order. Drag to pan, pinch or scroll to zoom. Enemy units appear only while your men can see them. Fire pins teams down; pinned teams will not advance; broken teams run. Buildings and hedges are cover until they are blown apart. Rifle teams throw their frag grenades on their own at close range, and carry two smoke grenades each for the Smoke order.
+      <b>How to play.</b> Tap a unit or its card, then tap the ground and pick an order. Drag to pan, pinch or scroll to zoom. Enemy units appear only while your men can see them. Fire pins teams down; pinned teams will not advance; broken teams run. Buildings and hedges are cover until they are blown apart. Rifle squads and commandos throw their frag grenades on their own at close range, and carry smoke grenades for the Smoke order.
     </div>
     <div class="actions"><button id="start" class="primary">Start the battle</button></div>
     <p id="lobby-note" class="note"></p>

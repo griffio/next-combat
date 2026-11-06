@@ -5,7 +5,7 @@ import { makeRng, clamp, dist } from '../util.js';
 import { F } from '../world/terrain.js';
 import { makeCrossroads } from '../world/crossroads.js';
 import { Nav, MC } from './nav.js';
-import { UNITS, TANK, OOB, RULES, STANCE_H, STANCE_EYE, STANCE_SPOT, STAND, CROUCH, PRONE, OK, DEAD } from './data.js';
+import { UNITS, TANK, DEFAULT_FORCE, forceUnits, RULES, STANCE_H, STANCE_EYE, STANCE_SPOT, STAND, CROUCH, PRONE, OK, DEAD } from './data.js';
 import { stepCombat, stepShells, stepArtillery, callArtillery, throwSmoke, stepSmoke } from './combat.js';
 import { stepMorale } from './morale.js';
 import { stepTank, tankOrder } from './vehicles.js';
@@ -15,18 +15,20 @@ const GOLD = 2.39996;
 const num = (v) => typeof v === 'number' && Number.isFinite(v);      // null, '' and undefined are not coordinates (+null is 0)
 const SPOT_EVERY = Math.round(RULES.spot.interval / RULES.dt), MORALE_EVERY = 5;      // in ticks: an accumulated float drifts a tick late
 let EXPOSURE = null;    // per nav cell, the share of the flags' defensive positions that can see a man there (static; built once)
-const FORMATION = [[0, 0], [-3, 2.2], [-3, -2.2], [-6, 0]];   // staggered column behind the leader: [back, side] metres
+const FORMATION = [[0, 0], [-3, 2.2], [-3, -2.2], [-6, 0], [-6, 4.4], [-6, -4.4], [-9, 2.2], [-9, -2.2]];   // staggered column behind the leader: [back, side] metres
 export const ORDER_TYPES = ['move', 'sneak', 'rush', 'defend', 'fire', 'hold'];
 
 export class Game {
-  constructor({ seed = 1, blueRole = 'attack' } = {}) {
+  // forces: [Blue's, Red's], each a count of every unit kind ({ rifle: 4, commando: 2, ... }); the standard force
+  // for the role when not given (data.js)
+  constructor({ seed = 1, blueRole = 'attack', forces = null } = {}) {
     this.seed = seed; this.rng = makeRng(seed);
     this.map = makeCrossroads(7);            // the map is always the same; the seed only drives the dice
     this.T = this.map.terrain; this.nav = new Nav(this.T);
     this.t = 0; this.tickN = 0; this.over = null;
     const redRole = blueRole === 'attack' ? 'defend' : 'attack';
     const A = RULES.arty;
-    this.sides = [blueRole, redRole].map((role, id) => ({ id, name: id ? 'Red' : 'Blue', role, arty: { left: A[role], readyAt: 0, reg: [] }, lost: 0, kills: 0 }));      // reg: the spots its artillery has ranged in on
+    this.sides = [blueRole, redRole].map((role, id) => ({ id, name: id ? 'Red' : 'Blue', role, force: (forces && forces[id]) || DEFAULT_FORCE[role], arty: { left: A[role], readyAt: 0, reg: [] }, lost: 0, kills: 0 }));      // reg: the spots its artillery has ranged in on
     this.attacker = blueRole === 'attack' ? 0 : 1; this.defender = 1 - this.attacker;
     this.flags = this.map.flags.map(f => ({ ...f, r: RULES.flag.r, owner: this.defender, prog: 0, capBy: -1 }));
     this.buildings = this.map.buildings;
@@ -37,16 +39,21 @@ export class Game {
     this.events = [];    // transient, for sound and effects: the page drains it every frame
     this.log = [];       // the match's history: {t, side (who knows it, -1 both), type, text, x, y}
     this.exposure = EXPOSURE || (EXPOSURE = this.buildExposure());
-    for (const s of this.sides) for (const [id, kind] of OOB[s.role]) this.spawn(s.id, id, kind);
+    for (const s of this.sides) {
+      const places = this.map.spawns[s.role], used = {};
+      for (const [id, kind] of forceUnits(s.force)) {
+        const group = kind === 'rifle' || kind === 'commando' ? 'inf' : kind, list = places[group], i = used[group] = (used[group] || 0) + 1, lap = Math.floor((i - 1) / list.length), p = list[(i - 1) % list.length];
+        this.spawn(s.id, id, kind, p[0] + lap * 9, p[1] + lap * 7, places.face);      // more of a kind than it has places: beside the first ones
+      }
+    }
     // everyone starts in place: in their windows or behind their cover, not walking to it in plain view
     for (const u of this.units) if (u.kind !== 'tank') { this.settle(u); for (const m of u.men) { m.x = m.px = m.sx; m.y = m.py = m.sy; m.inB = u.bld >= 0 && this.T.bldAt(m.x, m.y) === u.bld; } }
   }
 
-  spawn(side, id, kind) {
-    const [x, y, facing] = this.map.spawns[this.sides[side].role][id];
+  spawn(side, id, kind, x, y, facing) {
     const spec = UNITS[kind];
     const u = {
-      uid: this.units.length, id, side, kind, name: spec.name, x, y, px: x, py: y, facing, alive: true, men: [], fit: spec.men.length,
+      uid: this.units.length, id, side, kind, name: spec.name, x, y, px: x, py: y, home: { x, y }, facing, alive: true, men: [], fit: spec.men.length,
       morale: 100, state: 'steady', mstate: 'steady', pinned: false, suppAvg: 0, threat: null, hitAt: -99, firedAt: -99,
       order: { type: 'hold', x, y, fx: null, fy: null, ambush: false, t: 0 }, path: null, pathI: 0, moving: false, haltUntil: 0, nextHalt: 0, settled: false,
       bld: -1, visT: -1, lastSeen: null, refused: null, fleeing: false, fleeAt: -99, sprung: false, rockets: spec.rockets || 0, frags: spec.frags || 0, smokes: spec.smokes || 0, grenT: 0, low: false,
@@ -149,14 +156,19 @@ export class Game {
       for (const m of this.men) if (m.state === OK && m.unit !== u && m.unit.bld === b.id) taken.add(Math.round(m.sx) + ',' + Math.round(m.sy));
       const dx = th.x - b.x, dy = th.y - b.y, dl = Math.hypot(dx, dy) || 1;
       const slots = b.slots.filter(s => !taken.has(Math.round(s[0]) + ',' + Math.round(s[1]))).map(s => ({ s, v: (s[2] * dx + s[3] * dy) / dl + this.rng() * 0.3 })).sort((a, c) => c.v - a.v);
-      if (slots.length >= fit.length) { u.bld = b.id; fit.forEach((m, i) => { m.sx = slots[i].s[0]; m.sy = slots[i].s[1]; }); return; }
+      // a window each while they last; the rest of a big squad stand a pace behind a window, inside, as its reserve
+      if (slots.length * 2 >= fit.length && slots.length >= Math.min(4, fit.length)) {
+        u.bld = b.id;
+        fit.forEach((m, i) => { const s = slots[i % slots.length].s, back = i < slots.length ? 0 : 1.3; m.sx = s[0] - s[2] * back; m.sy = s[1] - s[3] * back; });
+        return;
+      }
     }
     u.bld = -1;
     const used = [];
     fit.forEach((m, i) => {
       let best = null, bs = -1e9;
       for (let k = 0; k <= 13; k++) {
-        const r = k ? 2 + 7 * Math.sqrt((k - 0.5) / 13) : 0, a = k * GOLD + i * 1.3;
+        const r = k ? 2 + (fit.length > 4 ? 10 : 7) * Math.sqrt((k - 0.5) / 13) : 0, a = k * GOLD + i * 1.3;      // a big squad spreads wider
         const cx = clamp(u.x + Math.cos(a) * r, 2, this.map.w - 2), cy = clamp(u.y + Math.sin(a) * r, 2, this.map.h - 2);
         const fl = T.flagsAt(cx, cy);
         if (fl & (F.BUILDING | F.WRECK)) continue;
@@ -196,19 +208,19 @@ export class Game {
         u.settled = false; u.moving = true;
         let lag = 0; for (const m of fit) lag = Math.max(lag, dist(m.x, m.y, m.sx, m.sy));
         const cost = Math.min(3, this.nav.cost(MC.INF, this.nav.idx(u.x, u.y)) || 3);
-        let step = RULES.speed[u.fleeing ? 'flee' : sneak ? 'sneak' : o.type === 'rush' ? 'rush' : 'move'] / cost * (lag > 9 ? 0.3 : 1) * dt;
+        let step = RULES.speed[u.fleeing ? 'flee' : sneak ? 'sneak' : o.type === 'rush' ? 'rush' : 'move'] * (UNITS[u.kind].speed || 1) / cost * (lag > 9 ? 0.3 : 1) * dt;
         while (step > 0 && u.path) {
           const p = u.path[u.pathI], d = dist(u.x, u.y, p[0], p[1]);
           if (d > 0.01) u.facing = Math.atan2(p[1] - u.y, p[0] - u.x);
           if (d <= step) { u.x = p[0]; u.y = p[1]; step -= d; if (++u.pathI >= u.path.length) { u.path = null; this.arrive(u); } }
           else { u.x += (p[0] - u.x) / d * step; u.y += (p[1] - u.y) / d * step; step = 0; }
         }
-        if (u.path) { const ca = Math.cos(u.facing), sa = Math.sin(u.facing); fit.forEach((m, i) => { const f = FORMATION[i % 4]; m.sx = u.x + f[0] * ca - f[1] * sa; m.sy = u.y + f[0] * sa + f[1] * ca; }); }
+        if (u.path) { const ca = Math.cos(u.facing), sa = Math.sin(u.facing); fit.forEach((m, i) => { const f = FORMATION[i % FORMATION.length]; m.sx = u.x + f[0] * ca - f[1] * sa; m.sy = u.y + f[0] * sa + f[1] * ca; }); }
       }
     } else { u.moving = false; if (!u.settled && o.type !== 'fire') this.settle(u); }
     // the men walk to their places
     const low = u.low && !u.fleeing;      // crawling, and lying low where it stopped
-    const run = RULES.speed[u.fleeing ? 'flee' : low ? 'sneak' : (o.type === 'rush' && u.path) ? 'rush' : 'move'] * 1.25;
+    const run = RULES.speed[u.fleeing ? 'flee' : low ? 'sneak' : (o.type === 'rush' && u.path) ? 'rush' : 'move'] * (UNITS[u.kind].speed || 1) * 1.25;
     let cx = 0, cy = 0;
     for (const m of fit) {
       const d = dist(m.x, m.y, m.sx, m.sy), held = m.supp >= RULES.supp.pinned && !u.fleeing && !low;      // a man with his head down can still crawl
@@ -333,7 +345,7 @@ export class Game {
     const A = this.attacker, D = this.defender;
     const end = (winner, reason) => { this.over = { winner, reason, t: this.t, flags: [this.held(0), this.held(1)] }; this.say(-1, 'end', `${this.sides[winner].name} wins: ${reason}`); this.ev({ type: 'end', winner }); };
     if (this.held(A) === this.flags.length) return end(A, 'all three flags taken');
-    for (const s of [A, D]) { const all = OOB[this.sides[s].role].length; if (all - this.strength(s) >= Math.ceil(all * RULES.breakShare)) return end(1 - s, `${this.sides[s].name} force broken`); }
+    for (const s of [A, D]) { const all = this.units.reduce((n, u) => n + (u.side === s ? 1 : 0), 0); if (all - this.strength(s) >= Math.ceil(all * RULES.breakShare)) return end(1 - s, `${this.sides[s].name} force broken`); }
     if (this.t >= RULES.matchTime) return end(this.held(A) >= 2 ? A : D, this.held(A) >= 2 ? 'two flags held at the end' : 'the defence held');
   }
 

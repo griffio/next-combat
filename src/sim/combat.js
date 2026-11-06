@@ -3,7 +3,7 @@
 import { clamp, dist, normAngle } from '../util.js';
 import { F } from '../world/terrain.js';
 import { mortarMission, watch } from './mortar.js';
-import { W, RULES, TANK, STANCE_H, STANCE_EYE, STANCE_EXPOSE, STANCE_AIM, STAND, CROUCH, PRONE, OK, DOWN, DEAD } from './data.js';
+import { W, RULES, UNITS, TANK, STANCE_H, STANCE_EYE, STANCE_EXPOSE, STANCE_AIM, STAND, CROUCH, PRONE, OK, DOWN, DEAD } from './data.js';
 
 const S = RULES.supp, B = RULES.building, G = RULES.grenade;
 const COMPASS = ['E', 'SE', 'S', 'SW', 'W', 'NW', 'N', 'NE'];
@@ -25,6 +25,7 @@ const exposure = (g, e, frac, conceal) => frac * (e.inB && e.unit.bld >= 0 ? B.c
 export function suppress(g, m, amount, fx, fy) {
   const u = m.unit;
   if (Math.abs(normAngle(Math.atan2(fy - m.y, fx - m.x) - u.facing)) > 1.75) amount *= S.flank;   // from the flank or behind
+  amount *= UNITS[u.kind].suppTaken || 1;      // commandos are hard to pin
   m.supp = Math.min(100, m.supp + amount * (m.inB ? S.inBuilding : 1));
   for (const o of u.men) if (o !== m && o.state === OK && dist(o.x, o.y, m.x, m.y) < S.near) o.supp = Math.min(100, o.supp + amount * S.nearShare * (o.inB ? S.inBuilding : 1));
   if (u.order.ambush) u.sprung = true;
@@ -36,9 +37,9 @@ export function casualty(g, m, lethal, by, cause) {
   const u = m.unit, M = RULES.morale;
   m.state = g.rng() < lethal ? DEAD : DOWN; m.target = null; m.moving = false; m.stance = PRONE; m.bodySeen = m.visT > g.t;
   u.hitAt = g.t;
-  u.morale = Math.max(0, u.morale - (m.state === DEAD ? M.killed : M.down) - (m.leader ? M.leader : 0));
+  u.morale = Math.max(0, u.morale - ((m.state === DEAD ? M.killed : M.down) + (m.leader ? M.leader : 0)) * (UNITS[u.kind].moraleLoss || 1) * 4 / Math.max(4, u.men.length));      // a man lost from a big squad is a smaller share of it
   g.sides[m.side].lost++; if (by && by.side !== m.side) g.sides[by.side].kills++;
-  for (const o of g.units) if (o !== u && o.side === u.side && o.alive && o.kind !== 'tank' && dist(o.x, o.y, m.x, m.y) < M.nearRadius) o.morale = Math.max(0, o.morale - M.nearLoss);
+  for (const o of g.units) if (o !== u && o.side === u.side && o.alive && o.kind !== 'tank' && dist(o.x, o.y, m.x, m.y) < M.nearRadius) o.morale = Math.max(0, o.morale - M.nearLoss * (UNITS[o.kind].moraleLoss || 1));
   if (m.w !== 'rifle') { const o = u.men.find(x => x.state === OK && x.w === 'rifle'); if (o) { o.w = m.w; m.w = 'rifle'; o.cd = 4; o.target = null; o.pickT = 0; } }   // a team-mate takes up the launcher or the scoped rifle
   g.ev({ type: 'casualty', side: m.side, x: m.x, y: m.y, dead: m.state === DEAD });
   g.say(m.side, 'casualty', `${u.id} lost a man to ${cause || (by ? 'fire from the ' + bearing(m.x, m.y, by.x, by.y) : 'enemy fire')}`, m.x, m.y);
@@ -54,7 +55,7 @@ function burst(g, w, side, by, sx, sy, tg, d, mod, frac, conceal) {
     suppress(g, tg, w.sup * (1 - (1 - frac) * 0.5) * (h ? 1.4 : 1), sx, sy);
   }
   g.ev({ type: 'shot', w: w.name, side, x: sx, y: sy, tx: tg.x, ty: tg.y, n: w.burst, hit });
-  if (hit) { if (w.fear) tg.unit.morale = Math.max(0, tg.unit.morale - w.fear); casualty(g, tg, w.lethal, by); }
+  if (hit) { if (w.fear) tg.unit.morale = Math.max(0, tg.unit.morale - w.fear * (UNITS[tg.unit.kind].moraleLoss || 1)); casualty(g, tg, w.lethal, by); }
   return hit;
 }
 
@@ -146,7 +147,8 @@ function stepRocket(g, m, dt) {
   const p = w.acc * rangeFactor(w, d) * (1 - m.supp / 130) * (u.state === 'shaken' ? 0.85 : 1) * (tg.tank && Math.abs(tg.tank.speed) > 1 ? 0.7 : 1);
   const hit = g.rng() < p, sc = hit ? 0 : 2 + d * 0.05;
   fireShell(g, { w: 'rocket', side: m.side, by: u, x: m.x, y: m.y, tx: tx + g.rng.gauss() * sc, ty: ty + g.rng.gauss() * sc, hitUnit: hit && tg.tank ? tg.tank : null });
-  u.rockets--; m.cd = w.rate; m.firedT = g.t; u.firedAt = g.t; u.sprung = true; m.pickT = 0; m.target = null;
+  u.rockets--; m.firedT = g.t; u.firedAt = g.t; u.sprung = true; m.pickT = 0; m.target = null;
+  m.cd = w.rate * (u.men.some(o => o !== m && o.state === OK) ? 1 : 2);      // with his mate gone he loads for himself: half the rate
 }
 
 export function stepCombat(g, dt, fwd) {
@@ -155,7 +157,7 @@ export function stepCombat(g, dt, fwd) {
     const m = men[fwd ? i : n - 1 - i];
     if (m.state !== OK) continue;
     const u = m.unit;
-    if (m.supp > 0) m.supp = Math.max(0, m.supp - (S.decay + (m.inB || m.stance === PRONE ? S.decayCover : 0)) * dt);
+    if (m.supp > 0) m.supp = Math.max(0, m.supp - (S.decay + (m.inB || m.stance === PRONE ? S.decayCover : 0)) / (UNITS[u.kind].suppTaken || 1) * dt);
     if (m.cd > 0) m.cd -= dt;
     if (u.state === 'broken' || u.mission || (m.moving && (u.order.type === 'rush' || u.fleeing || u.low))) { m.target = null; continue; }      // running, crawling, or serving the mortar: no fire
     if (m.w === 'rocket') { stepRocket(g, m, dt); continue; }
@@ -286,19 +288,19 @@ export function explode(g, x, y, w, by, struck = null) {
     if (m.state !== OK) continue;
     const d = dist(x, y, m.x, m.y); if (d > he.r * 3) continue;
     const u = m.unit, inner = clamp(1 - d / he.r, 0, 1), sheltered = m.inB && u.bld !== bid;
-    m.supp = Math.min(100, m.supp + (25 + 75 * inner) * clamp(1.5 - d / (he.r * 2), 0, 1) * (sheltered ? 0.5 : 1));
+    m.supp = Math.min(100, m.supp + (25 + 75 * inner) * clamp(1.5 - d / (he.r * 2), 0, 1) * (sheltered ? 0.5 : 1) * (UNITS[u.kind].suppTaken || 1));
     if (u.order.ambush && inner > 0) u.sprung = true;
     if (inner <= 0) continue;
     const b = T.groundAt(m.x, m.y), L = T.los(x, y, gz, m.x, m.y, b, b + STANCE_H[m.stance], 0.5, m.inB ? B.ignore : 1.2);
     const pk = he.power * Math.pow(inner, 1.4) * (0.2 + 0.8 * L.frac) * (m.stance === PRONE ? 0.5 : 1) * (sheltered ? 0.4 : 1);
-    u.morale = Math.max(0, u.morale - M.blast * inner); u.hitAt = Math.max(u.hitAt, g.t - 2);
+    u.morale = Math.max(0, u.morale - M.blast * inner * (UNITS[u.kind].moraleLoss || 1)); u.hitAt = Math.max(u.hitAt, g.t - 2);
     if (g.rng() < pk * 0.72) casualty(g, m, 0.58, by, 'a shell burst');
   }
   if (w.pen) for (const tk of g.units) {      // a hand grenade does nothing to armour
     if (tk.kind !== 'tank' || !tk.alive || tk === struck) continue;
     const d = dist(x, y, tk.x, tk.y);
     if (d < 3) damageVehicle(g, tk, w, x, y, by, true);
-    else if (d < he.r * 0.6 && !tk.immob && g.rng() < 0.04 * he.power) { tk.immob = true; g.say(tk.side, 'tankhit', 'T1 lost a track to a near miss: immobilised', tk.x, tk.y); g.ev({ type: 'ricochet', x: tk.x, y: tk.y, side: tk.side }); }
+    else if (d < he.r * 0.6 && !tk.immob && g.rng() < 0.04 * he.power) { tk.immob = true; g.say(tk.side, 'tankhit', `${tk.id} lost a track to a near miss: immobilised`, tk.x, tk.y); g.ev({ type: 'ricochet', x: tk.x, y: tk.y, side: tk.side }); }
   }
   const b = bid >= 0 ? g.buildings[bid] : g.buildingNear(x, y, 3);
   if (b && w.vsStruct) damageBuilding(g, b, w.vsStruct * (bid >= 0 ? 1 : 0.5), by);
@@ -342,10 +344,10 @@ export function damageVehicle(g, tk, w, fx, fy, by, top) {
     if (g.rng() < 0.25) tk.immob = true;
     g.ev({ type: 'penetration', x: tk.x, y: tk.y, side: tk.side });
     if (tk.hp <= 0) return destroyTank(g, tk, by);
-    g.say(tk.side, 'tankhit', `T1 hit in the ${where} and damaged` + (tk.immob ? ', immobilised' : ''), tk.x, tk.y);
+    g.say(tk.side, 'tankhit', `${tk.id} hit in the ${where} and damaged` + (tk.immob ? ', immobilised' : ''), tk.x, tk.y);
   } else {
     g.ev({ type: 'ricochet', x: tk.x, y: tk.y, side: tk.side });
-    g.say(tk.side, 'tankhit', `T1 hit in the ${where}: no penetration`, tk.x, tk.y);
+    g.say(tk.side, 'tankhit', `${tk.id} hit in the ${where}: no penetration`, tk.x, tk.y);
   }
 }
 function destroyTank(g, tk, by) {

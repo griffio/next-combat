@@ -6,7 +6,7 @@
 import { clamp, dist } from './util.js';
 import { Game } from './sim/game.js';
 import { ScriptedCommander } from './sim/scripted.js';
-import { RULES, OK } from './sim/data.js';
+import { RULES, OK, KINDS, PRESETS, DEFAULT_FORCE, checkForce } from './sim/data.js';
 import { RemoteCommander } from './ai/remote.js';
 import { Overlay } from './ui/overlay.js';
 import { Hud } from './ui/hud.js';
@@ -38,7 +38,9 @@ class App {
     this.resize();
     this.bindInput();
     window.addEventListener('resize', () => this.resize());
-    if (Q.has('autoplay') || Q.has('role')) this.start({ role: Q.get('role') || 'attack', tier: Q.get('tier') || 'recruit' }); else this.toLobby();
+    // force=4,2,1,2,1,1: how many of each kind (rifle, commando, sniper, rocket, mortar, tank) to start with
+    const force = Q.has('force') ? Object.fromEntries(KINDS.map((k, i) => [k, Math.floor(+Q.get('force').split(',')[i]) || 0])) : null;
+    if (Q.has('autoplay') || Q.has('role')) this.start({ role: Q.get('role') || 'attack', tier: Q.get('tier') || 'recruit', force }); else this.toLobby();
     requestAnimationFrame((t) => { this.last = t; this.frame(t); });
   }
 
@@ -46,16 +48,20 @@ class App {
   // the lobby has a scripted battle playing behind it
   toLobby() {
     if (this.remote) this.remote.stop();
-    this.game = new Game({ seed: 1 + Math.floor(Math.random() * 9999), blueRole: Math.random() < 0.5 ? 'attack' : 'defend' });
+    const pick = (role) => PRESETS[role][Math.floor(Math.random() * PRESETS[role].length)], blueRole = Math.random() < 0.5 ? 'attack' : 'defend';
+    this.game = new Game({ seed: 1 + Math.floor(Math.random() * 9999), blueRole, forces: [pick(blueRole), pick(blueRole === 'attack' ? 'defend' : 'attack')] });
     this.scripted = [new ScriptedCommander(this.game, 0), new ScriptedCommander(this.game, 1)]; this.remote = null;
     this.gfx.setGame(this.game); this.selected.clear(); this.armed = null; this.vis = null; this.acc = 0; this.ended = false;
     this.screen = 'lobby'; this.hud.screen('lobby'); this.overlay.clear();
     if (this.sound) this.sound.setVolume(this.muted ? 0 : 0.25);
     fetch('/commander').then(r => r.ok ? r.json() : null).then(j => this.hud.lobbyNote(j && j.ok ? '' : 'The commander server is not answering: only Recruit will play. Start the game with "node serve.mjs".')).catch(() => this.hud.lobbyNote('The commander server is not answering: only Recruit will play. Start the game with "node serve.mjs".'));
   }
-  start({ role, tier }) {
+  // force: the player's, from the lobby ({ rifle: 4, ... }); the standard one if it is missing or not allowed. The
+  // enemy brings one of the computer's forces for its role, which one depending on the seed.
+  start({ role, tier, force = null }) {
     if (this.remote) this.remote.stop();
-    const g = this.game = new Game({ seed: Q.has('seed') ? +Q.get('seed') : 1 + Math.floor(Math.random() * 99999), blueRole: role });
+    const seed = Q.has('seed') ? +Q.get('seed') : 1 + Math.floor(Math.random() * 99999), theirs = PRESETS[role === 'attack' ? 'defend' : 'attack'];
+    const g = this.game = new Game({ seed, blueRole: role, forces: [force && checkForce(force, role) === null ? force : DEFAULT_FORCE[role], theirs[Math.abs(Math.floor(seed)) % theirs.length]] });
     this.tier = tier; this.scripted = [Q.has('autoplay') ? new ScriptedCommander(g, 0) : null, new ScriptedCommander(g, 1)];
     this.remote = tier === 'recruit' ? null : new RemoteCommander(g, 1, { tier });
     this.downLog = []; this.intercepts = [];

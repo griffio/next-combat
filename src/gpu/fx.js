@@ -49,7 +49,7 @@ export class FX {
       case 'shot': {
         const dx = e.tx - e.x, dy = e.ty - e.y, d = Math.hypot(dx, dy) || 1, rot = Math.atan2(dy, dx), ux = dx / d, uy = dy / d;
         const sf = SIDE_FX[e.side] || SIDE_FX[0];
-        const sniper = e.w === 'sniper rifle', mg = e.w === 'coaxial MG';
+        const sniper = e.w === 'sniper rifle', mg = e.w === 'coaxial MG' || e.w === 'machine gun';
         const fs = sniper ? 1.9 : mg ? 2.2 : 1.5, n = Math.max(1, e.n | 0), gap = mg ? 0.055 : 0.08, sp = sniper ? 1100 : 750;
         this.P(K.GLOW, e.x, e.y, 0, 0, 0.12 + n * gap, fs * 2.0, 0, [...sf.flash, 0.55], true);
         if (mg || sniper || rnd() < 0.6) this.light(e.x, e.y, mg ? 18 : 11, mg ? 0.9 : 0.6, sf.light, 0.08 + n * gap);

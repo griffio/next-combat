@@ -6,10 +6,15 @@
 // 4. A stub commander's orders go through the remote commander and are carried out.
 import { Game } from '../src/sim/game.js';
 import { ScriptedCommander } from '../src/sim/scripted.js';
-import { RULES } from '../src/sim/data.js';
+import { RULES, UNITS, W, BUDGET, MAX_UNITS, DEFAULT_FORCE, PRESETS, OK, checkForce, forceCost, forceUnits } from '../src/sim/data.js';
 import { buildSitrep, briefing, landmarks } from '../src/ai/sitrep.js';
 import { validateOrders, ORDERS_SCHEMA } from '../src/ai/orders.js';
 import { RemoteCommander } from '../src/ai/remote.js';
+
+// The first test runs the standard forces. The rest name units, so they use one fixed force: six rifle squads, a
+// sniper team, two rocket teams, a mortar and a tank attacking; the same with four rifle squads defending.
+const FIXED = { attack: { rifle: 6, sniper: 1, rocket: 2, mortar: 1, tank: 1 }, defend: { rifle: 4, sniper: 1, rocket: 2, mortar: 1, tank: 1 } };
+const fixed = (seed, blueRole) => new Game({ seed, blueRole, forces: blueRole === 'attack' ? [FIXED.attack, FIXED.defend] : [FIXED.defend, FIXED.attack] });
 
 let failed = 0;
 const ok = (cond, what) => { if (!cond) { failed++; console.log('FAIL', what); } };
@@ -18,8 +23,9 @@ const ok = (cond, what) => { if (!cond) { failed++; console.log('FAIL', what); }
 {
   const g = new Game({ seed: 4, blueRole: 'attack' }), cmd = [new ScriptedCommander(g, 0), new ScriptedCommander(g, 1)];
   let maxLen = 0, checks = 0, contactsSeen = 0, next = 5;
+  const fired = new Set();
   while (!g.over) {
-    cmd[0].tick(RULES.dt); cmd[1].tick(RULES.dt); g.step(); g.events.length = 0;
+    cmd[0].tick(RULES.dt); cmd[1].tick(RULES.dt); g.step(); for (const e of g.events) if (e.type === 'shot' || e.type === 'launch') fired.add(e.w); g.events.length = 0;
     if (g.t < next) continue;
     next += 5; checks++;
     for (const side of [0, 1]) {
@@ -42,6 +48,7 @@ const ok = (cond, what) => { if (!cond) { failed++; console.log('FAIL', what); }
   const tokens = Math.round(maxLen / 3.3);
   console.log(`largest sitrep ${maxLen} chars (about ${tokens} tokens); briefing ${briefing('attack').length} chars`);
   ok(tokens < 2500, `sitrep too large: about ${tokens} tokens`);
+  ok(['rifle', 'lmg', 'sniper'].every(k => fired.has(W[k].name)), `the standard forces fire rifles, machine guns and sniper rifles (${[...fired].join(', ')})`);
 }
 
 // 3
@@ -66,7 +73,7 @@ const ok = (cond, what) => { if (!cond) { failed++; console.log('FAIL', what); }
 
 // 4
 {
-  const g = new Game({ seed: 2, blueRole: 'attack' });
+  const g = fixed(2, 'attack');
   let calls = 0;
   const rc = new RemoteCommander(g, 1, { ask: async ({ sitrep }) => { calls++; return { model: 'stub', ms: 1, plan: { intent: 'hold the church', orders: [{ unit: 'R4', order: 'move', at: 'Church', face: '' }, { unit: 'K1', order: 'ambush', at: 'Village South', face: 'South Road' }], artillery: sitrep.clock.elapsed > 30 ? 'South Road' : '', radio: 'Hold fast.', notes: 'n', nextReviewIn: 10 } }; } });
   while (g.t < 60) { rc.tick(RULES.dt); g.step(); g.events.length = 0; await null; }
@@ -92,7 +99,7 @@ const ok = (cond, what) => { if (!cond) { failed++; console.log('FAIL', what); }
   ok(JSON.stringify(once) === JSON.stringify(twice), 'validating a validated plan changes it');
   ok(twice.artillery && twice.artillery.x === 408 && twice.orders[0].fx === 236 && twice.orders[0].fy === 742, 'artillery and facing survive a second validation');
   // through the remote commander, with the server's (already validated) plan as the transport's answer
-  const g = new Game({ seed: 6, blueRole: 'attack' });
+  const g = fixed(6, 'attack');
   const rc = new RemoteCommander(g, 1, { ask: async ({ sitrep }) => ({ model: 'stub', ms: 1, plan: validateOrders({ intent: 'i', radio: '', notes: '', nextReviewIn: 45, artillery: 'South Road', orders: [{ unit: 'R4', order: 'defend', at: 'Church', face: 'Village South' }, { unit: 'R1', order: 'hold', at: '', face: '' }] }, { units: sitrep.units.map(u => u.id), landmarks: landmarks(), contacts: [], w: 1000, h: 1000 }) }) });
   while (g.t < 10) { rc.tick(RULES.dt); g.step(); g.events.length = 0; await null; }
   const r4 = g.unit(1, 'R4'), r1 = g.unit(1, 'R1');
@@ -105,7 +112,7 @@ const ok = (cond, what) => { if (!cond) { failed++; console.log('FAIL', what); }
   rc.interval = 45; rc.planAt = g.t; const t0 = g.t;
   ok(!rc.standIn, 'fresh plan: no stand-in'); g.t = t0 + 100; ok(!rc.standIn, '100 s after a 45 s review: still the model\'s battle'); g.t = t0 + 106; ok(rc.standIn, 'overdue: the script stands in'); g.t = t0;
   // a stopped commander says nothing more
-  const g2 = new Game({ seed: 6, blueRole: 'attack' });
+  const g2 = fixed(6, 'attack');
   let release, told = 0; const gate = new Promise(res => { release = res; });
   const rc2 = new RemoteCommander(g2, 1, { ask: async () => { await gate; return { plan: raw }; } });
   rc2.onPlan = () => told++; rc2.onDown = () => told++;
@@ -113,7 +120,7 @@ const ok = (cond, what) => { if (!cond) { failed++; console.log('FAIL', what); }
   ok(rc2.pending, 'request in flight'); rc2.stop(); release(); await new Promise(res => setTimeout(res, 5));
   ok(told === 0 && rc2.history.length === 0 && g2.sides[1].arty.left === 3, 'a stopped commander\'s late answer is dropped');
   // a team in sight stays in sight between spotting passes; and the script gives an order again once it has been replaced
-  const g3 = new Game({ seed: 4, blueRole: 'attack' }), cmd = [new ScriptedCommander(g3, 0), new ScriptedCommander(g3, 1)];
+  const g3 = fixed(4, 'attack'), cmd = [new ScriptedCommander(g3, 0), new ScriptedCommander(g3, 1)];
   let both = 0, menOnly = 0;
   while (g3.t < 400) {
     cmd[0].tick(RULES.dt); cmd[1].tick(RULES.dt); g3.step(); g3.events.length = 0;
@@ -134,12 +141,13 @@ const ok = (cond, what) => { if (!cond) { failed++; console.log('FAIL', what); }
 {
   const place = (g, u, x, y) => { u.x = u.px = x; u.y = u.py = y; u.path = null; u.bld = -1; u.settled = true; u.men.forEach((m, i) => { m.x = m.px = m.sx = x + (i % 2) * 2.5; m.y = m.py = m.sy = y + (i >> 1) * 2.5; m.inB = false; }); };
   // smoke: only rifle teams carry it; it is thrown no farther than a man can throw; the cloud hides what is behind it and then clears
-  const g = new Game({ seed: 3, blueRole: 'attack' }), T = g.T, u = g.unit(0, 'R2'), G = RULES.grenade;
-  ok(u.frags === 6 && u.smokes === 2 && g.unit(0, 'S1').smokes === 0 && g.unit(0, 'T1').frags === 0, 'rifle teams carry 6 frags and 2 smokes; others none');
+  const g = fixed(3, 'attack'), T = g.T, u = g.unit(0, 'R2'), G = RULES.grenade;
+  const RF = UNITS.rifle.frags, RS = UNITS.rifle.smokes;
+  ok(u.frags === RF && u.smokes === RS && RF > 0 && RS > 1 && g.unit(0, 'S1').smokes === 0 && g.unit(0, 'T1').frags === 0, 'rifle squads carry frags and smokes; snipers and the tank none');
   ok(!g.throwSmoke(0, 'S1', u.x, u.y - 30).ok && !g.throwSmoke(0, 'R2', null, null).ok, 'smoke refused without grenades or a place');
   const eye = [{ x: u.x, y: u.y, z: T.groundAt(u.x, u.y) + 1.6, q: 1, R: 800, ig: 1.2 }], tx = u.x, ty = u.y - 60, b = T.groundAt(tx, ty);
   const clear = g.spotChance(eye, tx, ty, b, b + 1.75, 1.6, 1.2, false);
-  ok(g.throwSmoke(0, 'R2', u.x, u.y - 200).ok && u.smokes === 1, 'smoke thrown, one fewer');
+  ok(g.throwSmoke(0, 'R2', u.x, u.y - 200).ok && u.smokes === RS - 1, 'smoke thrown, one fewer');
   ok(!g.throwSmoke(0, 'R2', u.x, u.y - 30).ok, 'not two grenades at once');
   for (let i = 0; i < 200; i++) { g.step(); g.events.length = 0; }
   const c = g.smokes[0];
@@ -151,26 +159,26 @@ const ok = (cond, what) => { if (!cond) { failed++; console.log('FAIL', what); }
   for (let i = 0; i < 1000; i++) { g.step(); g.events.length = 0; }
   ok(g.smokes.length === 0, 'the cloud clears');
   // frags: thrown without orders at an enemy close by who is in a building
-  const g2 = new Game({ seed: 5, blueRole: 'attack' }), red = g2.unit(1, 'R2'), blue = g2.unit(0, 'R1');
+  const g2 = fixed(5, 'attack'), red = g2.unit(1, 'R2'), blue = g2.unit(0, 'R1');
   const rm = red.men[0];
   place(g2, blue, rm.x - 2, rm.y + 22);
   let throws = 0, bangs = 0;
   for (let i = 0; i < 600 && throws < 3; i++) { g2.step(); for (const e of g2.events) { if (e.type === 'throw' && e.kind === 'frag') throws++; if (e.type === 'explosion' && e.w === 'frag grenade') bangs++; } g2.events.length = 0; }
-  ok(throws >= 1 && bangs >= 1 && blue.frags + red.frags < 12, `frags thrown at close quarters (${throws} thrown, ${bangs} burst, ${blue.frags} + ${red.frags} left)`);
+  ok(throws >= 1 && bangs >= 1 && blue.frags + red.frags < 2 * RF, `frags thrown at close quarters (${throws} thrown, ${bangs} burst, ${blue.frags} + ${red.frags} left)`);
   const { explode } = await import('../src/sim/combat.js'), { W } = await import('../src/sim/data.js');
-  const g4 = new Game({ seed: 5, blueRole: 'attack' }), church = g4.buildings[4], tk = g4.unit(1, 'T1'), gx = g4.T.groundAt(300, 900), trees = g4.map.trees.filter(t => t.state).length;
+  const g4 = fixed(5, 'attack'), church = g4.buildings[4], tk = g4.unit(1, 'T1'), gx = g4.T.groundAt(300, 900), trees = g4.map.trees.filter(t => t.state).length;
   explode(g4, church.x, church.y, W.frag, null); explode(g4, tk.x + 1, tk.y, W.frag, null); explode(g4, 300, 900, W.frag, null); explode(g4, g4.map.trees[0].x, g4.map.trees[0].y, W.frag, null);
   ok(church.hp === church.hp0 && tk.hp === 300 && !tk.immob && g4.T.groundAt(300, 900) === gx && g4.map.trees.filter(t => t.state).length === trees, 'a hand grenade harms no building, tank, ground or tree');
   // the commander's smoke order: kept alongside another order for the same unit, and carried out
-  const g3 = new Game({ seed: 3, blueRole: 'attack' });
+  const g3 = fixed(3, 'attack');
   const ctx = { units: ['R1', 'R2', 'S1'], landmarks: landmarks(), contacts: [], w: 1000, h: 1000 };
   const p = validateOrders({ intent: '', radio: '', notes: '', nextReviewIn: 20, artillery: '', orders: [{ unit: 'R1', order: 'move', at: 'Gully', face: '' }, { unit: 'R1', order: 'smoke', at: 'Gully', face: '' }, { unit: 'R1', order: 'smoke', at: 'Farm', face: '' }, { unit: 'S1', order: 'smoke', at: 'Gully', face: '' }] }, ctx);
   ok(p.orders.length === 3 && p.orders.filter(o => o.unit === 'R1').length === 2, 'smoke rides alongside a unit\'s other order, once');
   const { applyOrders } = await import('../src/ai/orders.js');
   const res = applyOrders(g3, 0, p);
-  ok(res[0].ok && res[1].ok && !res[2].ok && g3.unit(0, 'R1').smokes === 1 && g3.unit(0, 'R1').order.type === 'move', 'smoke thrown, the move order stands, the sniper team refuses');
+  ok(res[0].ok && res[1].ok && !res[2].ok && g3.unit(0, 'R1').smokes === RS - 1 && g3.unit(0, 'R1').order.type === 'move', 'smoke thrown, the move order stands, the sniper team refuses');
   const sr = buildSitrep(g3, 0, {});
-  ok(sr.units.find(x => x.id === 'R1').smoke === 1 && sr.units.find(x => x.id === 'R2').frags === 6 && sr.units.find(x => x.id === 'S1').frags === undefined, 'the sitrep counts grenades for rifle teams');
+  ok(sr.units.find(x => x.id === 'R1').smoke === RS - 1 && sr.units.find(x => x.id === 'R2').frags === RF && sr.units.find(x => x.id === 'S1').frags === undefined, 'the sitrep counts grenades for rifle teams');
   ok(/smoke/.test(briefing('attack')) && ORDERS_SCHEMA.properties.orders.items.properties.order.enum.includes('smoke'), 'the commander is told about smoke');
   console.log('grenades: ok');
 }
@@ -179,25 +187,25 @@ const ok = (cond, what) => { if (!cond) { failed++; console.log('FAIL', what); }
 {
   const run = (g, secs, each) => { const n = Math.round(secs / RULES.dt); for (let i = 0; i < n; i++) { g.step(); if (each) each(); g.events.length = 0; } };
   // it crawls: slow, flat on the ground all the way, and still flat where it stops
-  const g = new Game({ seed: 3, blueRole: 'attack' }), u = g.unit(0, 'R3'), x0 = u.x, y0 = u.y;
+  const g = fixed(3, 'attack'), u = g.unit(0, 'R3'), x0 = u.x, y0 = u.y;
   ok(g.order(0, 'R3', { type: 'sneak', x: u.x, y: u.y - 60 }).ok && u.order.type === 'sneak' && u.low, 'sneak order taken');
   let upright = 0, fired = 0;
   run(g, 30, () => { for (const m of u.men) { if (m.moving && m.stance !== 2) upright++; if (g.t - m.firedT < 0.06) fired++; } });
   const went = Math.hypot(u.x - x0, u.y - y0);
   ok(went > 8 && went < RULES.speed.sneak * 30 * 1.3 && upright === 0 && fired === 0, `crawled ${went.toFixed(1)} m in 30 s, never upright (${upright}), no firing (${fired})`);
-  const g1 = new Game({ seed: 3, blueRole: 'attack' }), w = g1.unit(0, 'R3');
+  const g1 = fixed(3, 'attack'), w = g1.unit(0, 'R3');
   g1.order(0, 'R3', { type: 'move', x: w.x, y: w.y - 60 }); run(g1, 30);
   ok(Math.hypot(w.x - x0, w.y - y0) > went * 1.8, 'a move covers far more ground in the same time');
   run(g, 120);
   ok(!u.path && u.order.type === 'hold' && u.low && u.men.every(m => m.state !== 0 || m.stance === 2), 'arrived, and lying low');
   g.order(0, 'R3', { type: 'move', x: u.x + 30, y: u.y }); ok(!u.low, 'the next order gets it up');
   // harder to see than men walking the same ground: seconds in the enemy's sight over the first two minutes
-  const seen = (type) => { const gg = new Game({ seed: 9, blueRole: 'attack' }), ids = ['R1', 'R2', 'R3', 'R4', 'R5', 'R6']; for (const id of ids) { const q = gg.unit(0, id); gg.order(0, id, { type, x: q.x, y: q.y - 150 }); }
+  const seen = (type) => { const gg = fixed(9, 'attack'), ids = ['R1', 'R2', 'R3', 'R4', 'R5', 'R6']; for (const id of ids) { const q = gg.unit(0, id); gg.order(0, id, { type, x: q.x, y: q.y - 150 }); }
     let n = 0; run(gg, 120, () => { for (const id of ids) if (gg.unit(0, id).visT > gg.t) n++; }); return n * RULES.dt; };
   const walk = seen('move'), crawl = seen('sneak');
   ok(walk > 20 && crawl < walk * 0.5, `in sight ${walk.toFixed(0)} team-seconds walking, ${crawl.toFixed(0)} crawling`);
   // a pinned team can crawl away from the enemy, not toward him; a plain move does not budge it
-  const mk = () => { const gg = new Game({ seed: 3, blueRole: 'attack' }), q = gg.unit(0, 'R2'); q.state = 'pinned'; q.mstate = 'pinned'; q.morale = 40; q.threat = { x: q.x, y: q.y - 150, d: 150 }; q.threatT = 0; for (const m of q.men) m.supp = 90; return [gg, q]; };
+  const mk = () => { const gg = fixed(3, 'attack'), q = gg.unit(0, 'R2'); q.state = 'pinned'; q.mstate = 'pinned'; q.morale = 40; q.threat = { x: q.x, y: q.y - 150, d: 150 }; q.threatT = 0; for (const m of q.men) m.supp = 90; return [gg, q]; };
   const hold = (gg, q) => { q.state = 'pinned'; q.morale = 40; q.threat = { x: q.x, y: q.y - 150, d: 150 }; q.threatT = gg.t; for (const m of q.men) m.supp = Math.max(m.supp, 80); };
   let [ga, qa] = mk(); const ya = qa.y;
   ok(!ga.order(0, 'R2', { type: 'sneak', x: qa.x, y: qa.y - 40 }).ok, 'pinned: will not crawl toward the enemy');
@@ -208,7 +216,7 @@ const ok = (cond, what) => { if (!cond) { failed++; console.log('FAIL', what); }
   ok(qb.x - xb < 1, 'pinned and told to move: stays put'); void ya;
   // the commander can order it
   const p = validateOrders({ intent: '', radio: '', notes: '', nextReviewIn: 20, artillery: '', orders: [{ unit: 'R1', order: 'sneak', at: 'Gully', face: '' }] }, { units: ['R1'], landmarks: landmarks(), contacts: [], w: 1000, h: 1000 });
-  const { applyOrders } = await import('../src/ai/orders.js'); const g5 = new Game({ seed: 3, blueRole: 'attack' });
+  const { applyOrders } = await import('../src/ai/orders.js'); const g5 = fixed(3, 'attack');
   ok(p.orders.length === 1 && applyOrders(g5, 0, p)[0].ok && g5.unit(0, 'R1').order.type === 'sneak' && /sneak/.test(briefing('defend')), 'the commander\'s sneak order is carried out');
   console.log('sneak: ok');
 }
@@ -222,7 +230,7 @@ const ok = (cond, what) => { if (!cond) { failed++; console.log('FAIL', what); }
   const mission = (g, u, x, y) => { const hits = [], states = [], launches = [];
     run(g, 200, () => { for (const e of g.events) { if (e.type === 'explosion' && e.w === 'mortar') { hits.push(Math.hypot(e.x - x, e.y - y)); states.push(u.mission ? u.mission.state : 'done'); } if (e.type === 'launch' && e.w === 'mortar') launches.push(g.t); } if (!u.mission && hits.length) return; });
     return { hits, states, launches }; };
-  const g = new Game({ seed: 11, blueRole: 'defend' }), u = g.unit(0, 'M1');
+  const g = fixed(11, 'defend'), u = g.unit(0, 'M1');
   ok(u && u.he === 18 && u.smk === 6 && u.bld < 0 && g.unit(1, 'M1') && g.units.filter(q => q.side === 0).length === 9 && g.units.filter(q => q.side === 1).length === 11, 'each side has a mortar team with 18 HE and 6 smoke rounds');
   ok(!g.order(0, 'M1', { type: 'fire', x: u.x + 20, y: u.y }).ok && !g.order(0, 'M1', { type: 'fire', x: u.x + 500, y: u.y + 480 }).ok && u.refused && /range/.test(u.refused.why) && !u.mission, 'refuses targets under its minimum and over its maximum range');
   // seen by the crew: a small first error, corrected round by round to fire for effect, and the spot registered
@@ -243,7 +251,7 @@ const ok = (cond, what) => { if (!cond) { failed++; console.log('FAIL', what); }
   ok(g.order(0, 'M1', { type: 'fire', x: blindAt[0], y: blindAt[1] }).ok && u.mission.see === 'blind' && Math.abs(u.mission.sigma - (M.aim.blind[0] + M.aim.blind[1] * d2)) < 1e-6, 'an unseen target: a large aiming error');
   run(g, 100);      // (a stray round of this one may still fall where someone sees it, and be corrected: that is the rule working)
   // with truly no eyes anywhere (everyone else out of the fight, the crew wrapped in smoke) no round corrects anything
-  const g5 = new Game({ seed: 11, blueRole: 'defend' }), z = g5.unit(0, 'M1');
+  const g5 = fixed(11, 'defend'), z = g5.unit(0, 'M1');
   for (const m of g5.men) if (m.side === 0 && m.unit !== z) m.state = 1;
   g5.checkEnd = () => {};      // (a side with one team left has lost: keep the match running for the test)
   g5.smokes.push({ x: z.x, y: z.y, r: 40, R: 40, k: 1, t0: 0, until: 1e9 });
@@ -254,7 +262,7 @@ const ok = (cond, what) => { if (!cond) { failed++; console.log('FAIL', what); }
   const mean = (v) => v.reduce((q, w) => q + w, 0) / v.length;
   ok(mean(b.hits) < 14, `registered rounds land ${mean(b.hits).toFixed(1)} m off on average`);
   // moving loses the registrations and it must set up again before it fires
-  const g2 = new Game({ seed: 11, blueRole: 'defend' }), v = g2.unit(0, 'M1'); v.reg.push({ x: 1, y: 1 });
+  const g2 = fixed(11, 'defend'), v = g2.unit(0, 'M1'); v.reg.push({ x: 1, y: 1 });
   ok(g2.order(0, 'M1', { type: 'move', x: v.x + 20, y: v.y - 6 }).ok, 'mortar moves'); run(g2, 30);
   ok(!v.path && v.reg.length === 0, 'arrived; registrations gone');
   const t0 = g2.t; let first = -1; const tgt = find(g2, v, 'direct') || [v.x, v.y - 200];
@@ -262,11 +270,11 @@ const ok = (cond, what) => { if (!cond) { failed++; console.log('FAIL', what); }
   ok(g2.order(0, 'M1', { type: 'fire', x: tgt[0], y: tgt[1] }).ok, 'fire mission after a move'); run(g2, 20, () => { for (const e of g2.events) if (e.type === 'launch' && e.w === 'mortar' && first < 0) first = g2.t; });
   ok(first > 0 && first - stopped > 1 && first >= v.readyAt - 0.1, `it sets up before the first round (${(first - stopped).toFixed(1)} s after the order)`); void t0;
   // smoke by tube: rounds used, big clouds; and a broken or building-bound mortar does not fire
-  const g3 = new Game({ seed: 11, blueRole: 'defend' }), q = g3.unit(0, 'M1'), sp = find(g3, q, 'direct');
+  const g3 = fixed(11, 'defend'), q = g3.unit(0, 'M1'), sp = find(g3, q, 'direct');
   ok(g3.throwSmoke(0, 'M1', sp[0], sp[1]).ok && q.mission.kind === 'smoke', 'smoke mission'); run(g3, 60);
   ok(q.smk === 6 - M.smokeRounds && g3.smokes.length >= 1 && g3.smokes.every(c => c.R === M.smokeR) && q.he === 18, `smoke rounds fired, ${g3.smokes.length} clouds of ${M.smokeR} m`);
   // the commander: fire and smoke orders reach the mortar, and the sitrep says what it is doing
-  const g4 = new Game({ seed: 11, blueRole: 'attack' }), ctx = { units: ['M1'], landmarks: landmarks(), contacts: [], w: 1000, h: 1000 };
+  const g4 = fixed(11, 'attack'), ctx = { units: ['M1'], landmarks: landmarks(), contacts: [], w: 1000, h: 1000 };
   const { applyOrders } = await import('../src/ai/orders.js');
   const res = applyOrders(g4, 0, validateOrders({ intent: '', radio: '', notes: '', nextReviewIn: 20, artillery: '', orders: [{ unit: 'M1', order: 'fire', at: 'Mid Hedge', face: '' }] }, ctx));
   const sr = buildSitrep(g4, 0, {}).units.find(x => x.id === 'M1');
@@ -282,7 +290,7 @@ const ok = (cond, what) => { if (!cond) { failed++; console.log('FAIL', what); }
   const find = (g, side, blind) => { for (let r = 80; r <= 420; r += 25) for (let a = 0; a < 6.28; a += 0.15) { const x = 500 + Math.cos(a) * r, y = 520 + Math.sin(a) * r; if (g.units.some(u => u.side === side && Math.hypot(u.x - x, u.y - y) < 110)) continue; if ((watch(g, side, x, y) === 'blind') === blind) return [x, y]; } return null; };
   const shoot = (g, p) => { const times = [], t0 = g.t; run(g, 80, () => { for (const e of g.events) if (e.type === 'explosion' && e.w === 'artillery') times.push(g.t - t0); }); return times; };
   // seen: ranging shells one at a time, then the rest together; the spot is registered
-  const g = new Game({ seed: 4, blueRole: 'defend' }), seenAt = find(g, 0, false), blindAt = find(g, 0, true);
+  const g = fixed(4, 'defend'), seenAt = find(g, 0, false), blindAt = find(g, 0, true);
   ok(seenAt && blindAt, 'the test found a seen and an unseen target');
   ok(g.callArtillery(0, seenAt[0], seenAt[1]).ok && g.missions[0].see === 'observed' && g.missions[0].state === 'ranging' && g.missions[0].sigma === A.aim.observed, 'a seen target: ranging, the smaller aiming error');
   const ms = g.missions[0], ta = shoot(g, seenAt);
@@ -302,6 +310,80 @@ const ok = (cond, what) => { if (!cond) { failed++; console.log('FAIL', what); }
   const sa = buildSitrep(g, 0, {}).artillery;
   ok(sa.incoming.length === 1 && typeof sa.incoming[0].expectedError === 'number' && sa.incoming[0].state && sa.registered && sa.registered.length === 1 && /ranging shells/.test(briefing('defend')), 'the sitrep and the briefing carry the artillery\'s state');
   console.log('artillery: ok');
+}
+
+// 10. Forces and the kinds of unit: the points rules, a force of any shape takes the field, commandos are faster,
+// harder to suppress and steadier, and a rocket team down to one man fires at half the rate.
+{
+  const { suppress, casualty } = await import('../src/sim/combat.js');
+  // the rules of the builder
+  ok(['attack', 'defend'].every(r => checkForce(DEFAULT_FORCE[r], r) === null && PRESETS[r].every(f => checkForce(f, r) === null && forceCost(f) > BUDGET[r] * 0.85)), 'the standard and computer forces are legal and spend most of their points');
+  ok(/over/.test(checkForce({ rifle: 8, commando: 4 }, 'defend')) && /no more than/.test(checkForce({ rifle: 1, tank: 2 }, 'attack')) && /rifle squad or commandos/.test(checkForce({ sniper: 2, tank: 1 }, 'attack'))
+    && checkForce({ rifle: 1.5 }, 'attack') !== null && checkForce({ rifle: -1, commando: 1 }, 'attack') !== null && /units/.test(checkForce({ rifle: 8, sniper: 3, rocket: 2 }, 'attack') || '') && checkForce({ commando: 1 }, 'defend') === null,
+    'over budget, over a limit, no infantry, fractions, negatives and more than twelve units are refused; one unit is a force');
+  ok(JSON.stringify(forceUnits({ rifle: 2, commando: 1, tank: 1 })) === '[["R1","rifle"],["R2","rifle"],["C1","commando"],["T1","tank"]]', 'ids are the kind\'s letter and a number');
+  // a full force of every kind, in both roles: everyone on the map, nobody on top of anybody
+  const big = { rifle: 8, commando: 4 }, odd = { rifle: 1, commando: 1, sniper: 3, rocket: 4, mortar: 2, tank: 1 };
+  for (const [fa, fd] of [[big, odd], [odd, big]]) {
+    const g = new Game({ seed: 8, blueRole: 'attack', forces: [fa, fd] });
+    let close = 1e9; for (const a of g.units) for (const b of g.units) if (a !== b && a.side === b.side) close = Math.min(close, Math.hypot(a.x - b.x, a.y - b.y));
+    ok(g.units.filter(u => u.side === 0).length === 12 && g.units.filter(u => u.side === 1).length === 12 && close > 8 && g.units.every(u => u.x > 5 && u.x < 995 && u.y > 5 && u.y < 995 && u.home.x === u.x), `twelve units a side take the field apart (closest ${close.toFixed(0)} m)`);
+    ok(g.units.every(u => u.men.length === UNITS[u.kind].men.length && u.men.every((m, i) => m.w === UNITS[u.kind].men[i]) && u.id[0] === UNITS[u.kind].letter), 'every unit has its kind\'s men and weapons');
+  }
+  ok(UNITS.rifle.men.length === 7 && UNITS.commando.men.length === 4 && UNITS.commando.men.every(w => w === 'lmg') && UNITS.sniper.men.length === 2 && UNITS.rocket.men.length === 2 && UNITS.rocket.men.filter(w => w === 'rocket').length === 1 && UNITS.tank.max === 1 && UNITS.commando.frags > 0,
+    'seven riflemen; four commandos with machine guns and grenades; two snipers; a launcher and its loader; one tank');
+  // commandos against a rifle squad, side by side in the open with nobody shooting
+  const quiet = (g) => { g.checkEnd = () => {}; for (const u of g.units) if (u.side === 1) { u.alive = false; for (const m of u.men) m.state = 1; } };
+  const place = (u, x, y) => { u.x = u.px = x; u.y = u.py = y; u.path = null; u.bld = -1; u.settled = true; u.men.forEach((m, i) => { m.x = m.px = m.sx = x + (i % 2) * 2.5; m.y = m.py = m.sy = y + (i >> 1) * 2.5; m.inB = false; m.supp = 0; }); };
+  const run = (g, sec) => { for (let i = 0; i < sec * 20; i++) { g.step(); g.events.length = 0; } };
+  const g = new Game({ seed: 12, blueRole: 'attack' }); quiet(g);
+  const c = g.unit(0, 'C1'), r = g.unit(0, 'R1');
+  place(c, 470, 930); place(r, 530, 930);
+  for (const kind of ['rush', 'move']) {
+    place(c, 470, 930); place(r, 530, 930);
+    g.order(0, 'C1', { type: kind, x: 470, y: 760 }); g.order(0, 'R1', { type: kind, x: 530, y: 760 }); run(g, 14);
+    const dc = 930 - c.y, dr = 930 - r.y;
+    ok(dr > 12 && dc > dr * 1.18 && dc < dr * 1.45, `commandos ${kind} about ${Math.round((UNITS.commando.speed - 1) * 100)}% faster (${dc.toFixed(0)} m against ${dr.toFixed(0)} m in 14 s)`);
+  }
+  g.order(0, 'C1', { type: 'hold' }); g.order(0, 'R1', { type: 'hold' }); run(g, 3);
+  const cm = c.men[1], rm = r.men[1];
+  for (const u of [c, r]) { u.facing = -Math.PI / 2; for (const m of u.men) m.supp = 0; }
+  suppress(g, cm, 30, cm.x, cm.y - 100); suppress(g, rm, 30, rm.x, rm.y - 100);
+  ok(Math.abs(rm.supp - 30) < 0.01 && Math.abs(cm.supp - 30 * UNITS.commando.suppTaken) < 0.01, `the same fire suppresses a commando less (${cm.supp.toFixed(0)} against ${rm.supp.toFixed(0)})`);
+  for (const m of [...c.men, ...r.men]) m.supp = 60;
+  run(g, 2);
+  ok(cm.supp < rm.supp - 2, `and he shakes it off sooner (${cm.supp.toFixed(0)} against ${rm.supp.toFixed(0)} after 2 s)`);
+  c.morale = r.morale = 100;
+  casualty(g, c.men[3], 1, null); const lostC = 100 - c.morale; r.morale = 100;
+  casualty(g, r.men[6], 1, null); const lostR = 100 - r.morale, K = RULES.morale.killed;
+  ok(Math.abs(lostC - K * UNITS.commando.moraleLoss) < 0.01 && Math.abs(lostR - K * 4 / 7) < 0.01, `a man killed costs commandos ${lostC.toFixed(1)} morale, a seven-man squad ${lostR.toFixed(1)}`);
+  c.morale = r.morale = 100; casualty(g, c.men[2], 1, null); for (const i of [5, 4, 3]) casualty(g, r.men[i], 1, null);
+  ok(c.morale > r.morale + 5, `half its men gone, commandos hold up better (${c.morale.toFixed(0)} against ${r.morale.toFixed(0)})`);
+  // the rocket team: a launch, then how long before the next. Both men; the loader gone; the gunner gone.
+  const reload = (lose) => {
+    const gg = fixed(12, 'attack'); quiet(gg);
+    const k = gg.unit(0, 'K1'); place(k, 500, 900);
+    if (lose !== null) { casualty(gg, k.men[lose], 1, null); k.morale = 100; k.state = k.mstate = 'steady'; }
+    const man = k.men.find(m => m.state === OK);
+    if (lose !== null && man.w !== 'rocket') return { took: false };
+    gg.order(0, 'K1', { type: 'fire', x: 500, y: 800 });
+    for (let i = 0; i < 400; i++) { gg.step(); const shot = gg.events.some(e => e.type === 'launch' && e.w === W.rocket.name); gg.events.length = 0; if (shot) return { took: true, cd: k.men.find(m => m.w === 'rocket' && m.state === OK).cd, rockets: k.rockets }; }
+    return { took: true, cd: null };
+  };
+  const both = reload(null), noLoader = reload(1), noGunner = reload(0), rate = W.rocket.rate;
+  ok(both.cd !== null && Math.abs(both.cd - rate) < 0.11 && both.rockets === UNITS.rocket.rockets - 1, `a rocket team of two reloads in ${rate} s (${both.cd})`);
+  ok(noLoader.cd !== null && Math.abs(noLoader.cd - 2 * rate) < 0.11, `without its loader it fires half as often (${noLoader.cd})`);
+  ok(noGunner.took && noGunner.cd !== null && Math.abs(noGunner.cd - 2 * rate) < 0.11, `the loader takes up the launcher and fires at the same half rate (${noGunner.cd})`);
+  // a side breaks on the share of the units it brought, whatever their number
+  const g6 = new Game({ seed: 12, blueRole: 'attack', forces: [{ rifle: 2, commando: 1 }, { rifle: 3 }] });
+  g6.unit(0, 'R1').alive = false; g6.checkEnd(); const one = g6.over;
+  g6.unit(0, 'R2').alive = false; g6.checkEnd();
+  ok(!one && g6.over && g6.over.winner === 1, 'a force of three fights on with one unit gone and is broken with two gone');
+  // what the commander is told
+  const g7 = new Game({ seed: 12, blueRole: 'attack' }), sr = buildSitrep(g7, 1, {}), sb = buildSitrep(g7, 0, {}), br = briefing('defend');
+  ok(sr.units.length === 8 && sb.units.length === 11 && sb.units.filter(u => u.kind === 'commando').length === 2 && sb.units.find(u => u.id === 'C1').frags === UNITS.commando.frags && sb.units.find(u => u.id === 'R1').of === 7, 'the report lists the force that was picked, commandos with their grenades');
+  ok(/Commandos \(C1, C2/.test(br) && br.includes(`${BUDGET.attack} points`) && br.includes(`${BUDGET.defend}`) && br.includes(`up to ${MAX_UNITS} units`) && /not told what the enemy picked/.test(br) && !/The enemy (attack|defend)s with:/.test(br) && /half as often/.test(br), 'the briefing describes the kinds of unit and the budgets, not the enemy\'s force');
+  console.log('forces: ok');
 }
 
 console.log(failed ? `${failed} FAILED` : 'PASS');

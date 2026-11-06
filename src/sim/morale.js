@@ -6,7 +6,7 @@
 // at least half its men have their heads down under fire.
 import { dist } from '../util.js';
 import { MC } from './nav.js';
-import { RULES, OK } from './data.js';
+import { RULES, UNITS, OK } from './data.js';
 
 const M = RULES.morale;
 
@@ -25,7 +25,7 @@ export function stepMorale(g, dt) {
     const strength = fit.length / u.men.length, weak = 1 + (1 - strength), inB = u.bld >= 0;
     let drain = (u.suppAvg / 100) * M.suppDrain;
     if (th && th.kind === 'tank' && td < M.tankRadius && !(u.kind === 'rocket' && u.rockets > 0)) drain += M.tankDrain;
-    u.morale = Math.max(0, u.morale - drain * weak * (inB ? 0.6 : 1) * dt);
+    u.morale = Math.max(0, u.morale - drain * weak * (inB ? 0.6 : 1) * (UNITS[u.kind].moraleLoss || 1) * dt);
     const calm = u.suppAvg < 12 && t - u.hitAt > M.calmAfter && !fit.some(m => m.target);
     if (calm) {
       const cap = M.capBase + (100 - M.capBase) * strength;
@@ -60,7 +60,7 @@ function breakUnit(g, u) {
   for (const m of u.men) m.inB = false;
   u.order = { type: 'hold', x: u.x, y: u.y, fx: null, fy: null, ambush: false, t: g.t };
   for (const m of u.men) m.target = null;
-  for (const o of g.units) if (o !== u && o.side === u.side && o.alive && o.kind !== 'tank' && dist(o.x, o.y, u.x, u.y) < M.breakRadius) o.morale = Math.max(0, o.morale - M.nearBreak);
+  for (const o of g.units) if (o !== u && o.side === u.side && o.alive && o.kind !== 'tank' && dist(o.x, o.y, u.x, u.y) < M.breakRadius) o.morale = Math.max(0, o.morale - M.nearBreak * (UNITS[o.kind].moraleLoss || 1));
 }
 function rally(g, u) { u.fleeing = false; u.path = null; u.settled = false; u.order = { type: 'hold', x: u.x, y: u.y, fx: null, fy: null, ambush: false, t: g.t }; }
 

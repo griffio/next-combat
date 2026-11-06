@@ -91,11 +91,17 @@ const FLAGS = [
   { id: 'B', name: 'Church', x: 508, y: 470, def: [[548, 446], [478, 452], [476, 506]], over: ['Knoll', 'Mid Hedge'], stage: ['Village South', 'Mid Hedge'], tank: [500, 730], dtank: [548, 410], mortar: [410, 792] },
   { id: 'C', name: 'Orchard Hill', x: 762, y: 384, def: [[750, 368], [780, 394], [770, 420]], over: ['Knoll', 'East Fields'], stage: ['East Fields'], tank: [675, 625], dtank: [734, 338], mortar: [652, 752] },
 ];
-// Starting positions by role: unit id -> [x, y, facing]. Attackers come on along the south edge.
+// Where a force takes the field, by role: places for its infantry (rifle squads, then commandos), snipers, rocket
+// teams, mortars and tank, filled in that order, and the way it faces. The attacker comes on along the south edge.
+// The defender's first three infantry places are the three flags; the rest are the village's houses.
 const N = -Math.PI / 2, S = Math.PI / 2;
 const SPAWNS = {
-  attack: { R1: [300, 952, N], R2: [410, 958, N], R3: [585, 956, N], R4: [700, 950, N], R5: [240, 946, N], R6: [640, 960, N], S1: [352, 940, N], K1: [470, 955, N], K2: [540, 955, N], M1: [446, 972, N], T1: [500, 968, N] },
-  defend: { R1: [238, 404, S], R2: [548, 446, S], R3: [750, 368, S], R4: [526, 404, S], S1: [780, 394, S], K1: [476, 584, S], K2: [362, 470, S], M1: [452, 386, S], T1: [548, 410, S] },
+  attack: { face: N,
+    inf: [[410, 958], [585, 956], [300, 952], [700, 950], [240, 946], [640, 962], [350, 966], [520, 946], [760, 950], [180, 952], [460, 940], [620, 940]],
+    sniper: [[352, 940], [660, 940], [500, 942]], rocket: [[470, 955], [540, 955], [430, 948], [570, 948]], mortar: [[446, 972], [556, 972]], tank: [[500, 968]] },
+  defend: { face: S,
+    inf: [[238, 404], [548, 446], [750, 368], [526, 404], [478, 452], [274, 428], [476, 506], [444, 460], [590, 462], [526, 508], [412, 458], [624, 464]],
+    sniper: [[780, 394], [470, 420], [230, 442]], rocket: [[476, 584], [362, 470], [602, 512], [526, 592]], mortar: [[452, 386], [700, 330]], tank: [[548, 410]] },
 };
 
 function buildCrossroads(seed) {

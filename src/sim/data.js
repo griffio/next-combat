@@ -15,6 +15,7 @@ export const OK = 0, DOWN = 1, DEAD = 2;          // a man's state: fit, down (o
 // vsStruct: building hit points per hit.
 export const W = {
   rifle:  { name: 'assault rifle', eff: 200, range: 400, rate: 2.4, burst: 3, acc: 0.42, sup: 6, lethal: 0.5, aim: 0.6 },
+  lmg:    { name: 'machine gun', eff: 220, range: 450, rate: 2.0, burst: 6, acc: 0.34, sup: 9, lethal: 0.5, aim: 0.5 },      // the commandos' weapon: long bursts that keep heads down
   sniper: { name: 'sniper rifle', eff: 500, range: 800, rate: 5, burst: 1, acc: 0.9, sup: 14, lethal: 0.75, aim: 2.2, fear: 5 },
   rocket: { name: 'rocket launcher', eff: 120, range: 220, min: 12, rate: 8, burst: 1, acc: 0.75, sup: 0, aim: 1.5, proj: 95, he: { power: 1.6, r: 5 }, pen: 120, vsVeh: 130, vsStruct: 1 },
   cannon: { name: 'tank gun', eff: 600, range: 1000, min: 20, rate: 6, burst: 1, acc: 0.85, sup: 0, aim: 1.2, proj: 420, he: { power: 2.4, r: 8 }, pen: 110, vsVeh: 120, vsStruct: 1.5 },
@@ -27,21 +28,56 @@ export const W = {
   mortar: { name: 'mortar', min: 60, range: 650, he: { power: 1.7, r: 8 }, pen: 20, vsVeh: 40, vsStruct: 0.6 },
 };
 
-// Teams: the men's weapons, first man is the leader. eyeQ: how well the team spots.
+// The units a force is built from. men: each man's weapon, the first is the leader; eyeQ: how well it spots;
+// cost: points in the force builder; max: how many a force may have; letter: its ids are this and a number (R1, C2).
+// The rest are what sets a kind apart: frags / smokes: grenades the team carries; rockets; he / smk: mortar rounds;
+// speed: how much faster than the others it moves; suppTaken: the share of suppression it takes (and it sheds it
+// faster by the same token); moraleLoss: the share of every morale loss it takes.
 export const UNITS = {
-  rifle:  { name: 'Rifle team', men: ['rifle', 'rifle', 'rifle', 'rifle'], eyeQ: 1, frags: 6, smokes: 2 },
-  sniper: { name: 'Sniper team', men: ['sniper', 'rifle'], eyeQ: 1.5 },
-  rocket: { name: 'Rocket team', men: ['rocket', 'rifle'], eyeQ: 1, rockets: 6 },
-  mortar: { name: 'Mortar team', men: ['rifle', 'rifle'], eyeQ: 1, he: 18, smk: 6 },      // he, smk: rounds carried
-  tank:   { name: 'Tank', men: [], eyeQ: 0.55 },
+  rifle:    { name: 'Rifle squad', short: 'Rifle', letter: 'R', men: ['rifle', 'rifle', 'rifle', 'rifle', 'rifle', 'rifle', 'rifle'], eyeQ: 1, frags: 8, smokes: 3, cost: 100, max: 8,
+    desc: 'Seven men with assault rifles, frag and smoke grenades. Holds buildings, takes flags.' },
+  commando: { name: 'Commandos', short: 'Commando', letter: 'C', men: ['lmg', 'lmg', 'lmg', 'lmg'], eyeQ: 1.2, frags: 8, smokes: 2, cost: 150, max: 4, speed: 1.3, suppTaken: 0.6, moraleLoss: 0.6,
+    desc: 'Four special-operations men with machine guns and grenades. A third faster, steadier, hard to pin down.' },
+  sniper:   { name: 'Snipers', short: 'Sniper', letter: 'S', men: ['sniper', 'sniper'], eyeQ: 1.5, cost: 70, max: 3,
+    desc: 'Two marksmen: accurate to 500 m, slow to fire, the best eyes on the field. A hit pins a team.' },
+  rocket:   { name: 'Rocket team', short: 'Rocket', letter: 'K', men: ['rocket', 'rifle'], eyeQ: 1, rockets: 6, cost: 70, max: 4,
+    desc: 'A launcher and its loader, six rockets: kills the tank from the side or rear, breaches buildings. Alone, the man left fires half as fast.' },
+  mortar:   { name: 'Mortar team', short: 'Mortar', letter: 'M', men: ['rifle', 'rifle'], eyeQ: 1, he: 18, smk: 6, cost: 110, max: 2,
+    desc: 'Indirect fire to 650 m, 18 HE and 6 smoke rounds. Accurate once someone can watch its rounds land.' },
+  tank:     { name: 'Tank', short: 'Tank', letter: 'T', men: [], eyeQ: 0.55, cost: 250, max: 1,
+    desc: 'Cannon and machine gun. Front armour stops rockets; it sees poorly close in. One to a side.' },
 };
+export const KINDS = Object.keys(UNITS);
+// What each side has to spend, by role, and the most units a force may have. The defender has the buildings and the
+// first shot; the attacker has more points and more artillery (RULES.arty).
+export const BUDGET = { attack: 1300, defend: 950 }, MAX_UNITS = 12;
+// A force is a count of each kind. The standard one for each role, and the ones the computer picks from. Every one
+// of the computer's has the tank: in scripted matches a force without one lost to a force with one nearly every time,
+// whatever else it had (the tank knocks down the houses a defence stands in and kills an attack in the open, and
+// the scripted commander does not hunt it with rockets). Each pairing below came out between 30% and 65% for the
+// attacker over 20 scripted matches.
+export const DEFAULT_FORCE = {
+  attack: { rifle: 4, commando: 2, sniper: 1, rocket: 2, mortar: 1, tank: 1 },
+  defend: { rifle: 2, commando: 1, sniper: 1, rocket: 2, mortar: 1, tank: 1 },
+};
+export const PRESETS = {
+  attack: [DEFAULT_FORCE.attack, { rifle: 6, commando: 0, sniper: 1, rocket: 2, mortar: 2, tank: 1 }, { rifle: 3, commando: 3, sniper: 1, rocket: 1, mortar: 1, tank: 1 }],
+  defend: [DEFAULT_FORCE.defend, { rifle: 4, commando: 0, sniper: 2, rocket: 2, mortar: 0, tank: 1 }, { rifle: 1, commando: 2, sniper: 1, rocket: 1, mortar: 1, tank: 1 }, { rifle: 3, commando: 0, sniper: 2, rocket: 2, mortar: 1, tank: 1 }],
+};
+export const forceCost = (f) => KINDS.reduce((s, k) => s + (f[k] || 0) * UNITS[k].cost, 0);
+export const forceSize = (f) => KINDS.reduce((s, k) => s + (f[k] || 0), 0);
+// null if the force may take the field in that role, else why not
+export function checkForce(f, role) {
+  for (const k of KINDS) { const n = f[k] || 0; if (!Number.isInteger(n) || n < 0) return 'a count must be a whole number'; if (n > UNITS[k].max) return `no more than ${UNITS[k].max} of ${UNITS[k].name.toLowerCase()}`; }
+  if (forceCost(f) > BUDGET[role]) return `${forceCost(f) - BUDGET[role]} points over`;
+  if (forceSize(f) > MAX_UNITS) return `no more than ${MAX_UNITS} units`;
+  if (!((f.rifle || 0) + (f.commando || 0))) return 'a force needs a rifle squad or commandos: only they take and hold flags well';
+  return null;
+}
+// the units of a force with their ids, in the order they take the field: [[id, kind], ...]
+export const forceUnits = (f) => KINDS.flatMap(k => Array.from({ length: f[k] || 0 }, (_, i) => [UNITS[k].letter + (i + 1), k]));
 // armor: front, side, rear (mm). A rocket (pen 120 +/- 20%) rarely beats the front and always the side and rear.
 export const TANK = { len: 7, wid: 3.4, height: 2.5, road: 7, cross: 4.5, accel: 1.4, turn: 0.6, turret: 0.8, hp: 300, armor: [110, 45, 25], sight: 600 };
-
-// Order of battle by role. The defender has the buildings and the first shot; the attacker has two more rifle teams
-// and more artillery (RULES.arty).
-const CORE = [['R1', 'rifle'], ['R2', 'rifle'], ['R3', 'rifle'], ['R4', 'rifle'], ['S1', 'sniper'], ['K1', 'rocket'], ['K2', 'rocket'], ['M1', 'mortar'], ['T1', 'tank']];
-export const OOB = { defend: CORE, attack: [...CORE.slice(0, 4), ['R5', 'rifle'], ['R6', 'rifle'], ...CORE.slice(4)] };
 
 export const RULES = {
   dt: 0.05,                 // fixed sim step: 20 Hz

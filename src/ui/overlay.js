@@ -1,13 +1,13 @@
 // The tactical markings drawn over the world on a 2D canvas: flags and their capture rings, unit labels and far-zoom
 // counters, selection, order paths, last-known enemy markers, artillery reticles, the sight ruler, landmark names.
-import { RULES, OK, W } from '../sim/data.js';
+import { RULES, UNITS, OK, W } from '../sim/data.js';
 import { sightLine } from './viewshed.js';
 import { artilleryAim } from '../sim/combat.js';
 import { mortarAim } from '../sim/mortar.js';
 
 const COL = ['#6fb1e6', '#e8705a'], AMBER = '#e6b455', INK = '#e9e6d6';
 const STATE_COL = { steady: '#9fc77a', shaken: AMBER, pinned: '#e8705a', broken: '#ff4d3a' };
-const KIND = { rifle: 'R', sniper: 'S', rocket: 'K', tank: 'T' };
+const KIND = Object.fromEntries(Object.entries(UNITS).map(([k, u]) => [k, u.letter]));
 
 export class Overlay {
   constructor(canvas) { this.c = canvas; this.ctx = canvas.getContext('2d'); this.w = 0; this.h = 0; this.dpr = 1; }

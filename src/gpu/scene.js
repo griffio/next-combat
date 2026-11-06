@@ -7,7 +7,8 @@ import { TANK, W, STANCE_H, RULES } from '../sim/data.js';
 import { normAngle, clamp } from '../util.js';
 
 const STANCES = ['stand', 'crouch', 'prone'], WEAPONS = ['rifle', 'sniper', 'rocket'], SIDES = ['blue', 'red'];
-const WI = { rifle: 0, sniper: 1, rocket: 2 };
+const WI = { rifle: 0, lmg: 0, sniper: 1, rocket: 2 };
+const COMMANDO_TINT = [0.6, 0.62, 0.66];      // commandos wear dark kit: the side's colour, darkened
 // every sprite name this renderer asks the atlas for
 export function spriteNames() {
   const out = [];
@@ -195,7 +196,7 @@ export class Scene {
       if (m.inB && m.unit.bld >= 0) occupied[m.unit.bld] = true;
       const x = lerp(m.px, m.x), y = lerp(m.py, m.y);
       if (!inView(x, y, 4)) continue;
-      const st = m.stance, body = sp.body[m.side][st][WI[m.w] ?? 0], c = soldierTint[m.side];
+      const st = m.stance, body = sp.body[m.side][st][WI[m.w] ?? 0], c = m.unit.kind === 'commando' ? COMMANDO_TINT : soldierTint[m.side];
       const ph = m.moving ? Math.sin(m.anim * 3.0) : 0, legs = sp.legs[m.side][st][Math.abs(ph) < 0.35 ? 0 : ph > 0 ? 1 : 2];
       if (legs) { const k = legs.unit ? size * (st === 2 ? 1.25 : 1) / legs.unit : size * SOL_LIFE; A.push(x, y, legs.hx * k, legs.hy * k, m.dir, K.ATLAS, 2, 0, c[0], c[1], c[2], 1, legs.uv[0], legs.uv[1], legs.uv[2], legs.uv[3]); }
       if (body) { const k = body.unit ? size * (st === 2 ? 1.25 : 1) / body.unit : size * SOL_LIFE; A.push(x, y, body.hx * k, body.hy * k, m.dir, K.ATLAS, 2, 0, c[0], c[1], c[2], 1, body.uv[0], body.uv[1], body.uv[2], body.uv[3]); }

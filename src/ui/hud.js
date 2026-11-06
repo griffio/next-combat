@@ -1,6 +1,6 @@
 // The DOM around the map: clock, flag chips, the enemy HQ line, unit cards, the order bar, the message feed, the
 // signals-intercept feed, the radial order menu, the lobby and the debrief.
-import { RULES, UNITS, OK, TANK } from '../sim/data.js';
+import { RULES, UNITS, KINDS, BUDGET, MAX_UNITS, DEFAULT_FORCE, forceCost, forceSize, checkForce, OK, TANK } from '../sim/data.js';
 
 const $ = (id) => document.getElementById(id);
 const esc = (s) => String(s).replace(/[&<>"]/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;' }[c]));
@@ -8,6 +8,7 @@ const mmss = (s) => { s = Math.max(0, Math.round(s)); return `${Math.floor(s / 6
 export const TIER_NAMES = { recruit: 'Recruit (scripted)', regular: 'Regular · Haiku 5.5', veteran: 'Veteran · Sonnet 5.5', elite: 'Elite · Opus 5.5' };
 const RADIAL = { move: 'Move', sneak: 'Sneak', rush: 'Rush', defend: 'Defend', ambush: 'Ambush', fire: 'Fire', smoke: 'Smoke' };
 
+const forceText = (f) => KINDS.filter(k => f[k]).map(k => `${f[k]} ${UNITS[k].short.toLowerCase()}`).join(', ');
 export class Hud {
   constructor(app) {
     this.app = app; this.cards = new Map(); this.logI = 0; this.cardKey = '';
@@ -18,12 +19,55 @@ export class Hud {
     $('btn-los').onclick = () => app.toggle('losTool');
     $('btn-sound').onclick = () => app.toggle('muted');
     $('btn-quit').onclick = () => app.quit();
-    for (const id of ['pick-role', 'pick-tier']) for (const b of $(id).querySelectorAll('button')) b.onclick = () => { for (const o of $(id).querySelectorAll('button')) o.classList.toggle('on', o === b); };
-    $('start').onclick = () => app.start({ role: $('pick-role').querySelector('.on').dataset.role, tier: $('pick-tier').querySelector('.on').dataset.tier });
+    for (const id of ['pick-role', 'pick-tier']) for (const b of $(id).querySelectorAll('button')) b.onclick = () => { for (const o of $(id).querySelectorAll('button')) o.classList.toggle('on', o === b); if (id === 'pick-role') this.drawForce(); };
+    $('start').onclick = () => { const role = this.role(); if (checkForce(this.forces[role], role) === null) app.start({ role, tier: $('pick-tier').querySelector('.on').dataset.tier, force: { ...this.forces[role] } }); };
+    this.initForce();
     $('again').onclick = () => app.toLobby();
     // a flag's chip takes the view to that flag
     $('flags').onclick = (e) => { const el = e.target.closest('.flag'), f = el && app.game && app.game.flags.find(x => x.id === el.dataset.f); if (f) { app.centreOn(f); app.ui('select'); } };
   }
+  // ---- the force builder: points to spend on units, a force kept for each mission (and remembered between visits)
+  role() { return $('pick-role').querySelector('.on').dataset.role; }
+  initForce() {
+    const tidy = (f) => Object.fromEntries(KINDS.map(k => [k, Number.isInteger(f[k]) ? f[k] : 0]));
+    this.forces = {};
+    for (const r of ['attack', 'defend']) {
+      let f = null; try { f = JSON.parse(localStorage.getItem('nc.force.' + r)); } catch { /* private mode, or not JSON */ }
+      this.forces[r] = f && typeof f === 'object' && checkForce(tidy(f), r) === null ? tidy(f) : tidy(DEFAULT_FORCE[r]);
+    }
+    for (const b of $('pick-role').querySelectorAll('button')) b.querySelector('span').textContent += ` ${BUDGET[b.dataset.role]} points to spend, ${RULES.arty[b.dataset.role]} artillery fire missions.`;
+    $('force-rows').innerHTML = KINDS.map(k => { const u = UNITS[k]; return `<div class="frow" data-kind="${k}"><div class="fname"><b>${esc(u.name)}</b><span class="men">${u.men.length ? u.men.length + ' men' : ''}</span><span class="cost">${u.cost} pts</span></div><div class="fdesc">${esc(u.desc)}</div>`
+      + `<div class="step"><button data-d="-1" aria-label="One fewer: ${esc(u.name)}">−</button><output></output><button data-d="1" aria-label="One more: ${esc(u.name)}">+</button></div></div>`; }).join('');
+    $('force-rows').onclick = (e) => {
+      const b = e.target.closest('button[data-d]'); if (!b || b.disabled) return;
+      const f = this.forces[this.role()], k = b.closest('.frow').dataset.kind;
+      f[k] += +b.dataset.d; this.saveForce(); this.drawForce(); this.app.ui('select');
+    };
+    $('force-reset').onclick = () => { const r = this.role(); this.forces[r] = tidy(DEFAULT_FORCE[r]); this.saveForce(); this.drawForce(); this.app.ui('select'); };
+    this.drawForce();
+  }
+  saveForce() { const r = this.role(); try { localStorage.setItem('nc.force.' + r, JSON.stringify(this.forces[r])); } catch { /* no storage: the force lasts the visit */ } }
+  drawForce() {
+    const role = this.role(), f = this.forces[role], cost = forceCost(f), n = forceSize(f), left = BUDGET[role] - cost, why = checkForce(f, role);
+    const men = KINDS.reduce((s, k) => s + f[k] * UNITS[k].men.length, 0);
+    for (const row of $('force-rows').children) {
+      const k = row.dataset.kind, u = UNITS[k], [less, more] = row.querySelectorAll('button'), out = row.querySelector('output');
+      out.textContent = f[k]; out.classList.toggle('zero', !f[k]); row.classList.toggle('has', f[k] > 0);
+      less.disabled = f[k] <= 0;
+      more.disabled = f[k] >= u.max || u.cost > left || n >= MAX_UNITS;
+      more.title = f[k] >= u.max ? `No more than ${u.max}` : u.cost > left ? 'Not enough points left' : n >= MAX_UNITS ? `No more than ${MAX_UNITS} units` : '';
+    }
+    $('force-sum').innerHTML = `<b>${cost}</b> of ${BUDGET[role]} points · <b>${n}</b> of ${MAX_UNITS} units · ${men} men${left > 0 ? ` · ${left} to spare` : ''}`;
+    $('force-sum').classList.toggle('over', left < 0);
+    $('force-bar').firstElementChild.style.width = Math.min(100, 100 * cost / BUDGET[role]) + '%';
+    const enemy = role === 'attack' ? 'defend' : 'attack';
+    // not refused, but worth saying: the enemy may bring a tank, and little else stops one
+    const risk = f.tank ? '' : f.rocket ? ' You have no tank: if the enemy brings one, only your rocket teams can stop it, from its side or rear.' : ' You have no tank and no rocket team: nothing in this force can stop an enemy tank.';
+    $('force-note').textContent = why ? why[0].toUpperCase() + why.slice(1) + '.' : `The enemy builds its own force with ${BUDGET[enemy]} points to ${enemy}. You learn what it brought when your men see it.${risk}`;
+    $('force-note').classList.toggle('bad', !!why); $('force-note').classList.toggle('warn', !why && !!risk);
+    $('start').disabled = !!why;
+  }
+
   screen(name) { for (const s of ['lobby', 'debrief', 'fatal']) $(s).classList.toggle('hidden', s !== name); $('hud').classList.toggle('hidden', name !== 'battle'); if (name !== 'battle') this.closeRadial(); }
   fatal(msg) { $('fatal-msg').textContent = msg; this.screen('fatal'); }
   lobbyNote(text) { $('lobby-note').textContent = text; }
@@ -33,12 +77,13 @@ export class Hud {
     for (const u of g.units) {
       if (u.side !== this.app.side) continue;
       const el = document.createElement('div'); el.className = 'card';
-      el.innerHTML = `<div class="top"><span class="id">${u.id}</span><span class="kind">${esc(UNITS[u.kind].name.replace(' team', ''))}</span></div><div class="men"></div><div class="bar"><i></i></div><div class="bar supp"><i></i></div><div class="st"></div>`;
+      el.innerHTML = `<div class="top"><span class="id">${u.id}</span><span class="kind">${esc(UNITS[u.kind].short)}</span></div><div class="men"></div><div class="bar"><i></i></div><div class="bar supp"><i></i></div><div class="st"></div>`;
       let last = 0;
       el.onclick = (e) => { const now = performance.now(); this.app.select(u.uid, e.shiftKey); if (now - last < 350) this.app.centreOn(u); last = now; };
       $('cards').appendChild(el);
       this.cards.set(u.uid, { el, men: el.querySelector('.men'), bar: el.querySelector('.bar i'), supp: el.querySelector('.supp i'), st: el.querySelector('.st'), key: '' });
     }
+    $('cards').classList.toggle('many', this.cards.size > 9);
     $('flags').innerHTML = g.flags.map(f => `<button class="flag" data-f="${f.id}" title="Go to ${esc(f.name)}">${esc(f.name)}<i></i></button>`).join('');
   }
 
@@ -59,7 +104,7 @@ export class Hud {
       if (key === c.key) continue; c.key = key;
       c.el.className = 'card' + (app.selected.has(u.uid) ? ' sel' : '') + (u.alive ? '' : ' gone');
       c.men.innerHTML = men + (u.kind === 'rocket' && u.alive ? ` <span style="color:var(--amber)">${u.rockets}⟫</span>` : '')
-        + (u.kind === 'rifle' && u.alive ? ` <span class="gren" title="frag grenades · smoke grenades">F${u.frags} S${u.smokes}</span>` : '')
+        + (UNITS[u.kind].frags && u.alive ? ` <span class="gren" title="frag grenades · smoke grenades">F${u.frags} S${u.smokes}</span>` : '')
         + (u.kind === 'mortar' && u.alive ? ` <span class="gren" title="HE rounds · smoke rounds">HE${u.he} S${u.smk}</span>` : '');
       c.bar.style.width = (u.kind === 'tank' ? 100 * u.hp / TANK.hp : u.morale) + '%'; c.bar.style.background = u.kind === 'tank' ? 'var(--blue)' : u.morale < 35 ? 'var(--red)' : u.morale < 60 ? 'var(--amber)' : 'var(--ok)';
       c.supp.style.width = (u.suppAvg || 0) + '%';
@@ -109,7 +154,7 @@ export class Hud {
   debrief(app) {
     const g = app.game, me = app.side, won = g.over.winner === me, rc = app.remote;
     $('db-title').textContent = won ? 'Victory' : 'Defeat';
-    $('db-sub').textContent = `${g.sides[g.over.winner].name} wins after ${mmss(g.over.t)}: ${g.over.reason}. You ${g.sides[me].role === 'attack' ? 'attacked' : 'defended'} against ${TIER_NAMES[app.tier]}.`;
+    $('db-sub').textContent = `${g.sides[g.over.winner].name} wins after ${mmss(g.over.t)}: ${g.over.reason}. You ${g.sides[me].role === 'attack' ? 'attacked' : 'defended'} against ${TIER_NAMES[app.tier]}. Your force: ${forceText(g.sides[me].force)}. The enemy's: ${forceText(g.sides[1 - me].force)}.`;
     const men = (s) => g.men.filter(m => m.side === s && m.state === OK).length, all = (s) => g.men.filter(m => m.side === s).length;
     const stat = (v, label) => `<div><b>${esc(v)}</b>${esc(label)}</div>`;
     $('db-stats').innerHTML = stat(`${g.held(me)} / ${g.flags.length}`, 'flags you hold') + stat(`${all(me) - men(me)} of ${all(me)}`, 'your men lost') + stat(`${all(1 - me) - men(1 - me)} of ${all(1 - me)}`, 'enemy men lost')
