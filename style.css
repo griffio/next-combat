@@ -71,6 +71,42 @@ button:disabled { opacity: 0.4; cursor: default; }
 #forms button:first-child { border-radius: 4px 0 0 4px; } #forms button:last-child { border-radius: 0 4px 4px 0; } #forms button:not(:first-child):not(:last-child) { border-radius: 0; }
 .card .form { color: var(--dim); font-size: 13px; margin: 0 auto 0 5px; line-height: 1; }
 #btn-arty { margin-left: auto; border-color: var(--amber); }
+
+/* the roster: a unit's men, above its card (src/ui/roster.js) */
+#roster { position: fixed; z-index: 4; width: 348px; max-width: calc(100vw - 16px); background: rgba(19, 22, 14, 0.97); border: 1px solid var(--line); border-radius: 7px; box-shadow: 0 14px 34px rgba(0, 0, 0, 0.6);
+  pointer-events: none !important; opacity: 0; visibility: hidden; transform: translateY(8px) scale(0.98); transform-origin: var(--caret, 50%) 100%; transition: opacity 0.13s ease, transform 0.13s ease, visibility 0s 0.13s; }
+#roster.show { opacity: 1; visibility: visible; transform: none; transition: opacity 0.13s ease, transform 0.13s ease; }
+#roster::after { content: ""; position: absolute; left: var(--caret, 50%); bottom: -7px; width: 12px; height: 12px; margin-left: -6px; background: rgba(19, 22, 14, 0.97); border-right: 1px solid var(--line); border-bottom: 1px solid var(--line); transform: rotate(45deg); }
+@media (prefers-reduced-motion: reduce) { #roster, #roster.show { transition: none; transform: none; } }
+.ro-head { padding: 9px 12px 9px; border-top: 3px solid var(--blue); border-radius: 7px 7px 0 0; background: linear-gradient(rgba(111, 177, 230, 0.13), rgba(111, 177, 230, 0)); }
+.ro-head.s1 { border-top-color: var(--red); background: linear-gradient(rgba(232, 112, 90, 0.13), rgba(232, 112, 90, 0)); }
+.ro-title { display: flex; align-items: baseline; gap: 7px; }
+.ro-title b { font-size: 19px; letter-spacing: 0.08em; text-transform: uppercase; font-weight: 600; }
+.ro-kind { color: var(--dim); font-size: 12px; text-transform: uppercase; letter-spacing: 0.06em; }
+.ro-form { margin-left: auto; color: var(--dim); font-size: 12px; white-space: nowrap; }
+.ro-chip { display: inline-block; border: 1px solid var(--line); border-radius: 3px; padding: 0 5px; font-size: 11px; line-height: 17px; letter-spacing: 0.05em; text-transform: uppercase; color: var(--dim); white-space: nowrap; }
+.ro-chip.id { color: var(--ink); border-color: rgba(233, 230, 214, 0.35); } .ro-chip.warn { color: var(--amber); border-color: rgba(230, 180, 85, 0.5); } .ro-chip.bad { color: var(--red); border-color: rgba(232, 112, 90, 0.55); }
+.ro-chip.tally { color: var(--ok); border-color: rgba(159, 199, 122, 0.5); }
+.ro-line { margin-top: 3px; font-size: 13px; color: var(--dim); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; } .ro-line em { font-style: normal; color: var(--ink); text-transform: uppercase; font-size: 12px; letter-spacing: 0.05em; }
+.ro-bars { display: grid; grid-template-columns: auto 1fr auto; align-items: center; gap: 8px; margin-top: 7px; font-size: 11px; text-transform: uppercase; letter-spacing: 0.06em; color: var(--dim); }
+.ro-bars b { font-weight: 600; font-size: 12px; color: var(--ink); min-width: 46px; text-align: right; } .ro-bars b.st-shaken { color: var(--amber); } .ro-bars b.st-pinned, .ro-bars b.st-broken { color: var(--red); }
+.ro-meter { height: 5px; background: rgba(233, 230, 214, 0.14); border-radius: 3px; overflow: hidden; } .ro-meter i { display: block; height: 100%; border-radius: 3px; transition: width 0.25s; }
+.ro-meter.good i { background: var(--ok); } .ro-meter.warn i { background: var(--amber); } .ro-meter.bad i, .ro-meter.fire i { background: var(--red); }
+.ro-chips { display: flex; flex-wrap: wrap; gap: 4px; margin-top: 8px; }
+.ro-men { padding: 4px 8px 8px; }
+.ro-man { display: grid; grid-template-columns: 38px 1fr auto; align-items: center; gap: 9px; padding: 4px 4px; border-top: 1px solid rgba(233, 230, 214, 0.08); }
+.ro-man:first-child { border-top: 0; }
+.ro-face { width: 38px; height: 38px; display: block; border-radius: 6px; }
+.ro-name { font-size: 14px; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; } .ro-name b { font-weight: 600; letter-spacing: 0.04em; }
+.ro-ins { width: 13px; height: 13px; vertical-align: -2px; margin-right: 4px; } .ro-ins.chev path { fill: none; stroke: var(--amber); stroke-width: 1.7; stroke-linecap: round; stroke-linejoin: round; } .ro-ins.bar rect { fill: #dfe3e8; }
+.ro-job { font-size: 11.5px; color: var(--dim); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.ro-gun { width: 27px; height: 9px; vertical-align: -1px; margin-right: 5px; } .ro-gun path { fill: none; stroke: var(--dim); stroke-width: 1.3; stroke-linecap: round; stroke-linejoin: round; } .ro-gun.fat path { stroke-width: 1.6; }
+.ro-cond { width: 78px; text-align: right; font-size: 11px; text-transform: uppercase; letter-spacing: 0.05em; color: var(--ok); } .ro-cond .ro-meter { margin-top: 4px; height: 4px; }
+.ro-man.fire .ro-cond { color: #ffd27a; } .ro-man.supp .ro-cond { color: var(--amber); } .ro-man.pin .ro-cond { color: var(--red); } .ro-man.down .ro-cond { color: var(--amber); } .ro-man.dead .ro-cond { color: var(--dim); }
+.ro-man.pin .ro-face { box-shadow: inset 0 0 0 1.5px var(--red); } .ro-man.supp .ro-face { box-shadow: inset 0 0 0 1.5px rgba(230, 180, 85, 0.8); } .ro-man.fire .ro-face { box-shadow: inset 0 0 0 1.5px rgba(255, 210, 122, 0.7); }
+.ro-man.down .ro-face { filter: saturate(0.55); } .ro-man.down .ro-name { color: var(--dim); }
+.ro-man.dead .ro-face { filter: grayscale(1) brightness(0.55); } .ro-man.dead .ro-name { color: var(--dim); text-decoration: line-through; text-decoration-color: rgba(233, 230, 214, 0.4); } .ro-man.dead .ro-job { opacity: 0.6; }
+.ro-armour { margin: 2px 4px 0; padding-top: 7px; border-top: 1px solid rgba(233, 230, 214, 0.08); font-size: 12px; color: var(--dim); } .ro-armour span { text-transform: uppercase; letter-spacing: 0.06em; font-size: 11px; margin-right: 6px; } .ro-armour b { color: var(--ink); font-weight: 600; }
 #btn-arty b { color: var(--amber); margin-left: 4px; }
 #hint { position: absolute; left: 50%; transform: translateX(-50%); bottom: calc(150px + var(--sab)); background: var(--panel); border: 1px solid var(--amber); border-radius: 4px; padding: 5px 12px; font-size: 13px; pointer-events: none; opacity: 0; transition: opacity 0.2s; white-space: nowrap; }
 #hint.show { opacity: 1; }

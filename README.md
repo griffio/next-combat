@@ -67,7 +67,11 @@ key). Without the server, or with the Recruit commander, the game plays against 
   a fraction of a cent, whichever commander you pick): a fresh mix of English, American and European names for
   every battle. Start waits up to 6 s for them; with no server, or no answer, the game uses its own list. Ranks
   come from the man's place: a side's first squad is led by its captain, other rifle squads by a sergeant with a
-  corporal, commandos by a lieutenant. Hover over a unit's card for its men; the debrief lists your casualties.
+  corporal, commandos by a lieutenant. The debrief lists your casualties.
+- A unit's roster rises above its card when the mouse is over it, or at a tap on the card (tap again, or anywhere
+  else, to put it away): a portrait of each man with his rank, job and weapon, what he is doing, how hard he is
+  being shot at, and whether he is wounded or killed; and for the unit its morale, order, where it is, what it has
+  left and how many of the enemy it has hit. A tank shows its commander, hull, tracks, gun and armour.
 - Drag to pan, scroll or pinch to zoom, long-press to add a unit to the selection.
 - The whole map is always visible; enemy units only while your men can see them. Selecting one unit shades the
   ground it cannot see.
@@ -84,7 +88,7 @@ key). Without the server, or with the Recruit commander, the game plays against 
 | `src/ai` | the sitrep sent to the LLM, the order schema and validator, the remote commander |
 | `server/commander.js` | `POST /commander` (the enemy commander) and `POST /names` (the men's names): the Claude calls, shared by `serve.mjs` and the optional Worker |
 | `src/gpu` | WebGPU renderer (terrain pass, sprite atlas, effects) behind `gfx.js` |
-| `src/ui`, `src/main.js` | input, HUD, overlay, lobby, debrief, the frame loop |
+| `src/ui`, `src/main.js` | input, HUD, the unit roster, overlay, lobby, debrief, the frame loop |
 | `src/audio` | WebAudio engine |
 | `tools` | tests and the asset generators |
 | `dev` | renderer and audio harness pages, and `shot.mjs` (headless Chrome screenshots) |

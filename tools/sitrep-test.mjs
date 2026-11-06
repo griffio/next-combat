@@ -4,8 +4,8 @@
 // 2. Size: the sitrep stays small enough to send every few seconds.
 // 3. The validator drops unknown units, unknown places and unknown orders, and clamps the rest.
 // 4. A stub commander's orders go through the remote commander and are carried out.
-// 5 to 12. Review regressions, grenades, the sneak order, the mortar, artillery, forces and unit kinds, formations,
-// names.
+// 5 to 13. Review regressions, grenades, the sneak order, the mortar, artillery, forces and unit kinds, formations,
+// names, the roster above a unit's card.
 import { Game } from '../src/sim/game.js';
 import { ScriptedCommander } from '../src/sim/scripted.js';
 import { RULES, UNITS, W, BUDGET, MAX_UNITS, DEFAULT_FORCE, PRESETS, OK, checkForce, forceCost, forceUnits } from '../src/sim/data.js';
@@ -504,6 +504,27 @@ const ok = (cond, what) => { if (!cond) { failed++; console.log('FAIL', what); }
   const bad = await Promise.all([post('{"count":0}'), post('{"count":999}'), post('{"count":"7"}'), post('not json'), post(undefined, 'GET'), post('{"count":5}')]);
   ok(bad.slice(0, 4).every(r => r.status === 400) && bad[4].status === 405 && bad[5].status === 502 && /GATEWAY/.test((await bad[5].json()).error), 'the names endpoint refuses a bad count, a bad body and a GET, and says what it lacks when it has no gateway');
   console.log('names: ok');
+}
+
+// 13. The roster above a unit's card: markup for every kind of unit in every state, built without a browser.
+{
+  const { rosterHtml } = await import('../src/ui/roster.js');
+  const g = new Game({ seed: 4, blueRole: 'attack' }), cmd = [new ScriptedCommander(g, 0), new ScriptedCommander(g, 1)];
+  let threw = null, built = 0;
+  const all = () => { for (const u of g.units) { try { const h = rosterHtml(g, u, 'hold'); built++; if (!h.includes(u.label) || (u.kind !== 'tank' && !u.men.every(m => h.includes(m.last.replace(/&/g, '&amp;'))))) threw = `${u.id} is missing its men`; } catch (e) { threw = `${u.id}: ${e.message}`; } } };
+  all(); while (!g.over && g.t < 600) { cmd[0].tick(RULES.dt); cmd[1].tick(RULES.dt); g.step(); g.events.length = 0; if (Math.round(g.t * 20) % 400 === 0) all(); } all();
+  ok(!threw && built > 100, `a roster can be drawn for every unit all through a battle (${built} drawn${threw ? '; ' + threw : ''})`);
+  const hurt = g.units.find(u => u.kind !== 'tank' && u.men.some(m => m.state === 2) && u.men.some(m => m.state === OK)) || g.units.find(u => u.kind !== 'tank' && u.men.some(m => m.state !== OK));
+  const h = hurt ? rosterHtml(g, hurt, 'defend') : '';
+  ok(hurt && /Killed|Wounded/.test(h) && new RegExp(`${hurt.men.filter(m => m.state === OK).length} of ${hurt.men.length} fit`).test(h) && (h.match(/class="ro-man /g) || []).length === hurt.men.length, 'it counts the fit and shows the fallen, one row to a man');
+  const scorer = g.units.filter(u => u.kills > 0).sort((a, b) => b.kills - a.kills)[0], total = g.units.reduce((n, u) => n + u.kills, 0);
+  ok(scorer && rosterHtml(g, scorer, 'hold').includes(`Enemy hit: ${scorer.kills}`) && total > 0 && total <= g.sides[0].kills + g.sides[1].kills, `a unit's hits are counted and shown (${scorer ? scorer.label + ': ' + scorer.kills : 'none'})`);
+  const k = new Game({ seed: 4, blueRole: 'attack' }).unit(0, 'K1'); const { casualty } = await import('../src/sim/combat.js');
+  const g9 = new Game({ seed: 4, blueRole: 'attack' }), k9 = g9.unit(0, 'K1'); casualty(g9, k9.men[0], 1, null); const hk = rosterHtml(g9, k9, 'hold'); void k;
+  ok(k9.men[1].w === 'rocket' && (hk.match(/Launcher/g) || []).length === 2 && !/Loader/.test(hk.split('ro-man')[2]), 'a fallen man is shown with the weapon he carried, and the man who took it up with it now');
+  const tank = rosterHtml(g, g.unit(0, 'T1'), 'hold');
+  ok(/Tank commander/.test(tank) && /Hull/.test(tank) && /Tracks/.test(tank) && /Armour/.test(tank) && !/undefined|NaN/.test(tank + h), 'a tank shows its commander, hull, tracks and armour');
+  console.log('roster: ok');
 }
 
 console.log(failed ? `${failed} FAILED` : 'PASS');

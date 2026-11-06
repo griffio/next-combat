@@ -76,6 +76,7 @@ export class Game {
       morale: 100, state: 'steady', mstate: 'steady', pinned: false, suppAvg: 0, threat: null, hitAt: -99, firedAt: -99,
       order: { type: 'hold', x, y, fx: null, fy: null, ambush: false, t: 0 }, path: null, pathI: 0, moving: false, haltUntil: 0, nextHalt: 0, settled: false,
       form: 'wedge',      // its formation: wedge | line | file (data.js); x, y are the middle of it
+      kills: 0,           // enemy men (and tanks) it has put out of the fight
       pathD: null, pathRef: null,      // the distance along its path to each point of it
       bld: -1, visT: -1, lastSeen: null, refused: null, fleeing: false, fleeAt: -99, sprung: false, rockets: spec.rockets || 0, frags: spec.frags || 0, smokes: spec.smokes || 0, grenT: 0, low: false,
       he: spec.he || 0, smk: spec.smk || 0, mission: null, readyAt: 0, reg: [],      // the mortar: rounds, its fire mission, when it is set up, the spots it has ranged
@@ -87,7 +88,7 @@ export class Game {
       const a = i * GOLD, r = i ? 2.5 : 0;
       const m = { id: this.men.length, unit: u, side, w, leader: i === 0, x: x + Math.cos(a) * r, y: y + Math.sin(a) * r, px: 0, py: 0, sx: 0, sy: 0, dir: facing,
         stance: CROUCH, supp: 0, state: OK, cd: this.rng.range(0.5, 2.5), aimT: 0, pickT: this.rng() * 0.6, target: null, tFrac: 0, tConceal: 0,
-        visT: -1, firedT: -99, upT: -99, moving: false, inB: false, anim: this.rng() * 6, bodySeen: false, si: i };      // si: his place in the formation
+        visT: -1, firedT: -99, upT: -99, moving: false, inB: false, anim: this.rng() * 6, bodySeen: false, si: i, w0: w };      // si: his place in the formation; w0: the weapon he came with (w changes hands when its man falls)
       m.px = m.sx = m.x; m.py = m.sy = m.y;
       const nm = this.roster[this.rosterI++];
       m.rank = i === 0 && first ? 'Capt' : spec.ranks[i] || 'Pvt'; m.first = nm.first; m.last = nm.last; m.name = `${m.rank} ${m.last}`;      // name: as messages give it

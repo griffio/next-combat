@@ -2,6 +2,8 @@
 // signals-intercept feed, the radial order menu, the lobby and the debrief.
 import { RULES, UNITS, KINDS, BUDGET, MAX_UNITS, DEFAULT_FORCE, forceCost, forceSize, checkForce, OK, DEAD, TANK } from '../sim/data.js';
 
+import { rosterHtml } from './roster.js';
+
 const $ = (id) => document.getElementById(id);
 const esc = (s) => String(s).replace(/[&<>"]/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;' }[c]));
 const mmss = (s) => { s = Math.max(0, Math.round(s)); return `${Math.floor(s / 60)}:${String(s % 60).padStart(2, '0')}`; };
@@ -18,6 +20,8 @@ export class Hud {
     for (const b of $('orders').querySelectorAll('button[data-order]')) b.onclick = () => app.arm(b.dataset.order);
     $('btn-arty').onclick = () => app.arm('arty');
     for (const b of $('forms').querySelectorAll('button')) b.onclick = () => app.setForm(b.dataset.form);
+    document.addEventListener('pointerdown', (e) => { if (this.rosterPinned && !(e.target.closest && e.target.closest('.card'))) this.hideRoster(); }, true);      // a tap elsewhere puts a tapped-up roster away
+    $('cards').addEventListener('scroll', () => { if (this.rosterUid != null) this.drawRoster(); }, { passive: true });
     $('btn-contours').onclick = () => app.toggle('contours');
     $('btn-los').onclick = () => app.toggle('losTool');
     $('btn-sound').onclick = () => app.toggle('muted');
@@ -73,7 +77,20 @@ export class Hud {
     $('start').disabled = !!why;
   }
 
-  screen(name) { for (const s of ['lobby', 'debrief', 'fatal']) $(s).classList.toggle('hidden', s !== name); $('hud').classList.toggle('hidden', name !== 'battle'); if (name !== 'battle') this.closeRadial(); }
+  // ---- the roster: a unit's men and how each is doing, in a panel above its card (roster.js draws it)
+  showRoster(uid, pinned) { this.rosterUid = uid; this.rosterPinned = pinned; this.update(); this.drawRoster(); }
+  hideRoster(uid) { if (uid !== undefined && uid !== this.rosterUid) return; this.rosterUid = null; this.rosterPinned = false; $('roster').classList.remove('show'); }
+  drawRoster() {
+    const el = $('roster'), g = this.app.game, c = this.cards.get(this.rosterUid), u = g && g.units[this.rosterUid];
+    if (!c || !u || this.app.screen !== 'battle') return this.hideRoster();
+    const html = rosterHtml(g, u, c.order || '');
+    if (html !== this.rosterMarkup) { el.innerHTML = html; this.rosterMarkup = html; }      // only when something has changed
+    const r = c.el.getBoundingClientRect(), w = el.offsetWidth, mid = r.left + r.width / 2, left = Math.max(8, Math.min(window.innerWidth - w - 8, mid - w / 2));
+    el.style.left = left + 'px'; el.style.bottom = (window.innerHeight - r.top + 11) + 'px'; el.style.setProperty('--caret', Math.max(14, Math.min(w - 14, mid - left)) + 'px');
+    el.classList.add('show');
+  }
+
+  screen(name) { if (name !== 'battle') this.hideRoster(); for (const s of ['lobby', 'debrief', 'fatal']) $(s).classList.toggle('hidden', s !== name); $('hud').classList.toggle('hidden', name !== 'battle'); if (name !== 'battle') this.closeRadial(); }
   fatal(msg) { $('fatal-msg').textContent = msg; this.screen('fatal'); }
   lobbyNote(text) { $('lobby-note').textContent = text; }
 
@@ -83,8 +100,16 @@ export class Hud {
       if (u.side !== this.app.side) continue;
       const el = document.createElement('div'); el.className = 'card';
       el.innerHTML = `<div class="top"><span class="id">${u.id}</span><span class="form"></span><span class="kind">${esc(UNITS[u.kind].short)}</span></div><div class="men"></div><div class="bar"><i></i></div><div class="bar supp"><i></i></div><div class="st"></div>`;
-      let last = 0;
-      el.onclick = (e) => { const now = performance.now(); this.app.select(u.uid, e.shiftKey); if (now - last < 350) this.app.centreOn(u); last = now; };
+      // the roster rises above the card: while the mouse is over it, or for a finger at a tap (a second tap, or one
+      // anywhere else, puts it away)
+      let last = 0, pointer = 'mouse';
+      el.onpointerdown = (e) => { pointer = e.pointerType || 'mouse'; };
+      el.onpointerenter = (e) => { if (e.pointerType === 'mouse') this.showRoster(u.uid, false); };
+      el.onpointerleave = (e) => { if (e.pointerType === 'mouse' && !this.rosterPinned) this.hideRoster(u.uid); };
+      el.onclick = (e) => {
+        const now = performance.now(); this.app.select(u.uid, e.shiftKey); if (now - last < 350) this.app.centreOn(u); last = now;
+        if (pointer !== 'mouse') { if (this.rosterUid === u.uid && this.rosterPinned) this.hideRoster(); else this.showRoster(u.uid, true); }
+      };
       $('cards').appendChild(el);
       this.cards.set(u.uid, { el, form: el.querySelector('.form'), men: el.querySelector('.men'), bar: el.querySelector('.bar i'), supp: el.querySelector('.supp i'), st: el.querySelector('.st'), key: '' });
     }
@@ -105,11 +130,11 @@ export class Hud {
       const ms = u.mission, MS = { ranging: 'ranging', blind: 'unobserved', ffe: 'fire for effect' };
       const task = ms ? `${MS[ms.state]} ±${Math.round(ms.sigma)} m → ${g.nearestLandmark(ms.x, ms.y).name}` : u.kind === 'mortar' && g.t < u.readyAt && !u.path ? 'setting up' : ord;
       const st = !u.alive ? 'lost' : u.kind === 'tank' ? ord : u.state === 'steady' ? task : `${u.state} · ${task}`;
+      c.order = !u.alive ? 'lost' : u.kind === 'tank' ? ord : task;      // what it is doing, for its roster
       const key = [u.alive, app.selected.has(u.uid), men, Math.round(u.morale / 4), Math.round((u.suppAvg || 0) / 5), st, u.rockets, u.frags, u.smokes, u.he, u.smk, u.form].join('|');
       if (key === c.key) continue; c.key = key;
       c.el.className = 'card' + (app.selected.has(u.uid) ? ' sel' : '') + (u.alive ? '' : ' gone');
       c.form.textContent = u.kind === 'tank' || !u.alive ? '' : FORM_MARK[u.form]; c.form.title = FORM_NAME[u.form] || '';
-      c.el.title = u.kind === 'tank' ? `${u.label}: ${u.cmdr}` : `${u.label}\n` + u.men.map(m => `${m.rank} ${m.first} ${m.last}${m.state === OK ? '' : m.state === DEAD ? ' (killed)' : ' (wounded)'}`).join('\n');
       c.men.innerHTML = men + (u.kind === 'rocket' && u.alive ? ` <span style="color:var(--amber)">${u.rockets}⟫</span>` : '')
         + (UNITS[u.kind].frags && u.alive ? ` <span class="gren" title="frag grenades · smoke grenades">F${u.frags} S${u.smokes}</span>` : '')
         + (u.kind === 'mortar' && u.alive ? ` <span class="gren" title="HE rounds · smoke rounds">HE${u.he} S${u.smk}</span>` : '');
@@ -117,6 +142,7 @@ export class Hud {
       c.supp.style.width = (u.suppAvg || 0) + '%';
       c.st.className = 'st ' + (u.alive ? u.state : ''); c.st.textContent = st;
     }
+    if (this.rosterUid != null) this.drawRoster();
     const s = g.sides[app.side].arty;
     $('arty-n').textContent = s.left + (s.left && g.t < s.readyAt ? ` · ${Math.ceil(s.readyAt - g.t)}s` : '');
     $('btn-arty').disabled = !s.left;

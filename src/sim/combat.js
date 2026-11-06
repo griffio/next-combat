@@ -39,7 +39,7 @@ export function casualty(g, m, lethal, by, cause) {
   m.state = g.rng() < lethal ? DEAD : DOWN; m.target = null; m.moving = false; m.stance = PRONE; m.bodySeen = m.visT > g.t;
   u.hitAt = g.t;
   u.morale = Math.max(0, u.morale - ((m.state === DEAD ? M.killed : M.down) + (m.leader ? M.leader : 0)) * (UNITS[u.kind].moraleLoss || 1) * 4 / Math.max(4, u.men.length));      // a man lost from a big squad is a smaller share of it
-  g.sides[m.side].lost++; if (by && by.side !== m.side) g.sides[by.side].kills++;
+  g.sides[m.side].lost++; if (by && by.side !== m.side) { g.sides[by.side].kills++; by.kills++; }      // by.kills: what the unit has hit, for its roster
   for (const o of g.units) if (o !== u && o.side === u.side && o.alive && o.kind !== 'tank' && dist(o.x, o.y, m.x, m.y) < M.nearRadius) o.morale = Math.max(0, o.morale - M.nearLoss * (UNITS[o.kind].moraleLoss || 1));
   if (m.w !== 'rifle') { const o = u.men.find(x => x.state === OK && x.w === 'rifle'); if (o) { o.w = m.w; m.w = 'rifle'; o.cd = 4; o.target = null; o.pickT = 0; } }   // a team-mate takes up the launcher or the scoped rifle
   g.ev({ type: 'casualty', side: m.side, x: m.x, y: m.y, dead: m.state === DEAD });
@@ -356,7 +356,7 @@ function destroyTank(g, tk, by) {
   tk.alive = false; tk.wreck = true; tk.speed = 0; tk.path = null; tk.hp = 0; tk.moving = false;
   T.stampRect(tk.x, tk.y, TANK.len, TANK.wid, tk.dir, (k) => { T.obj[k] = 1.7; T.flags[k] |= F.WRECK; });
   g.fires.push({ x: tk.x, y: tk.y, r: 3, until: g.t + 900 });
-  g.sides[tk.side].lost++; if (by && by.side !== tk.side) g.sides[by.side].kills++;
+  g.sides[tk.side].lost++; if (by && by.side !== tk.side) { g.sides[by.side].kills++; by.kills++; }
   for (const o of g.units) if (o.alive && o.kind !== 'tank') {
     if (o.side === tk.side) { if (dist(o.x, o.y, tk.x, tk.y) < 150) o.morale = Math.max(0, o.morale - 8); } else o.morale = Math.min(100, o.morale + 5);
   }
