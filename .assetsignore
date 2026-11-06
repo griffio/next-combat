@@ -10,6 +10,7 @@ server
 worker
 tools
 wrangler.jsonc
+serve.mjs
 package.json
 package-lock.json
 *.md
