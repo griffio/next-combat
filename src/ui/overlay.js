@@ -113,7 +113,7 @@ export class Overlay {
   orderMarks(app, u, X, Y, x, y) {
     const ctx = this.ctx, o = u.order;
     if (u.path) {
-      ctx.strokeStyle = o.type === 'rush' ? AMBER : '#cfe6f7'; ctx.lineWidth = 1.5; ctx.setLineDash([5, 6]); ctx.globalAlpha = 0.85;
+      ctx.strokeStyle = o.type === 'rush' ? AMBER : o.type === 'sneak' ? '#9fc77a' : '#cfe6f7'; ctx.lineWidth = 1.5; ctx.setLineDash([5, 6]); ctx.globalAlpha = 0.85;
       ctx.beginPath(); ctx.moveTo(x, y); for (let i = u.pathI; i < u.path.length; i++) ctx.lineTo(X(u.path[i][0]), Y(u.path[i][1])); ctx.stroke(); ctx.setLineDash([]);
       const e = u.path[u.path.length - 1]; ctx.beginPath(); ctx.arc(X(e[0]), Y(e[1]), 5, 0, 6.2832); ctx.stroke(); ctx.globalAlpha = 1;
     }

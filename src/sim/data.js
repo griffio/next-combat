@@ -44,7 +44,9 @@ export const RULES = {
   dt: 0.05,                 // fixed sim step: 20 Hz
   matchTime: 1200,          // 20 minutes
   hitScale: 0.22,           // global scale on small-arms hit chance: sets how long a firefight lasts
-  speed: { move: 1.7, rush: 3.9, flee: 4.2 },
+  speed: { move: 1.7, rush: 3.9, flee: 4.2, sneak: 0.6 },      // sneak: the crawl
+  sneakRoute: 1.8,          // a crawl keeps this much harder to the covered route than a move does (times coverRoute)
+  sneakSpot: 1.15,          // a crawling man is this much easier to see than a still one (a walking man: 1.6)
   // a man's suppression, 0..100: bullets and blasts add to it, time takes it off
   supp: { suppressed: 32, pinned: 62, decay: 7, decayCover: 3, near: 4, nearShare: 0.45, flank: 1.5, inBuilding: 0.4 },
   // a team's morale, 0..100, with four states and hysteresis: it drops below the first number of a pair to enter the

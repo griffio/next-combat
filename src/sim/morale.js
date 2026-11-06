@@ -56,7 +56,7 @@ export function stepMorale(g, dt) {
 }
 
 function breakUnit(g, u) {
-  u.fleeing = true; u.fleeAt = -99; u.path = null; u.bld = -1; u.settled = false;
+  u.fleeing = true; u.fleeAt = -99; u.path = null; u.bld = -1; u.settled = false; u.low = false;
   for (const m of u.men) m.inB = false;
   u.order = { type: 'hold', x: u.x, y: u.y, fx: null, fy: null, ambush: false, t: g.t };
   for (const m of u.men) m.target = null;

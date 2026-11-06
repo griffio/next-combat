@@ -156,7 +156,7 @@ export function stepCombat(g, dt, fwd) {
     const u = m.unit;
     if (m.supp > 0) m.supp = Math.max(0, m.supp - (S.decay + (m.inB || m.stance === PRONE ? S.decayCover : 0)) * dt);
     if (m.cd > 0) m.cd -= dt;
-    if (u.state === 'broken' || (m.moving && (u.order.type === 'rush' || u.fleeing))) { m.target = null; continue; }
+    if (u.state === 'broken' || (m.moving && (u.order.type === 'rush' || u.fleeing || u.low))) { m.target = null; continue; }      // running or crawling: no fire
     if (m.w === 'rocket') { stepRocket(g, m, dt); continue; }
     if ((m.pickT -= dt) <= 0) { m.pickT = 0.6; pickTarget(g, m); if (u.frags > 0 && tryFrag(g, m)) continue; }
     const tg = m.target;

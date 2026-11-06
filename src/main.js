@@ -14,7 +14,7 @@ import { viewshed } from './ui/viewshed.js';
 
 const Q = new URLSearchParams(location.search);
 const $ = (id) => document.getElementById(id);
-const ORDER_KEYS = { KeyM: 'move', KeyR: 'rush', KeyD: 'defend', KeyA: 'ambush', KeyF: 'fire', KeyH: 'hold', KeyS: 'smoke', KeyG: 'arty' };
+const ORDER_KEYS = { KeyM: 'move', KeyN: 'sneak', KeyR: 'rush', KeyD: 'defend', KeyA: 'ambush', KeyF: 'fire', KeyH: 'hold', KeyS: 'smoke', KeyG: 'arty' };
 // an intercepted transmission arrives late and with words missing
 const garble = (s) => s.split(' ').map(w => Math.random() < 0.3 ? '▒'.repeat(Math.min(6, Math.max(2, w.length))) : w).join(' ');
 
@@ -146,7 +146,7 @@ class App {
     const foe = this.pick(wx, wy, 1 - this.side);
     if (this.armed) return this.issue(this.armed, wx, wy, foe);
     const smoke = this.smokers().length ? ['smoke'] : [];
-    this.hud.openRadial(sx, sy, foe ? ['fire', 'move', ...smoke] : ['move', 'rush', 'defend', 'ambush', 'fire', ...smoke], (k) => this.issue(k, wx, wy, foe));
+    this.hud.openRadial(sx, sy, foe ? ['fire', 'move', ...smoke] : ['move', 'sneak', 'rush', 'defend', 'ambush', 'fire', ...smoke], (k) => this.issue(k, wx, wy, foe));
   }
   context(sx, sy) {      // right-click: the obvious order, at once
     if (this.screen !== 'battle' || !this.selected.size || this.game.over) return;

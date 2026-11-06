@@ -6,7 +6,7 @@ const $ = (id) => document.getElementById(id);
 const esc = (s) => String(s).replace(/[&<>"]/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;' }[c]));
 const mmss = (s) => { s = Math.max(0, Math.round(s)); return `${Math.floor(s / 60)}:${String(s % 60).padStart(2, '0')}`; };
 export const TIER_NAMES = { recruit: 'Recruit (scripted)', regular: 'Regular · Haiku 5.5', veteran: 'Veteran · Sonnet 5.5', elite: 'Elite · Opus 5.5' };
-const RADIAL = { move: 'Move', rush: 'Rush', defend: 'Defend', ambush: 'Ambush', fire: 'Fire', smoke: 'Smoke' };
+const RADIAL = { move: 'Move', sneak: 'Sneak', rush: 'Rush', defend: 'Defend', ambush: 'Ambush', fire: 'Fire', smoke: 'Smoke' };
 
 export class Hud {
   constructor(app) {
@@ -92,7 +92,7 @@ export class Hud {
   // the order menu at the tapped point
   openRadial(sx, sy, kinds, pick) {
     const r = $('radial'); r.innerHTML = ''; r.style.left = sx + 'px'; r.style.top = sy + 'px'; r.classList.remove('hidden');
-    const R = matchMedia('(pointer: coarse)').matches ? 96 : 80, n = kinds.length;
+    const n = kinds.length, R = (matchMedia('(pointer: coarse)').matches ? 96 : 80) + Math.max(0, n - 5) * 13;      // a fuller ring is a wider one
     kinds.forEach((k, i) => {
       const a = -Math.PI / 2 + (i - (n - 1) / 2) * Math.min(1.15, 5.3 / Math.max(1, n - 1)), b = document.createElement('button');
       b.textContent = RADIAL[k]; b.style.left = Math.cos(a) * R + 'px'; b.style.top = Math.sin(a) * R + 'px';

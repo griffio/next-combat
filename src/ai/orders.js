@@ -1,6 +1,6 @@
 // What an LLM commander may answer, and the validation that turns any answer into orders the game can carry out.
 // Shared by the page, the Node dev server and the Cloudflare Worker, so it stays free of browser and server specifics.
-export const ORDER_KINDS = ['move', 'rush', 'defend', 'ambush', 'fire', 'hold', 'smoke'];
+export const ORDER_KINDS = ['move', 'sneak', 'rush', 'defend', 'ambush', 'fire', 'hold', 'smoke'];
 
 export const ORDERS_SCHEMA = {
   type: 'object', additionalProperties: false,
@@ -12,7 +12,7 @@ export const ORDERS_SCHEMA = {
         type: 'object', additionalProperties: false, required: ['unit', 'order', 'at', 'face'],
         properties: {
           unit: { type: 'string', description: 'a unit id from the sitrep, e.g. R2, S1, K1, T1' },
-          order: { type: 'string', enum: ORDER_KINDS, description: 'move: go there cautiously by a covered route, stopping to return fire. rush: run there by the direct route without firing. defend: go there (or stay), take the best cover or the windows of a building, face "face". ambush: defend, but hold fire until an enemy is within 60 m or the unit is fired on. fire: stay put and fire on the place or contact in "at" for 45 s (the tank shells it, a launcher fires rockets at it, rifles suppress it). hold: stop where it is. smoke: a rifle team throws one of its smoke grenades toward "at" (up to 35 m; farther and it lands as far as it can be thrown) and carries on with the order it has; may be given alongside another order for the same unit' },
+          order: { type: 'string', enum: ORDER_KINDS, description: 'move: go there cautiously by a covered route, stopping to return fire. sneak: crawl there flat on the ground by the most covered route: very slow (0.6 m/s), hard to see and to hit, no firing on the way, and the team stays low when it arrives; a pinned team can still sneak, though not toward an enemy it sees. rush: run there by the direct route without firing. defend: go there (or stay), take the best cover or the windows of a building, face "face". ambush: defend, but hold fire until an enemy is within 60 m or the unit is fired on. fire: stay put and fire on the place or contact in "at" for 45 s (the tank shells it, a launcher fires rockets at it, rifles suppress it). hold: stop where it is. smoke: a rifle team throws one of its smoke grenades toward "at" (up to 35 m; farther and it lands as far as it can be thrown) and carries on with the order it has; may be given alongside another order for the same unit' },
           at: { type: 'string', description: 'where: a landmark name exactly as listed in the briefing, a contact id such as c12, or map coordinates "x,y" in metres. "" for hold' },
           face: { type: 'string', description: 'for defend and ambush: what to face, as a landmark name, a contact id or "x,y". "" otherwise or when unsure' },
         },

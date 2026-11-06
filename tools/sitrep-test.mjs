@@ -175,5 +175,43 @@ const ok = (cond, what) => { if (!cond) { failed++; console.log('FAIL', what); }
   console.log('grenades: ok');
 }
 
+// 7: the sneak order
+{
+  const run = (g, secs, each) => { const n = Math.round(secs / RULES.dt); for (let i = 0; i < n; i++) { g.step(); if (each) each(); g.events.length = 0; } };
+  // it crawls: slow, flat on the ground all the way, and still flat where it stops
+  const g = new Game({ seed: 3, blueRole: 'attack' }), u = g.unit(0, 'R3'), x0 = u.x, y0 = u.y;
+  ok(g.order(0, 'R3', { type: 'sneak', x: u.x, y: u.y - 60 }).ok && u.order.type === 'sneak' && u.low, 'sneak order taken');
+  let upright = 0, fired = 0;
+  run(g, 30, () => { for (const m of u.men) { if (m.moving && m.stance !== 2) upright++; if (g.t - m.firedT < 0.06) fired++; } });
+  const went = Math.hypot(u.x - x0, u.y - y0);
+  ok(went > 8 && went < RULES.speed.sneak * 30 * 1.3 && upright === 0 && fired === 0, `crawled ${went.toFixed(1)} m in 30 s, never upright (${upright}), no firing (${fired})`);
+  const g1 = new Game({ seed: 3, blueRole: 'attack' }), w = g1.unit(0, 'R3');
+  g1.order(0, 'R3', { type: 'move', x: w.x, y: w.y - 60 }); run(g1, 30);
+  ok(Math.hypot(w.x - x0, w.y - y0) > went * 1.8, 'a move covers far more ground in the same time');
+  run(g, 120);
+  ok(!u.path && u.order.type === 'hold' && u.low && u.men.every(m => m.state !== 0 || m.stance === 2), 'arrived, and lying low');
+  g.order(0, 'R3', { type: 'move', x: u.x + 30, y: u.y }); ok(!u.low, 'the next order gets it up');
+  // harder to see than men walking the same ground: seconds in the enemy's sight over the first two minutes
+  const seen = (type) => { const gg = new Game({ seed: 9, blueRole: 'attack' }), ids = ['R1', 'R2', 'R3', 'R4', 'R5', 'R6']; for (const id of ids) { const q = gg.unit(0, id); gg.order(0, id, { type, x: q.x, y: q.y - 150 }); }
+    let n = 0; run(gg, 120, () => { for (const id of ids) if (gg.unit(0, id).visT > gg.t) n++; }); return n * RULES.dt; };
+  const walk = seen('move'), crawl = seen('sneak');
+  ok(walk > 20 && crawl < walk * 0.5, `in sight ${walk.toFixed(0)} team-seconds walking, ${crawl.toFixed(0)} crawling`);
+  // a pinned team can crawl away from the enemy, not toward him; a plain move does not budge it
+  const mk = () => { const gg = new Game({ seed: 3, blueRole: 'attack' }), q = gg.unit(0, 'R2'); q.state = 'pinned'; q.mstate = 'pinned'; q.morale = 40; q.threat = { x: q.x, y: q.y - 150, d: 150 }; q.threatT = 0; for (const m of q.men) m.supp = 90; return [gg, q]; };
+  const hold = (gg, q) => { q.state = 'pinned'; q.morale = 40; q.threat = { x: q.x, y: q.y - 150, d: 150 }; q.threatT = gg.t; for (const m of q.men) m.supp = Math.max(m.supp, 80); };
+  let [ga, qa] = mk(); const ya = qa.y;
+  ok(!ga.order(0, 'R2', { type: 'sneak', x: qa.x, y: qa.y - 40 }).ok, 'pinned: will not crawl toward the enemy');
+  ok(ga.order(0, 'R2', { type: 'sneak', x: qa.x + 30, y: qa.y + 6 }).ok, 'pinned: may crawl away');
+  const xa = qa.x; run(ga, 20, () => hold(ga, qa));
+  ok(qa.x - xa > 4, `pinned and crawling: moved ${(qa.x - xa).toFixed(1)} m in 20 s`);
+  let [gb, qb] = mk(); const xb = qb.x; gb.order(0, 'R2', { type: 'move', x: qb.x + 30, y: qb.y + 6 }); run(gb, 20, () => hold(gb, qb));
+  ok(qb.x - xb < 1, 'pinned and told to move: stays put'); void ya;
+  // the commander can order it
+  const p = validateOrders({ intent: '', radio: '', notes: '', nextReviewIn: 20, artillery: '', orders: [{ unit: 'R1', order: 'sneak', at: 'Gully', face: '' }] }, { units: ['R1'], landmarks: landmarks(), contacts: [], w: 1000, h: 1000 });
+  const { applyOrders } = await import('../src/ai/orders.js'); const g5 = new Game({ seed: 3, blueRole: 'attack' });
+  ok(p.orders.length === 1 && applyOrders(g5, 0, p)[0].ok && g5.unit(0, 'R1').order.type === 'sneak' && /sneak/.test(briefing('defend')), 'the commander\'s sneak order is carried out');
+  console.log('sneak: ok');
+}
+
 console.log(failed ? `${failed} FAILED` : 'PASS');
 process.exit(failed ? 1 : 0);

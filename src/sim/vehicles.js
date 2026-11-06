@@ -8,7 +8,7 @@ import { W, TANK, OK, STANCE_H } from './data.js';
 import { rangeFactor, tankCoax, tankCannon } from './combat.js';
 
 export function tankOrder(g, u, ord, refuse) {
-  const goes = (ord.type === 'move' || ord.type === 'rush' || ord.type === 'defend') && dist(u.x, u.y, ord.x, ord.y) > 8;   // told to go where it already is: it stays
+  const goes = (ord.type === 'move' || ord.type === 'sneak' || ord.type === 'rush' || ord.type === 'defend') && dist(u.x, u.y, ord.x, ord.y) > 8;   // told to go where it already is: it stays
   if (goes) {
     if (u.immob) return refuse('immobilised: cannot move');
     const path = g.nav.find(MC.TRACK, u.x, u.y, ord.x, ord.y, g.routeOpts(u.side, ord.type));
@@ -68,11 +68,11 @@ export function stepTank(g, u, dt) {
   if (u.path && !u.immob) {
     const p = u.path[u.pathI], d = dist(u.x, u.y, p[0], p[1]), last = u.pathI === u.path.length - 1;
     if (d < (last ? 1.5 : 3)) {
-      if (++u.pathI >= u.path.length) { u.path = null; if (o.type === 'move' || o.type === 'rush') { o.type = 'hold'; o.done = true; } }
+      if (++u.pathI >= u.path.length) { u.path = null; if (o.type === 'move' || o.type === 'rush' || o.type === 'sneak') { o.type = 'hold'; o.done = true; } }
     } else {
       const a = Math.atan2(p[1] - u.y, p[0] - u.x), err = Math.abs(normAngle(a - u.dir));
       u.dir = turnToward(u.dir, a, TANK.turn * dt);
-      const vmax = ((T.flagsAt(u.x, u.y) & F.ROAD) ? TANK.road : TANK.cross) * (1 - T.vegAt(u.x, u.y) * 0.5) * (o.type === 'rush' ? 1 : 0.75);
+      const vmax = ((T.flagsAt(u.x, u.y) & F.ROAD) ? TANK.road : TANK.cross) * (1 - T.vegAt(u.x, u.y) * 0.5) * (o.type === 'rush' ? 1 : o.type === 'sneak' ? 0.4 : 0.75);      // a tank told to sneak creeps
       want = vmax * clamp(1 - err / 0.9, 0, 1);
       if (last) want = Math.min(want, 0.8 + d * 0.5);
     }

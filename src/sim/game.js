@@ -15,7 +15,7 @@ const num = (v) => typeof v === 'number' && Number.isFinite(v);      // null, ''
 const SPOT_EVERY = Math.round(RULES.spot.interval / RULES.dt), MORALE_EVERY = 5;      // in ticks: an accumulated float drifts a tick late
 let EXPOSURE = null;    // per nav cell, the share of the flags' defensive positions that can see a man there (static; built once)
 const FORMATION = [[0, 0], [-3, 2.2], [-3, -2.2], [-6, 0]];   // staggered column behind the leader: [back, side] metres
-export const ORDER_TYPES = ['move', 'rush', 'defend', 'fire', 'hold'];
+export const ORDER_TYPES = ['move', 'sneak', 'rush', 'defend', 'fire', 'hold'];
 
 export class Game {
   constructor({ seed = 1, blueRole = 'attack' } = {}) {
@@ -47,7 +47,7 @@ export class Game {
       uid: this.units.length, id, side, kind, name: spec.name, x, y, px: x, py: y, facing, alive: true, men: [], fit: spec.men.length,
       morale: 100, state: 'steady', mstate: 'steady', pinned: false, suppAvg: 0, threat: null, hitAt: -99, firedAt: -99,
       order: { type: 'hold', x, y, fx: null, fy: null, ambush: false, t: 0 }, path: null, pathI: 0, moving: false, haltUntil: 0, nextHalt: 0, settled: false,
-      bld: -1, visT: -1, lastSeen: null, refused: null, fleeing: false, fleeAt: -99, sprung: false, rockets: spec.rockets || 0, frags: spec.frags || 0, smokes: spec.smokes || 0, grenT: 0,
+      bld: -1, visT: -1, lastSeen: null, refused: null, fleeing: false, fleeAt: -99, sprung: false, rockets: spec.rockets || 0, frags: spec.frags || 0, smokes: spec.smokes || 0, grenT: 0, low: false,
     };
     if (kind === 'tank') Object.assign(u, { dir: facing, pdir: facing, tdir: facing, ptdir: facing, speed: 0, hp: TANK.hp, immob: false, cdMain: 2, cdCoax: 1, target: null, aimT: 0, shockT: -99, firedT: -99, wreck: false, recoil: 0 });
     this.units.push(u);
@@ -78,7 +78,7 @@ export class Game {
     return out;
   }
   // the options a unit's route is found with
-  routeOpts(side, type) { return this.sides[side].role === 'attack' && type !== 'rush' ? { danger: this.exposure, dangerW: RULES.coverRoute } : {}; }
+  routeOpts(side, type) { return this.sides[side].role === 'attack' && type !== 'rush' ? { danger: this.exposure, dangerW: RULES.coverRoute * (type === 'sneak' ? RULES.sneakRoute : 1) } : {}; }
 
   unit(side, id) { return this.units.find(u => u.side === side && u.id === id) || null; }
   say(side, type, text, x, y) { this.log.push({ t: +this.t.toFixed(1), side, type, text, x: x === undefined ? null : Math.round(x), y: y === undefined ? null : Math.round(y) }); }
@@ -96,6 +96,8 @@ export class Game {
   // ---- orders ------------------------------------------------------------------------------------------------
   // o: { type: move | rush | defend | fire | hold, x, y, fx, fy (a point to face), ambush }. Returns { ok } or
   // { ok: false, why }. A refusal is remembered on the unit (u.refused) so the commander hears about it.
+  // sneak: the team crawls there, flat all the way: slow, hard to see and to hit, and it holds its fire as it goes.
+  // It stays low when it gets there, until its next order. A pinned team can still crawl, only not toward the enemy.
   order(side, id, o) {
     const u = this.unit(side, id);
     if (!u || !u.alive) return { ok: false, why: 'no such unit' };
@@ -106,7 +108,7 @@ export class Game {
     const ord = { type: o.type, x, y, fx: face ? o.fx : null, fy: face ? o.fy : null, ambush: !!o.ambush && o.type === 'defend', t: this.t };
     if (ord.type === 'fire') { ord.fx = x; ord.fy = y; ord.x = u.x; ord.y = u.y; ord.until = this.t + 45; }
     if (u.kind === 'tank') return tankOrder(this, u, ord, refuse);
-    const goes = (ord.type === 'move' || ord.type === 'rush' || ord.type === 'defend') && dist(u.x, u.y, x, y) > 6;   // told to go where it already is: it stays
+    const goes = (ord.type === 'move' || ord.type === 'sneak' || ord.type === 'rush' || ord.type === 'defend') && dist(u.x, u.y, x, y) > 6;   // told to go where it already is: it stays
     if (goes) {
       const th = u.threat;
       if (u.state === 'pinned' && th && dist(x, y, th.x, th.y) < dist(u.x, u.y, th.x, th.y) - 5) return refuse('pinned: will not advance on an enemy it can see');
@@ -119,7 +121,7 @@ export class Game {
       u.path = null;
       if (ord.type !== 'fire') { u.settled = false; ord.x = u.x; ord.y = u.y; if (ord.type !== 'defend') ord.type = 'hold'; }
     }
-    u.order = ord; u.refused = null; u.sprung = false; u.fleeing = false;
+    u.order = ord; u.refused = null; u.sprung = false; u.fleeing = false; u.low = o.type === 'sneak';
     if (!u.path && !u.settled && ord.type !== 'fire') this.settle(u);
     return { ok: true };
   }
@@ -174,8 +176,12 @@ export class Game {
     if (o.type === 'fire' && this.t > o.until) { o.type = 'hold'; o.fx = o.fy = null; }
     if (u.path) {
       const contact = u.suppAvg > 18 || this.t - u.hitAt < 4 || fit.some(m => m.target);
-      const cautious = o.type !== 'rush' && !u.fleeing;
-      let go = u.state !== 'pinned' || u.fleeing;
+      const sneak = o.type === 'sneak' && !u.fleeing, cautious = o.type !== 'rush' && !sneak && !u.fleeing;
+      let go = u.state !== 'pinned' || u.fleeing || sneak;
+      if (sneak && u.state === 'pinned' && u.threat) {      // pinned, it crawls on only if that takes it no nearer the enemy
+        const p = u.path[u.pathI], th = u.threat;
+        if (dist(p[0], p[1], th.x, th.y) < dist(u.x, u.y, th.x, th.y) - 0.5) go = false;
+      }
       if (go && cautious && contact) {       // advance by bounds: a few seconds forward, a few seconds down and firing
         if (u.suppAvg > 40) u.haltUntil = Math.max(u.haltUntil, this.t + 2);
         else if (this.t >= u.nextHalt && this.t >= u.haltUntil) { u.haltUntil = this.t + 5; u.nextHalt = this.t + 11; }
@@ -186,7 +192,7 @@ export class Game {
         u.settled = false; u.moving = true;
         let lag = 0; for (const m of fit) lag = Math.max(lag, dist(m.x, m.y, m.sx, m.sy));
         const cost = Math.min(3, this.nav.cost(MC.INF, this.nav.idx(u.x, u.y)) || 3);
-        let step = RULES.speed[u.fleeing ? 'flee' : o.type === 'rush' ? 'rush' : 'move'] / cost * (lag > 9 ? 0.3 : 1) * dt;
+        let step = RULES.speed[u.fleeing ? 'flee' : sneak ? 'sneak' : o.type === 'rush' ? 'rush' : 'move'] / cost * (lag > 9 ? 0.3 : 1) * dt;
         while (step > 0 && u.path) {
           const p = u.path[u.pathI], d = dist(u.x, u.y, p[0], p[1]);
           if (d > 0.01) u.facing = Math.atan2(p[1] - u.y, p[0] - u.x);
@@ -197,10 +203,11 @@ export class Game {
       }
     } else { u.moving = false; if (!u.settled && o.type !== 'fire') this.settle(u); }
     // the men walk to their places
-    const run = RULES.speed[u.fleeing ? 'flee' : (o.type === 'rush' && u.path) ? 'rush' : 'move'] * 1.25;
+    const low = u.low && !u.fleeing;      // crawling, and lying low where it stopped
+    const run = RULES.speed[u.fleeing ? 'flee' : low ? 'sneak' : (o.type === 'rush' && u.path) ? 'rush' : 'move'] * 1.25;
     let cx = 0, cy = 0;
     for (const m of fit) {
-      const d = dist(m.x, m.y, m.sx, m.sy), held = m.supp >= RULES.supp.pinned && !u.fleeing;
+      const d = dist(m.x, m.y, m.sx, m.sy), held = m.supp >= RULES.supp.pinned && !u.fleeing && !low;      // a man with his head down can still crawl
       m.moving = d > 0.4 && !held;
       if (m.moving) {
         const s = Math.min(d, run * (m.supp >= RULES.supp.suppressed && !u.fleeing ? 0.75 : 1) * dt);
@@ -208,8 +215,8 @@ export class Game {
       }
       m.inB = u.bld >= 0 && this.T.bldAt(m.x, m.y) === u.bld;
       // stance: up to move, down when the bullets come close, kneeling otherwise; firing lifts him as far as he must (combat.js)
-      if (m.moving) m.stance = STAND;
-      else if (this.t - m.upT > 1.2) m.stance = (u.state === 'pinned' || m.supp >= RULES.supp.suppressed) ? PRONE : CROUCH;
+      if (m.moving) m.stance = low ? PRONE : STAND;
+      else if (this.t - m.upT > 1.2) m.stance = (low || u.state === 'pinned' || m.supp >= RULES.supp.suppressed) ? PRONE : CROUCH;
       cx += m.x; cy += m.y;
     }
     if (!u.path) { u.x = cx / fit.length; u.y = cy / fit.length; }
@@ -218,7 +225,7 @@ export class Game {
     u.moving = false; u.settled = false;
     const o = u.order;
     if (u.fleeing) { u.fleeing = false; o.type = 'hold'; }
-    else if (o.type === 'move' || o.type === 'rush') { o.type = 'hold'; o.done = true; }
+    else if (o.type === 'move' || o.type === 'rush' || o.type === 'sneak') { o.type = 'hold'; o.done = true; }
     this.settle(u);
   }
 
@@ -265,11 +272,11 @@ export class Game {
           for (const m of u.men) {
             if (m.state !== OK) continue;
             const firing = t - m.firedT < S.fired;
-            let mult = STANCE_SPOT[m.stance] * (m.moving ? 1.6 : 1) * (firing ? 3 : 1);
+            let mult = STANCE_SPOT[m.stance] * (m.moving ? (u.low ? RULES.sneakSpot : 1.6) : 1) * (firing ? 3 : 1);
             if (m.inB) mult *= firing ? B.spotFiring : B.spot;
             if (u.order.ambush && !firing && !m.moving) mult *= 0.5;
             const g = this.T.groundAt(m.x, m.y);
-            if (this.rng() < this.spotChance(eyes, m.x, m.y, g, g + STANCE_H[m.stance], mult, m.inB ? B.ignore : 1.2, !firing && !m.moving)) m.visT = t + S.hold;
+            if (this.rng() < this.spotChance(eyes, m.x, m.y, g, g + STANCE_H[m.stance], mult, m.inB ? B.ignore : 1.2, !firing && (!m.moving || u.low))) m.visT = t + S.hold;
             if (m.visT > vt) vt = m.visT;
           }
           u.visT = vt; seen = vt > t;      // the team is in sight for as long as any of its men is
