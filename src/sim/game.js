@@ -174,6 +174,51 @@ export class Game {
     return { ok: true };
   }
 
+  // What an order would do, without giving it. { ok: false, why } where order() would refuse it; otherwise { ok: true,
+  // path (the way there: empty when the unit would stay where it is), end (where the unit would be), places (where
+  // each man would stand, in the open), bld (the building it would man, else -1), facing, eta (seconds, roughly) }.
+  // Nothing in the game changes: the page draws this before the player commits. o is an order as for order().
+  plan(side, id, o) {
+    const u = this.unit(side, id);
+    if (!u || !u.alive) return { ok: false, why: 'no such unit' };
+    if (!o || !ORDER_TYPES.includes(o.type)) return { ok: false, why: 'unknown order' };
+    if (u.state === 'broken') return { ok: false, why: 'broken: takes no orders until it rallies' };
+    const x = clamp(num(o.x) ? o.x : u.x, 4, this.map.w - 4), y = clamp(num(o.y) ? o.y : u.y, 4, this.map.h - 4), tank = u.kind === 'tank', n = u.fit;
+    const out = { ok: true, path: [], end: [u.x, u.y], places: [], bld: -1, facing: u.facing, eta: 0 };
+    if (o.type === 'fire' || o.type === 'hold') return out;
+    const form = FORMS.includes(o.form) ? o.form : u.form;
+    const head = tank || u.bld >= 0 || !n ? [u.x, u.y] : this.slot(u, 0, n, !!u.path);
+    if (dist(u.x, u.y, x, y) > (tank ? 8 : 6) && (tank || dist(head[0], head[1], x, y) > 6)) {
+      if (tank && u.immob) return { ok: false, why: 'immobilised: cannot move' };
+      const th = u.threat;
+      if (!tank && u.state === 'pinned' && th && dist(x, y, th.x, th.y) < dist(u.x, u.y, th.x, th.y) - 5) return { ok: false, why: 'pinned: will not advance on an enemy it can see' };
+      const cls = tank ? MC.TRACK : MC.INF;
+      let path = this.nav.find(cls, u.x, u.y, x, y, this.routeOpts(side, o.type));
+      if (!path || path.length < 2) return { ok: false, why: tank ? 'no way there for a tank' : 'no way there' };
+      const end = path[path.length - 1], lead = tank || !n ? 0 : formSlots(form, n)[0][0] * RULES.form.gap[form];
+      if (lead > 0.5 && !this.buildingNear(end[0], end[1], 6)) path = shorten(path, lead);
+      path[0] = [u.x, u.y];
+      const speed = tank ? TANK.cross : RULES.speed[o.type === 'defend' ? 'move' : o.type] * (UNITS[u.kind].speed || 1);
+      for (let i = 1; i < path.length; i++) {
+        const mx = (path[i - 1][0] + path[i][0]) / 2, my = (path[i - 1][1] + path[i][1]) / 2;
+        out.eta += dist(path[i - 1][0], path[i - 1][1], path[i][0], path[i][1]) * Math.min(3, this.nav.cost(cls, this.nav.idx(mx, my)) || 3) / speed;
+      }
+      out.path = path; out.end = path[path.length - 1];
+    }
+    if (tank) return out;
+    // where it would settle: the windows of a building at hand, or its formation in the open, facing as settle() will
+    const b = this.buildingNear(out.end[0], out.end[1], 6);
+    if (b) {
+      let taken = 0; for (const m of this.men) if (m.state === OK && m.unit !== u && m.unit.bld === b.id) taken++;
+      const free = b.slots.length - taken;
+      if (free * 2 >= n && free >= Math.min(4, n)) { out.bld = b.id; return out; }
+    }
+    const th = num(o.fx) && num(o.fy) ? { x: o.fx, y: o.fy } : (u.threat || this.defaultThreat(side));
+    out.facing = Math.atan2(th.y - out.end[1], th.x - out.end[0]);
+    const gap = RULES.form.gap[form], ca = Math.cos(out.facing), sa = Math.sin(out.facing);
+    out.places = formSlots(form, n).map(s => [out.end[0] + (s[0] * ca - s[1] * sa) * gap, out.end[1] + (s[0] * sa + s[1] * ca) * gap]);
+    return out;
+  }
   // wedge | line | file. The unit keeps its order: men on the move take their new places as they go, men halted in
   // the open take them where they are. Returns { ok } or { ok: false, why }.
   setFormation(side, id, form) {

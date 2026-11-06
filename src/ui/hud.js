@@ -181,11 +181,12 @@ export class Hud {
       const a = -Math.PI / 2 + (i - (n - 1) / 2) * Math.min(1.15, 5.3 / Math.max(1, n - 1)), b = document.createElement('button');
       b.textContent = RADIAL[k]; b.style.left = Math.cos(a) * R + 'px'; b.style.top = Math.sin(a) * R + 'px';
       b.onclick = (e) => { e.stopPropagation(); this.closeRadial(); pick(k); };
+      b.onpointerenter = (e) => { if (e.pointerType === 'mouse') this.app.radialKind = k; };      // the preview shows the order the mouse is over
       r.appendChild(b);
     });
     this.radialOpen = true;
   }
-  closeRadial() { $('radial').classList.add('hidden'); this.radialOpen = false; }
+  closeRadial() { $('radial').classList.add('hidden'); this.radialOpen = false; this.app.radialAt = null; this.app.radialKind = null; }
 
   debrief(app) {
     const g = app.game, me = app.side, won = g.over.winner === me, rc = app.remote;

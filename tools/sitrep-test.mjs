@@ -4,8 +4,8 @@
 // 2. Size: the sitrep stays small enough to send every few seconds.
 // 3. The validator drops unknown units, unknown places and unknown orders, and clamps the rest.
 // 4. A stub commander's orders go through the remote commander and are carried out.
-// 5 to 13. Review regressions, grenades, the sneak order, the mortar, artillery, forces and unit kinds, formations,
-// names, the roster above a unit's card.
+// 5 to 14. Review regressions, grenades, the sneak order, the mortar, artillery, forces and unit kinds, formations,
+// names, the roster above a unit's card, the order preview.
 import { Game } from '../src/sim/game.js';
 import { ScriptedCommander } from '../src/sim/scripted.js';
 import { RULES, UNITS, W, BUDGET, MAX_UNITS, DEFAULT_FORCE, PRESETS, OK, checkForce, forceCost, forceUnits } from '../src/sim/data.js';
@@ -525,6 +525,35 @@ const ok = (cond, what) => { if (!cond) { failed++; console.log('FAIL', what); }
   const tank = rosterHtml(g, g.unit(0, 'T1'), 'hold');
   ok(/Tank commander/.test(tank) && /Hull/.test(tank) && /Tracks/.test(tank) && /Armour/.test(tank) && !/undefined|NaN/.test(tank + h), 'a tank shows its commander, hull, tracks and armour');
   console.log('roster: ok');
+}
+
+// 14. The order preview: Game.plan() says what an order would do, changes nothing, and agrees with order().
+{
+  const quiet = (g) => { g.checkEnd = () => {}; for (const u of g.units) if (u.side === 1) { u.alive = false; for (const m of u.men) m.state = 1; } };
+  const g = new Game({ seed: 12, blueRole: 'attack' }); quiet(g);
+  const u = g.unit(0, 'R1'), before = g.hash(), ord0 = u.order;
+  const p = g.plan(0, 'R1', { type: 'move', x: u.x + 30, y: u.y - 160 });
+  ok(p.ok && p.path.length >= 2 && p.places.length === 7 && p.bld === -1 && p.eta > 30 && p.eta < 400 && g.hash() === before && u.order === ord0 && !u.path, `a plan changes nothing and gives the way, the places and the time (${p.path.length} points, ${Math.round(p.eta)} s)`);
+  const mid = p.places.reduce((q, w) => [q[0] + w[0] / 7, q[1] + w[1] / 7], [0, 0]);
+  ok(Math.hypot(mid[0] - p.end[0], mid[1] - p.end[1]) < 0.01 && Math.hypot(p.path[0][0] - u.x, p.path[0][1] - u.y) < 0.01, 'the places are about where the unit would end, and the way starts where it is');
+  ok(g.order(0, 'R1', { type: 'move', x: u.x + 30, y: u.y - 160 }).ok && u.path.length === p.path.length && Math.hypot(u.path[u.path.length - 1][0] - p.end[0], u.path[u.path.length - 1][1] - p.end[1]) < 0.01, 'the order, given, takes the way the plan showed');
+  // the same refusals as the order itself
+  const r2 = g.unit(0, 'R2'); r2.state = 'pinned'; r2.threat = { x: r2.x, y: r2.y - 200, d: 200 };
+  const toward = { type: 'move', x: r2.x, y: r2.y - 120 }, pl = g.plan(0, 'R2', toward), od = g.order(0, 'R2', toward);
+  const r3 = g.unit(0, 'R3'); r3.state = 'broken';
+  ok(!pl.ok && !od.ok && pl.why === od.why && !g.plan(0, 'R3', { type: 'move', x: 500, y: 800 }).ok && !g.plan(0, 'R1', { type: 'teleport', x: 1, y: 1 }).ok && !g.plan(0, 'R99', { type: 'move', x: 1, y: 1 }).ok, `a plan refuses what the order would, for the same reason ("${pl.why}")`);
+  // told to go where it is: no way to show, and the facing asked for
+  const c = g.unit(0, 'C1'), st = g.plan(0, 'C1', { type: 'defend', x: c.x + 2, y: c.y, fx: c.x + 300, fy: c.y });
+  ok(st.ok && st.path.length === 0 && Math.abs(st.facing) < 0.05 && st.places.length === 4, 'a unit told to defend where it stands shows no way, and faces as asked');
+  const ln = g.plan(0, 'C1', { type: 'defend', x: c.x, y: c.y - 120, fx: c.x + 400, fy: c.y - 120, form: 'line' }), ys = ln.places.map(w => w[1]), xs = ln.places.map(w => w[0]);
+  ok(ln.ok && Math.max(...xs) - Math.min(...xs) < 0.5 && Math.max(...ys) - Math.min(...ys) > 8 && c.form === 'wedge', 'a plan may try a formation: abreast and facing east the men stand north and south, and the unit keeps its own');
+  // a building at the far end: its windows, not places in the open
+  const farm = g.buildings.find(b => b.name === 'Barn'), pb = g.plan(0, 'R4', { type: 'defend', x: farm.x, y: farm.y });
+  ok(pb.ok && pb.bld === farm.id && pb.places.length === 0, 'sent to a building, the plan names the building');
+  // the tank: a way, no places; immobilised, none
+  const tk = g.unit(0, 'T1'), pt = g.plan(0, 'T1', { type: 'move', x: tk.x, y: tk.y - 150 }); tk.immob = true;
+  ok(pt.ok && pt.path.length >= 2 && pt.places.length === 0 && pt.eta > 5 && !g.plan(0, 'T1', { type: 'move', x: tk.x, y: tk.y - 150 }).ok, 'a tank\'s plan is its way; an immobilised tank has none');
+  console.log('order preview: ok');
 }
 
 console.log(failed ? `${failed} FAILED` : 'PASS');

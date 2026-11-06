@@ -123,6 +123,8 @@ export class Overlay {
       }
     }
 
+    this.drawPreview(app, X, Y, z);
+
     // the sight ruler: from the selected unit to the pointer, green as far as it runs clear, red beyond
     if (app.losTool && app.cursor && app.selected.size === 1) {
       const u = g.units[[...app.selected][0]];
@@ -137,6 +139,47 @@ export class Overlay {
         ctx.fillStyle = L.state === 'clear' ? '#9fc77a' : L.state === 'blocked' ? '#e8705a' : AMBER; ctx.fillText(txt, x1, y1 - 21);
       }
     }
+  }
+
+  // The order being considered (app.preview), before it is given: each unit's way there, where its men would
+  // stand or the building they would man, the way they would face and about how long it would take; and why not,
+  // for a unit that would refuse.
+  drawPreview(app, X, Y, z) {
+    const pv = app.preview; if (!pv) return;
+    const ctx = this.ctx, g = app.game, col = pv.kind === 'rush' ? AMBER : pv.kind === 'sneak' ? '#9fc77a' : '#cfe6f7', no = [];
+    const tag = (txt, x, y, ink) => {
+      ctx.font = '700 11px sans-serif'; const w = ctx.measureText(txt).width + 10;
+      ctx.globalAlpha = 1; ctx.fillStyle = 'rgba(20,23,15,0.86)'; ctx.beginPath(); ctx.roundRect(x - w / 2, y - 8, w, 16, 3); ctx.fill(); ctx.fillStyle = ink; ctx.fillText(txt, x, y + 0.5);
+    };
+    for (const it of pv.items) {
+      if (!it.ok) { no.push(`${it.u.id}: ${it.why}`); continue; }
+      const ex = X(it.end[0]), ey = Y(it.end[1]);
+      ctx.strokeStyle = col; ctx.globalAlpha = 0.9; ctx.lineWidth = 2;
+      if (it.path.length > 1) {
+        ctx.setLineDash(pv.kind === 'sneak' ? [2, 6] : pv.kind === 'rush' ? [12, 6] : [7, 5]);
+        ctx.beginPath(); ctx.moveTo(X(it.path[0][0]), Y(it.path[0][1])); for (let i = 1; i < it.path.length; i++) ctx.lineTo(X(it.path[i][0]), Y(it.path[i][1])); ctx.stroke(); ctx.setLineDash([]);
+      }
+      if (it.bld >= 0) {      // into a building: its outline
+        const b = g.buildings[it.bld];
+        ctx.save(); ctx.translate(X(b.x), Y(b.y)); ctx.rotate(b.rot); ctx.lineWidth = 2.5; ctx.setLineDash([5, 4]);
+        ctx.strokeRect(-(b.w / 2 + 1) * z, -(b.h / 2 + 1) * z, (b.w + 2) * z, (b.h + 2) * z); ctx.restore(); ctx.setLineDash([]);
+      } else if (it.places.length) {      // in the open: a ring where each man would stand, and the way they would face
+        ctx.lineWidth = 1.5;
+        for (const p of it.places) { ctx.beginPath(); ctx.arc(X(p[0]), Y(p[1]), Math.max(3, 0.5 * z), 0, 6.2832); ctx.stroke(); }
+        const fl = Math.max(20, 9 * z * (it.places.length > 4 ? 1 : 0.6));
+        ctx.lineWidth = 2; ctx.globalAlpha = pv.kind === 'defend' || pv.kind === 'ambush' ? 0.9 : 0.45;
+        ctx.beginPath(); ctx.arc(ex, ey, fl, it.facing - 0.55, it.facing + 0.55); ctx.stroke();
+      } else { ctx.beginPath(); ctx.arc(ex, ey, Math.max(9, 3.6 * z), 0, 6.2832); ctx.stroke(); }      // a tank
+      const eta = it.path.length > 1 ? (it.eta >= 100 ? ` · ${Math.round(it.eta / 60)} min` : ` · ${Math.max(5, Math.round(it.eta / 5) * 5)} s`) : '';
+      tag(it.u.id + eta + (it.bld >= 0 ? ` · into ${g.buildings[it.bld].name || 'the building'}` : ''), ex, ey - Math.max(16, 1.4 * z) - 6, col);
+    }
+    no.forEach((txt, i) => tag(txt, X(pv.x), Y(pv.y) + 16 + i * 18, '#e8705a'));
+    if (pv.face) {      // the facing being dragged out
+      const to = app.faceDrag ? app.faceDrag.to : pv.face, x0 = X(pv.x), y0 = Y(pv.y), x1 = X(to[0]), y1 = Y(to[1]), a = Math.atan2(y1 - y0, x1 - x0);
+      ctx.globalAlpha = 0.95; ctx.strokeStyle = '#ffffff'; ctx.lineWidth = 2; ctx.beginPath(); ctx.moveTo(x0, y0); ctx.lineTo(x1, y1);
+      ctx.moveTo(x1, y1); ctx.lineTo(x1 - 11 * Math.cos(a - 0.45), y1 - 11 * Math.sin(a - 0.45)); ctx.moveTo(x1, y1); ctx.lineTo(x1 - 11 * Math.cos(a + 0.45), y1 - 11 * Math.sin(a + 0.45)); ctx.stroke();
+    }
+    ctx.globalAlpha = 1;
   }
 
   // a selected unit's order: the way it is going, what it fires on, what it faces

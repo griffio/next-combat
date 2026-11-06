@@ -43,6 +43,11 @@ key). Without the server, or with the Recruit commander, the game plays against 
   crawl, prone all the way, hard to see and to hit, no firing), Rush, Defend, Ambush, Fire, Smoke. Right-click is Move, or
   Fire on an enemy. Keys: M N R D A F H S, G artillery, V B I formation, Space pause, 1 2 3 speed,
   Tab next unit, C relief, L sight ruler.
+- Before an order is given the map shows what it would do: each unit's route, a ring where each man would stand
+  (or the outline of the building they would man), the way they would face and about how long it would take; or,
+  for a unit that would refuse, why. It shows while an order is armed and the mouse is over the map, and while the
+  order menu is up (the order under the mouse, otherwise Move). With Defend or Ambush armed, press on the place and
+  drag to choose the way they face.
 - Formations (the Arrow, Abreast and File buttons, or V, B, I): how the men of the selected teams stand to one
   another, on the move and halted in the open. Arrow is the default: one man at the point, the others back on either
   side. Abreast puts every weapon to the front and is the widest (18 m for seven men): the one for a firing line

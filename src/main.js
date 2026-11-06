@@ -15,6 +15,7 @@ import { viewshed } from './ui/viewshed.js';
 
 const Q = new URLSearchParams(location.search);
 const $ = (id) => document.getElementById(id);
+const PREVIEWED = new Set(['move', 'sneak', 'rush', 'defend', 'ambush']);      // orders whose route and places are shown before they are given
 const FORM_KEYS = { KeyV: 'wedge', KeyB: 'line', KeyI: 'file' };      // V an arrowhead, B abreast, I a file
 const ORDER_KEYS = { KeyM: 'move', KeyN: 'sneak', KeyR: 'rush', KeyD: 'defend', KeyA: 'ambush', KeyF: 'fire', KeyH: 'hold', KeyS: 'smoke', KeyG: 'arty' };
 // an intercepted transmission arrives late and with words missing
@@ -123,7 +124,7 @@ class App {
     if (kind === 'smoke' && !this.smokers().length) { this.hud.feed('No smoke in the selection (rifle teams carry grenades, the mortar has rounds)', 'warn'); this.ui('deny'); return; }
     if (kind === 'arty' && this.game.sides[this.side].arty.left <= 0) return;
     this.armed = this.armed === kind ? null : kind;
-    this.hud.hint(this.armed === 'arty' ? 'Tap the map to call the fire mission: first shell in 25 s, on target if one of your units can see the place, wide if not' : this.armed === 'smoke' ? 'Tap where the smoke should go (a rifle team throws it up to 35 m)' : this.armed ? `Tap the map: ${this.armed}` : '');
+    this.hud.hint(this.armed === 'arty' ? 'Tap the map to call the fire mission: first shell in 25 s, on target if one of your units can see the place, wide if not' : this.armed === 'smoke' ? 'Tap where the smoke should go (a rifle team throws it up to 35 m)' : this.armed === 'defend' || this.armed === 'ambush' ? `Tap the map to ${this.armed} there, or press and drag to choose the way they face` : this.armed ? `Tap the map: ${this.armed}` : '');
     this.hud.update();
   }
   // the selected teams take a formation: arrow (wedge), abreast (line) or single file. They keep their orders.
@@ -136,11 +137,13 @@ class App {
   }
   // Several units sent to one place stand to one another in the formation their teams are in: an arrowhead, abreast
   // or in file, facing the way they are going. Each unit takes the nearest place still free, so they do not cross.
-  groupPlaces(us, wx, wy) {
+  // face: a point they are to face (a Defend with its facing dragged out): then they stand to one another facing it.
+  groupPlaces(us, wx, wy, face = null) {
     if (us.length < 2) return us.map(() => [wx, wy]);
     const lead = us.find(u => u.kind !== 'tank'), form = lead ? lead.form : 'wedge', gap = RULES.form.unitGap[form], slots = formSlots(form, us.length);
     const cx = us.reduce((s, u) => s + u.x, 0) / us.length, cy = us.reduce((s, u) => s + u.y, 0) / us.length;
-    const far = dist(cx, cy, wx, wy) > 5, ca = far ? (wx - cx) / dist(cx, cy, wx, wy) : 0, sa = far ? (wy - cy) / dist(cx, cy, wx, wy) : -1;
+    const fx = face ? face[0] : wx, fy = face ? face[1] : wy, ox = face ? wx : cx, oy = face ? wy : cy;      // the way they face: the point given, or the way they are going
+    const far = dist(ox, oy, fx, fy) > 5, ca = far ? (fx - ox) / dist(ox, oy, fx, fy) : 0, sa = far ? (fy - oy) / dist(ox, oy, fx, fy) : -1;
     const W = g => clamp(g, 6, this.game.map.w - 6), free = new Set(us), out = new Map();
     for (const s of slots) {
       const px = W(wx + (s[0] * ca - s[1] * sa) * gap), py = W(wy + (s[0] * sa + s[1] * ca) * gap);
@@ -149,16 +152,45 @@ class App {
     }
     return us.map(u => out.get(u));
   }
-  issue(kind, wx, wy, foe) {
+  // ---- the order being considered: where the selected units would go and how they would stand, before it is given.
+  // The place is the pointer while an order is armed, the tapped place while the order menu is up (the order the
+  // mouse is over, or Move), and the place pressed while a Defend's facing is being dragged out. this.preview:
+  // { kind, x, y, face, items: [{ u, ...Game.plan() }] }, drawn by the overlay; null when there is nothing to show.
+  updatePreview() {
+    const g = this.game; let kind = null, at = null, face = null;
+    if (this.screen === 'battle' && !g.over && this.selected.size) {
+      if (this.faceDrag) { kind = this.armed; at = this.faceDrag.at; face = this.faceTo(this.faceDrag); }
+      else if (this.hud.radialOpen && this.radialAt) { kind = this.radialKind || 'move'; at = this.radialAt; }
+      else if (this.cursor && PREVIEWED.has(this.armed)) { kind = this.armed; at = this.s2w(this.cursor.x, this.cursor.y); }
+    }
+    if (!kind || !PREVIEWED.has(kind) || at[0] < 0 || at[1] < 0 || at[0] > g.map.w || at[1] > g.map.h) { this.preview = null; return; }
+    const us = [...this.selected].map(uid => g.units[uid]).filter(u => u.alive);
+    if (!us.length) { this.preview = null; return; }
+    const key = [kind, Math.round(at[0] / 2), Math.round(at[1] / 2), face ? Math.round(face[0] / 3) + ',' + Math.round(face[1] / 3) : '', Math.floor(g.t * 2), us.map(u => u.uid + u.form + u.state).join(',')].join('|');
+    const now = performance.now();
+    if (this.preview && (this.preview.key === key || now - this.preview.made < 90)) return;      // a path search for each unit: not on every frame
+    const places = this.groupPlaces(us, at[0], at[1], face), type = kind === 'ambush' ? 'defend' : kind;
+    this.preview = { key, made: now, kind, x: at[0], y: at[1], face,
+      items: us.map((u, i) => ({ u, ...g.plan(this.side, u.id, { type, x: places[i][0], y: places[i][1], fx: face ? face[0] : null, fy: face ? face[1] : null }) })) };
+  }
+  // A facing dragged out from a place is a direction, not a spot: the point to face is put far off that way, so
+  // that several units told to face it stand side by side and look the same way. Null for a drag too short to mean one.
+  faceTo(f) {
+    const d = dist(f.at[0], f.at[1], f.to[0], f.to[1]);
+    return d > 3 ? [f.at[0] + (f.to[0] - f.at[0]) / d * 400, f.at[1] + (f.to[1] - f.at[1]) / d * 400] : null;
+  }
+  // face: [x, y] for a Defend or an Ambush to face, or null to face where the enemy is expected
+  issue(kind, wx, wy, foe, face = null) {
     const g = this.game, us = [...this.selected].map(uid => g.units[uid]).filter(u => u.alive);
     let deny = false;
     if (kind === 'smoke') {      // thrown on top of whatever the team is doing
       for (const u of this.smokers()) { const r = g.throwSmoke(this.side, u.id, wx, wy); if (!r.ok) { deny = true; this.hud.feed(`${u.id}: ${r.why}`, 'warn'); } }
       this.armed = null; this.hud.hint(''); this.ui(deny ? 'deny' : 'order'); this.hud.update(); return;
     }
-    const places = kind === 'hold' || kind === 'fire' ? null : this.groupPlaces(us, wx, wy);
+    const places = kind === 'hold' || kind === 'fire' ? null : this.groupPlaces(us, wx, wy, face);
     us.forEach((u, i) => {
-      const o = kind === 'hold' ? { type: 'hold' } : kind === 'fire' ? { type: 'fire', x: foe ? foe.x : wx, y: foe ? foe.y : wy } : { type: kind === 'ambush' ? 'defend' : kind, x: places[i][0], y: places[i][1], ambush: kind === 'ambush' };
+      const o = kind === 'hold' ? { type: 'hold' } : kind === 'fire' ? { type: 'fire', x: foe ? foe.x : wx, y: foe ? foe.y : wy }
+        : { type: kind === 'ambush' ? 'defend' : kind, x: places[i][0], y: places[i][1], ambush: kind === 'ambush', ...(face && (kind === 'defend' || kind === 'ambush') ? { fx: face[0], fy: face[1] } : {}) };
       const r = g.order(this.side, u.id, o);
       if (!r.ok) { deny = true; this.hud.feed(`${u.id}: ${r.why}`, 'warn'); }
     });
@@ -200,6 +232,7 @@ class App {
     const foe = this.pick(wx, wy, 1 - this.side);
     if (this.armed) return this.issue(this.armed, wx, wy, foe);
     const smoke = this.smokers().length ? ['smoke'] : [];
+    this.radialAt = foe ? null : [wx, wy]; this.radialKind = null;      // the order menu's place, for the preview
     this.hud.openRadial(sx, sy, foe ? ['fire', 'move', ...smoke] : ['move', 'sneak', 'rush', 'defend', 'ambush', 'fire', ...smoke], (k) => this.issue(k, wx, wy, foe));
   }
   context(sx, sy) {      // right-click: the obvious order, at once
@@ -236,13 +269,24 @@ class App {
         this.cam.zoom = clamp(pinch.zoom * Math.hypot(a.x - b.x, a.y - b.y) / Math.max(10, pinch.d), this.minZoom(), 30);
         this.cam.x = pinch.w[0] - (cx - this.viewW / 2) / this.cam.zoom; this.cam.y = pinch.w[1] - (cy - this.viewH / 2) / this.cam.zoom; this.fly = null; return;
       }
-      if (gesture === 'pending' && Math.hypot(e.clientX - down.x, e.clientY - down.y) > 8) { clearTimeout(lp); gesture = this.losTool && down.type !== 'mouse' && this.selected.size === 1 ? 'ruler' : 'pan'; }
+      if (gesture === 'pending' && Math.hypot(e.clientX - down.x, e.clientY - down.y) > 8) {
+        clearTimeout(lp);
+        // with Defend or Ambush armed a drag is not a pan: the press is the place, the drag the way to face
+        if ((this.armed === 'defend' || this.armed === 'ambush') && this.selected.size && down.button !== 2) { gesture = 'face'; this.faceDrag = { at: this.s2w(down.x, down.y), to: this.s2w(e.clientX, e.clientY) }; }
+        else gesture = this.losTool && down.type !== 'mouse' && this.selected.size === 1 ? 'ruler' : 'pan';
+      }
+      if (gesture === 'face' && this.faceDrag) this.faceDrag.to = this.s2w(e.clientX, e.clientY);
       if (gesture === 'pan') { this.cam.x -= dx / this.cam.zoom; this.cam.y -= dy / this.cam.zoom; this.fly = null; }
     });
     const up = (e) => {
       const p = P.get(e.pointerId); P.delete(e.pointerId); clearTimeout(lp);
       if (!p) return;
       if (gesture === 'pinch') { if (!P.size) gesture = 'none'; return; }
+      if (gesture === 'face') {
+        const f = this.faceDrag; this.faceDrag = null; gesture = 'none';
+        if (f && e.type === 'pointerup' && this.armed) this.issue(this.armed, f.at[0], f.at[1], null, this.faceTo(f));
+        return;
+      }
       if (gesture === 'pending' && e.type === 'pointerup') { if (down.type === 'mouse' && down.button === 2) this.context(e.clientX, e.clientY); else this.tap(e.clientX, e.clientY, down.add); }
       gesture = 'none';
     };
@@ -343,7 +387,7 @@ class App {
     this.updateVis();
     this.gfx.frame({ cam: { x: this.cam.x, y: this.cam.y, zoom: this.cam.zoom * this.scale }, px: this.scale, k: this.k, side: this.side, selected: this.selected, dt: running ? dtReal * speed : 0,
       time: this.time, reveal: this.reveal || !battle || !!g.over, contours: this.contours, vis: this.vis });
-    if (battle) { this.overlay.draw(this); if ((this.hudT += dtReal) > 0.25) { this.hudT = 0; this.hud.update(); } }
+    if (battle) { this.updatePreview(); this.overlay.draw(this); if ((this.hudT += dtReal) > 0.25) { this.hudT = 0; this.hud.update(); } }
     if (this.sound) this.sound.frame({ cam: this.cam, game: g, dt: dtReal, paused: !running, speed, viewW: this.viewW, viewH: this.viewH });
     this.adapt(dtReal);
     if (this.gfx.lost && !this.lostShown) { this.lostShown = true; this.hud.fatal('The graphics device was lost. Reload the page to carry on.'); }
