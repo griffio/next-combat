@@ -122,6 +122,11 @@ fn matSample(i: i32, w: f32) {
   ACC_C += mix(mean, mix(a, b, k), fade) * w;
   ACC_N += (mix(na, nb, k) * 2.0 - 1.0) * w * fade;
 }
+// How strongly the lie of the land shows in the ground itself (the Relief button adds the contour lines on top).
+const RELIEF = 9.0;          // slope exaggeration in the sun-facing shading (it was 3: the hills barely showed)
+const RELIEF_CREST = 0.07;   // lightening per metre above, darkening per metre below, the mean height round about
+const RELIEF_LOW = 2.0;      // heights (m) between which the tint runs from low, lush ground to high, dry ground
+const RELIEF_HIGH = 17.0;
 // 1 on a contour line of the given interval (m), about wpx pixels wide; hw = height change per pixel
 fn contour(h: f32, iv: f32, hw: f32, wpx: f32) -> f32 {
   return 1.0 - smoothstep(wpx * 0.5, wpx * 0.5 + 1.0, abs(fract(h / iv + 0.5) - 0.5) * iv / hw);
@@ -203,10 +208,19 @@ fn contour(h: f32, iv: f32, hw: f32, wpx: f32) -> f32 {
   let tn = ACC_N;
   // ambient occlusion from local relief: hollows and craters darken, crests catch light
   let ao = clamp(1.0 + (h - hMean) * 0.5, 0.6, 1.08);
-  // relief: terrain gradient (exaggerated so a metre of rise reads from above) + material micro-normals
+  // the lie of the land over about 60 m: gullies and the feet of slopes darker, crests and spurs lighter
+  let hBroad = textureSampleLevel(terr, samp, uv0, max(LOD + 1.0, 5.0)).x;
+  let crest = clamp((h - hBroad) * RELIEF_CREST, -0.2, 0.14);
+  // height tint: high ground drier and lighter, low ground lusher and darker
+  land *= mix(vec3f(0.9, 0.96, 0.93), vec3f(1.1, 1.06, 0.93), smoothstep(RELIEF_LOW, RELIEF_HIGH, h));
+  // relief shading: how far the ground tilts toward or away from the sun, strongly exaggerated (these hills rise a
+  // few metres in a hundred) and softly limited so a crater's steep sides go neither black nor white; the
+  // material's micro-normals ride on top
   let sun = normalize(u.sun.xyz);
-  let nrm = normalize(vec3f(-grad.x * 3.0 + tn.x * 0.5, -grad.y * 3.0 - tn.y * 0.5, 1.0));
-  let shade = clamp(dot(nrm, sun) / sun.z * 0.94, 0.34, 1.34) * ao;
+  let tilt = -dot(grad, sun.xy) / sun.z * RELIEF;
+  let relief = tilt / (1.0 + 0.55 * abs(tilt));
+  let micro = dot(normalize(vec3f(tn.x * 0.5, -tn.y * 0.5, 1.0)), sun) / sun.z;
+  let shade = clamp(micro * 0.94 * (1.0 + 0.62 * relief) * (1.0 + crest), 0.3, 1.5) * ao;
   var col = land * shade;
 
   // decals (craters, scorches, tracks): stored premultiplied; dark ones carry the scorched-ground texture
