@@ -46,6 +46,11 @@
       <button data-order="fire" title="Fire on a place or an enemy (F)">Fire</button>
       <button data-order="smoke" title="A rifle team throws a smoke grenade toward a place, up to 35 m (S)">Smoke</button>
       <button data-order="hold" title="Stop (H)">Hold</button>
+      <div id="forms" role="group" aria-label="Formation">
+        <button data-form="wedge" title="Arrow: the leader at the point, the others back on either side. Good all round (V)"><svg viewBox="0 0 24 24" aria-hidden="true"><circle cx="12" cy="5" r="2.3"/><circle cx="7.5" cy="11" r="2.3"/><circle cx="16.5" cy="11" r="2.3"/><circle cx="3" cy="17" r="2.3"/><circle cx="21" cy="17" r="2.3"/></svg>Arrow</button>
+        <button data-form="line" title="Abreast: side by side facing the enemy, every weapon to the front (B)"><svg viewBox="0 0 24 24" aria-hidden="true"><circle cx="3" cy="12" r="2.3"/><circle cx="7.5" cy="12" r="2.3"/><circle cx="12" cy="12" r="2.3"/><circle cx="16.5" cy="12" r="2.3"/><circle cx="21" cy="12" r="2.3"/></svg>Abreast</button>
+        <button data-form="file" title="Single file: one behind another, every man on the leader's route (I)"><svg viewBox="0 0 24 24" aria-hidden="true"><circle cx="12" cy="3" r="2.3"/><circle cx="12" cy="7.5" r="2.3"/><circle cx="12" cy="12" r="2.3"/><circle cx="12" cy="16.5" r="2.3"/><circle cx="12" cy="21" r="2.3"/></svg>File</button>
+      </div>
       <button id="btn-arty" title="Call a fire mission on a point (G)">Artillery <b id="arty-n">0</b></button>
     </div>
   </div>
@@ -69,7 +74,7 @@
       <div class="col">
         <h2>Enemy commander</h2>
         <div class="choice" id="pick-tier">
-          <button data-tier="recruit"><b>Recruit</b><span>Scripted, no model. Works offline.</span></button>
+          <button data-tier="recruit"><b>Recruit</b><span>Scripted: no model in command. Works offline.</span></button>
           <button data-tier="regular" class="on"><b>Regular</b><span>Claude Haiku 5.5. Thinks about 3 s; a few cents a battle.</span></button>
           <button data-tier="veteran"><b>Veteran</b><span>Claude Sonnet 5.5. About 4 s; about 30 cents a battle.</span></button>
           <button data-tier="elite"><b>Elite</b><span>Claude Opus 5.5. About 11 s; about $1.50 a battle.</span></button>
@@ -99,6 +104,8 @@
     <h1 id="db-title">Debrief</h1>
     <p class="sub" id="db-sub"></p>
     <div id="db-stats"></div>
+    <h2>Your casualties</h2>
+    <div id="db-roll"></div>
     <h2>What the enemy commander was thinking</h2>
     <div id="db-timeline"></div>
     <div class="actions"><button id="again" class="primary">Fight again</button></div>

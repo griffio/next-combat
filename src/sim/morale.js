@@ -49,7 +49,7 @@ export function stepMorale(g, dt) {
     if (u.state !== prev) {
       g.ev({ type: 'state', side: u.side, id: u.id, state: u.state, was: prev, x: u.x, y: u.y });
       // said once per spell: a team under fire flickers in and out of pinned
-      if ((u.state === 'pinned' || u.state === 'broken' || prev === 'broken') && !(u.saidState === u.state && g.t - u.saidT < 30)) { u.saidState = u.state; u.saidT = g.t; g.say(u.side, 'state', `${u.id} is ${u.state}`, u.x, u.y); }
+      if ((u.state === 'pinned' || u.state === 'broken' || prev === 'broken') && !(u.saidState === u.state && g.t - u.saidT < 30)) { u.saidState = u.state; u.saidT = g.t; g.say(u.side, 'state', `${u.label} (${g.leaderName(u)}) is ${u.state}`, u.x, u.y); }
     }
     if (u.mstate === 'broken') flee(g, u);
   }

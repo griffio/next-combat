@@ -30,21 +30,23 @@ export const W = {
 
 // The units a force is built from. men: each man's weapon, the first is the leader; eyeQ: how well it spots;
 // cost: points in the force builder; max: how many a force may have; letter: its ids are this and a number (R1, C2).
+// label: what messages call it, with its number (Rifle Sq 1); ranks: each man's rank, the first the unit's leader
+// (the leader of a side's first squad is its captain; a tank has only its commander).
 // The rest are what sets a kind apart: frags / smokes: grenades the team carries; rockets; he / smk: mortar rounds;
 // speed: how much faster than the others it moves; suppTaken: the share of suppression it takes (and it sheds it
 // faster by the same token); moraleLoss: the share of every morale loss it takes.
 export const UNITS = {
-  rifle:    { name: 'Rifle squad', short: 'Rifle', letter: 'R', men: ['rifle', 'rifle', 'rifle', 'rifle', 'rifle', 'rifle', 'rifle'], eyeQ: 1, frags: 8, smokes: 3, cost: 100, max: 8,
+  rifle:    { name: 'Rifle squad', short: 'Rifle', letter: 'R', label: 'Rifle Sq', ranks: ['Sgt', 'Cpl', 'Pvt', 'Pvt', 'Pvt', 'Pvt', 'Pvt'], men: ['rifle', 'rifle', 'rifle', 'rifle', 'rifle', 'rifle', 'rifle'], eyeQ: 1, frags: 8, smokes: 3, cost: 100, max: 8,
     desc: 'Seven men with assault rifles, frag and smoke grenades. Holds buildings, takes flags.' },
-  commando: { name: 'Commandos', short: 'Commando', letter: 'C', men: ['lmg', 'lmg', 'lmg', 'lmg'], eyeQ: 1.2, frags: 8, smokes: 2, cost: 150, max: 4, speed: 1.3, suppTaken: 0.6, moraleLoss: 0.6,
+  commando: { name: 'Commandos', short: 'Commando', letter: 'C', label: 'Commando', ranks: ['Lt', 'Sgt', 'Cpl', 'Cpl'], men: ['lmg', 'lmg', 'lmg', 'lmg'], eyeQ: 1.2, frags: 8, smokes: 2, cost: 150, max: 4, speed: 1.3, suppTaken: 0.6, moraleLoss: 0.6,
     desc: 'Four special-operations men with machine guns and grenades. A third faster, steadier, hard to pin down.' },
-  sniper:   { name: 'Snipers', short: 'Sniper', letter: 'S', men: ['sniper', 'sniper'], eyeQ: 1.5, cost: 70, max: 3,
+  sniper:   { name: 'Snipers', short: 'Sniper', letter: 'S', label: 'Sniper', ranks: ['Sgt', 'Cpl'], men: ['sniper', 'sniper'], eyeQ: 1.5, cost: 70, max: 3,
     desc: 'Two marksmen: accurate to 500 m, slow to fire, the best eyes on the field. A hit pins a team.' },
-  rocket:   { name: 'Rocket team', short: 'Rocket', letter: 'K', men: ['rocket', 'rifle'], eyeQ: 1, rockets: 6, cost: 70, max: 4,
+  rocket:   { name: 'Rocket team', short: 'Rocket', letter: 'K', label: 'Rocket', ranks: ['Cpl', 'Pvt'], men: ['rocket', 'rifle'], eyeQ: 1, rockets: 6, cost: 70, max: 4,
     desc: 'A launcher and its loader, six rockets: kills the tank from the side or rear, breaches buildings. Alone, the man left fires half as fast.' },
-  mortar:   { name: 'Mortar team', short: 'Mortar', letter: 'M', men: ['rifle', 'rifle'], eyeQ: 1, he: 18, smk: 6, cost: 110, max: 2,
+  mortar:   { name: 'Mortar team', short: 'Mortar', letter: 'M', label: 'Mortar', ranks: ['Cpl', 'Pvt'], men: ['rifle', 'rifle'], eyeQ: 1, he: 18, smk: 6, cost: 110, max: 2,
     desc: 'Indirect fire to 650 m, 18 HE and 6 smoke rounds. Accurate once someone can watch its rounds land.' },
-  tank:     { name: 'Tank', short: 'Tank', letter: 'T', men: [], eyeQ: 0.55, cost: 250, max: 1,
+  tank:     { name: 'Tank', short: 'Tank', letter: 'T', label: 'Tank', ranks: ['Lt'], men: [], eyeQ: 0.55, cost: 250, max: 1,
     desc: 'Cannon and machine gun. Front armour stops rockets; it sees poorly close in. One to a side.' },
 };
 export const KINDS = Object.keys(UNITS);
@@ -76,6 +78,27 @@ export function checkForce(f, role) {
 }
 // the units of a force with their ids, in the order they take the field: [[id, kind], ...]
 export const forceUnits = (f) => KINDS.flatMap(k => Array.from({ length: f[k] || 0 }, (_, i) => [UNITS[k].letter + (i + 1), k]));
+// Formations: how the men of a team stand to one another, moving and halted, and (on the page) how several units
+// sent to one place stand to one another. A shape gives man i his place as [ahead, to the right] in spacings from
+// the first place. formSlots() gives the places of n men about the middle of the formation, which is where the
+// unit is: a team turning, stopping or told again to stand where it stands does not creep. On the move the places
+// are laid along the route (game.js), so a file follows its route round a corner. The spacing between men is
+// RULES.form.gap. Each man takes the nearest place free, so the first place is not always the leader's.
+//   wedge: an arrowhead, one man at the point, the others back and out, right and left in turn. The default.
+//   line:  abreast: every weapon bears to the front, and it is the widest.
+//   file:  single file: every man on the route, and little fire to the front.
+export const FORMS = ['wedge', 'line', 'file'];
+const RANK = (i) => Math.ceil(i / 2), WING = (i) => (i % 2 ? 1 : -1);
+const SHAPE = { wedge: (i) => [-RANK(i), WING(i) * RANK(i)], line: (i) => [0, WING(i) * RANK(i)], file: (i) => [-i, 0] };
+const SLOTS = {};
+export function formSlots(form, n) {
+  const key = form + n;
+  if (SLOTS[key]) return SLOTS[key];
+  const raw = Array.from({ length: n }, (_, i) => (SHAPE[form] || SHAPE.wedge)(i));
+  const ma = raw.reduce((s, p) => s + p[0], 0) / (n || 1), mb = raw.reduce((s, p) => s + p[1], 0) / (n || 1);
+  return SLOTS[key] = raw.map(([a, b]) => [a - ma, b - mb]);
+}
+
 // armor: front, side, rear (mm). A rocket (pen 120 +/- 20%) rarely beats the front and always the side and rear.
 export const TANK = { len: 7, wid: 3.4, height: 2.5, road: 7, cross: 4.5, accel: 1.4, turn: 0.6, turret: 0.8, hp: 300, armor: [110, 45, 25], sight: 600 };
 
@@ -136,6 +159,10 @@ export const RULES = {
     warn: 1.2, duck: 22, smokeR: 13, smokeLife: 75 },      // flight: seconds = [0] + range / [1]; duck: men this near the whistle go flat
   ambushRange: 60,          // an ambushing team holds its fire until an enemy is this close, or it is fired on
   coverRoute: 5,            // how strongly a cautious attacker's route keeps out of sight of the flags (0: shortest way)
+  // formations (FORMS above). gap: metres between men; reach: how far from his place in the formation a halted man
+  // will go for better cover;
+  // unitGap: metres between units when several are sent to one place in formation (the page)
+  form: { gap: { wedge: 2.6, line: 3, file: 3 }, reach: 4, unitGap: { wedge: 16, line: 20, file: 22 } },
   breakShare: 0.66,         // a side gives up when this share of its units is broken or gone (two thirds: the mortar team sits in the rear and outlives the rest)
   building: { cover: [0.35, 0.55], spot: 0.12, spotFiring: 0.6, ignore: 3.2 },   // exposure intact / damaged; how hard a garrison is to see
 };

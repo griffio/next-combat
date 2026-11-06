@@ -1,5 +1,5 @@
-// Dev server: the game as static files plus POST /commander (the LLM commander, server/commander.js), with the
-// keys read from .env and never sent to the browser.
+// Dev server: the game as static files plus POST /commander (the LLM commander) and POST /names (the men's names),
+// both in server/commander.js, with the keys read from .env and never sent to the browser.
 //   node serve.mjs            http://localhost:8080
 //   node serve.mjs --https    https://<lan address>:8443 with a self-signed certificate: an iPad only gets WebGPU
 //                             over HTTPS, so this is how the game is opened on one over the LAN
@@ -30,13 +30,14 @@ export function loadEnv(file = path.join(root, '.env')) {
 }
 const env = { ...loadEnv(), GATEWAY: process.env.GATEWAY || 'pixel-ops' };
 
-async function commander(req, res) {
+// handler: which of server/commander.js's exports answers the request
+async function commander(req, res, handler = 'handleCommander') {
   let mod;
   try { mod = await import('./server/commander.js'); } catch (e) { res.writeHead(503, { 'Content-Type': 'application/json' }); return res.end(JSON.stringify({ error: 'commander not available: ' + String(e.message).slice(0, 120) })); }
   const chunks = []; let size = 0;
   for await (const c of req) { size += c.length; if (size > 64 * 1024) { res.writeHead(413); return res.end(); } chunks.push(c); }
   const request = new Request('http://local' + req.url, { method: req.method, headers: { 'content-type': req.headers['content-type'] || 'application/json' }, body: req.method === 'POST' ? Buffer.concat(chunks) : undefined });
-  const out = await mod.handleCommander(request, env);
+  const out = await mod[handler](request, env);
   res.writeHead(out.status, Object.fromEntries(out.headers));
   res.end(Buffer.from(await out.arrayBuffer()));
 }
@@ -44,7 +45,7 @@ async function commander(req, res) {
 function handler(req, res) {
   let p;
   try { p = decodeURIComponent(new URL(req.url, 'http://x').pathname); } catch { res.writeHead(400); return res.end(); }
-  if (p === '/commander') return commander(req, res).catch((e) => { if (!res.headersSent) res.writeHead(500, { 'Content-Type': 'application/json' }); res.end(JSON.stringify({ error: String(e.message).slice(0, 160) })); });
+  if (p === '/commander' || p === '/names') return commander(req, res, p === '/names' ? 'handleNames' : 'handleCommander').catch((e) => { if (!res.headersSent) res.writeHead(500, { 'Content-Type': 'application/json' }); res.end(JSON.stringify({ error: String(e.message).slice(0, 160) })); });
   if (p.includes('\0')) { res.writeHead(400); return res.end(); }      // fs throws on a NUL in a path, which would take the server down
   if (p.endsWith('/')) p += 'index.html';
   const parts = p.split('/').filter(Boolean);

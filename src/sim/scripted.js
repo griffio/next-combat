@@ -37,6 +37,8 @@ export class ScriptedCommander {
     this.checkFire();
     if (this.role === 'attack') this.attack(); else this.defend();
   }
+  // the formation a team should be in for what it is doing (it keeps its order)
+  form(u, f) { if (u && u.form !== f) this.g.setFormation(this.side, u.id, f); }
   // a mortar stops shelling a place our own men have since walked into
   checkFire() {
     const g = this.g;
@@ -130,6 +132,10 @@ export class ScriptedCommander {
     if (free.length >= 3) { const i = Math.max(0, free.findIndex(u => u.id === this.baseId)), j = free[i].id === this.baseId ? i : Math.max(0, free.findIndex(u => u.kind === 'rifle')); base = free.splice(j, 1)[0]; this.baseId = base.id; }
     const assault = free;
     this.of('sniper').forEach((u, i) => this.give(u.id, 'defend', over.x - 10 - i * 16, over.y + 4 + (i % 2) * 8, at));
+    // formations: the base of fire abreast on its overlook, so every rifle bears; the assault in file up its covered
+    // route to the forming-up place, then in a wedge to go in
+    if (base) this.form(base, dist(base.x, base.y, over.x, over.y) < 45 ? 'line' : 'file');
+    for (const u of assault) this.form(u, this.phase === 'stage' && dist(u.x, u.y, stage.x, stage.y) > 60 ? 'file' : 'wedge');
     if (base) {
       if (dist(base.x, base.y, over.x, over.y) < 30 && !base.moving && this.phase !== 'stage') { const d = f.def[this.shellI % f.def.length]; this.give(base.id, 'fire', d[0], d[1]); }
       else this.give(base.id, 'defend', over.x, over.y, at);

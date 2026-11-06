@@ -1,6 +1,6 @@
 // The DOM around the map: clock, flag chips, the enemy HQ line, unit cards, the order bar, the message feed, the
 // signals-intercept feed, the radial order menu, the lobby and the debrief.
-import { RULES, UNITS, KINDS, BUDGET, MAX_UNITS, DEFAULT_FORCE, forceCost, forceSize, checkForce, OK, TANK } from '../sim/data.js';
+import { RULES, UNITS, KINDS, BUDGET, MAX_UNITS, DEFAULT_FORCE, forceCost, forceSize, checkForce, OK, DEAD, TANK } from '../sim/data.js';
 
 const $ = (id) => document.getElementById(id);
 const esc = (s) => String(s).replace(/[&<>"]/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;' }[c]));
@@ -9,18 +9,21 @@ export const TIER_NAMES = { recruit: 'Recruit (scripted)', regular: 'Regular · 
 const RADIAL = { move: 'Move', sneak: 'Sneak', rush: 'Rush', defend: 'Defend', ambush: 'Ambush', fire: 'Fire', smoke: 'Smoke' };
 
 const forceText = (f) => KINDS.filter(k => f[k]).map(k => `${f[k]} ${UNITS[k].short.toLowerCase()}`).join(', ');
+export const FORM_NAME = { wedge: 'arrow', line: 'abreast', file: 'single file' };
+const FORM_MARK = { wedge: '∴', line: '⋯', file: '⋮' };      // on a unit's card: dots in the shape
 export class Hud {
   constructor(app) {
     this.app = app; this.cards = new Map(); this.logI = 0; this.cardKey = '';
     for (const b of $('speed').querySelectorAll('button')) b.onclick = () => app.setSpeed(+b.dataset.speed);
     for (const b of $('orders').querySelectorAll('button[data-order]')) b.onclick = () => app.arm(b.dataset.order);
     $('btn-arty').onclick = () => app.arm('arty');
+    for (const b of $('forms').querySelectorAll('button')) b.onclick = () => app.setForm(b.dataset.form);
     $('btn-contours').onclick = () => app.toggle('contours');
     $('btn-los').onclick = () => app.toggle('losTool');
     $('btn-sound').onclick = () => app.toggle('muted');
     $('btn-quit').onclick = () => app.quit();
     for (const id of ['pick-role', 'pick-tier']) for (const b of $(id).querySelectorAll('button')) b.onclick = () => { for (const o of $(id).querySelectorAll('button')) o.classList.toggle('on', o === b); if (id === 'pick-role') this.drawForce(); };
-    $('start').onclick = () => { const role = this.role(); if (checkForce(this.forces[role], role) === null) app.start({ role, tier: $('pick-tier').querySelector('.on').dataset.tier, force: { ...this.forces[role] } }); };
+    $('start').onclick = () => { const role = this.role(); if (checkForce(this.forces[role], role) === null) app.begin({ role, tier: $('pick-tier').querySelector('.on').dataset.tier, force: { ...this.forces[role] } }); };
     this.initForce();
     $('again').onclick = () => app.toLobby();
     // a flag's chip takes the view to that flag
@@ -46,6 +49,8 @@ export class Hud {
     $('force-reset').onclick = () => { const r = this.role(); this.forces[r] = tidy(DEFAULT_FORCE[r]); this.saveForce(); this.drawForce(); this.app.ui('select'); };
     this.drawForce();
   }
+  // the battle is waiting for its roster of names
+  starting(on) { $('start').textContent = on ? 'Calling the roll…' : 'Start the battle'; if (on) $('start').disabled = true; else this.drawForce(); }
   saveForce() { const r = this.role(); try { localStorage.setItem('nc.force.' + r, JSON.stringify(this.forces[r])); } catch { /* no storage: the force lasts the visit */ } }
   drawForce() {
     const role = this.role(), f = this.forces[role], cost = forceCost(f), n = forceSize(f), left = BUDGET[role] - cost, why = checkForce(f, role);
@@ -77,11 +82,11 @@ export class Hud {
     for (const u of g.units) {
       if (u.side !== this.app.side) continue;
       const el = document.createElement('div'); el.className = 'card';
-      el.innerHTML = `<div class="top"><span class="id">${u.id}</span><span class="kind">${esc(UNITS[u.kind].short)}</span></div><div class="men"></div><div class="bar"><i></i></div><div class="bar supp"><i></i></div><div class="st"></div>`;
+      el.innerHTML = `<div class="top"><span class="id">${u.id}</span><span class="form"></span><span class="kind">${esc(UNITS[u.kind].short)}</span></div><div class="men"></div><div class="bar"><i></i></div><div class="bar supp"><i></i></div><div class="st"></div>`;
       let last = 0;
       el.onclick = (e) => { const now = performance.now(); this.app.select(u.uid, e.shiftKey); if (now - last < 350) this.app.centreOn(u); last = now; };
       $('cards').appendChild(el);
-      this.cards.set(u.uid, { el, men: el.querySelector('.men'), bar: el.querySelector('.bar i'), supp: el.querySelector('.supp i'), st: el.querySelector('.st'), key: '' });
+      this.cards.set(u.uid, { el, form: el.querySelector('.form'), men: el.querySelector('.men'), bar: el.querySelector('.bar i'), supp: el.querySelector('.supp i'), st: el.querySelector('.st'), key: '' });
     }
     $('cards').classList.toggle('many', this.cards.size > 9);
     $('flags').innerHTML = g.flags.map(f => `<button class="flag" data-f="${f.id}" title="Go to ${esc(f.name)}">${esc(f.name)}<i></i></button>`).join('');
@@ -100,9 +105,11 @@ export class Hud {
       const ms = u.mission, MS = { ranging: 'ranging', blind: 'unobserved', ffe: 'fire for effect' };
       const task = ms ? `${MS[ms.state]} ±${Math.round(ms.sigma)} m → ${g.nearestLandmark(ms.x, ms.y).name}` : u.kind === 'mortar' && g.t < u.readyAt && !u.path ? 'setting up' : ord;
       const st = !u.alive ? 'lost' : u.kind === 'tank' ? ord : u.state === 'steady' ? task : `${u.state} · ${task}`;
-      const key = [u.alive, app.selected.has(u.uid), men, Math.round(u.morale / 4), Math.round((u.suppAvg || 0) / 5), st, u.rockets, u.frags, u.smokes, u.he, u.smk].join('|');
+      const key = [u.alive, app.selected.has(u.uid), men, Math.round(u.morale / 4), Math.round((u.suppAvg || 0) / 5), st, u.rockets, u.frags, u.smokes, u.he, u.smk, u.form].join('|');
       if (key === c.key) continue; c.key = key;
       c.el.className = 'card' + (app.selected.has(u.uid) ? ' sel' : '') + (u.alive ? '' : ' gone');
+      c.form.textContent = u.kind === 'tank' || !u.alive ? '' : FORM_MARK[u.form]; c.form.title = FORM_NAME[u.form] || '';
+      c.el.title = u.kind === 'tank' ? `${u.label}: ${u.cmdr}` : `${u.label}\n` + u.men.map(m => `${m.rank} ${m.first} ${m.last}${m.state === OK ? '' : m.state === DEAD ? ' (killed)' : ' (wounded)'}`).join('\n');
       c.men.innerHTML = men + (u.kind === 'rocket' && u.alive ? ` <span style="color:var(--amber)">${u.rockets}⟫</span>` : '')
         + (UNITS[u.kind].frags && u.alive ? ` <span class="gren" title="frag grenades · smoke grenades">F${u.frags} S${u.smokes}</span>` : '')
         + (u.kind === 'mortar' && u.alive ? ` <span class="gren" title="HE rounds · smoke rounds">HE${u.he} S${u.smk}</span>` : '');
@@ -114,6 +121,8 @@ export class Hud {
     $('arty-n').textContent = s.left + (s.left && g.t < s.readyAt ? ` · ${Math.ceil(s.readyAt - g.t)}s` : '');
     $('btn-arty').disabled = !s.left;
     const canSmoke = app.smokers().length > 0;
+    const foot = [...app.selected].map(uid => g.units[uid]).filter(u => u.alive && u.kind !== 'tank');      // the selected teams that have a formation
+    for (const b of $('forms').querySelectorAll('button')) { b.disabled = !foot.length; b.classList.toggle('on', foot.length > 0 && foot.every(u => u.form === b.dataset.form)); }
     for (const b of $('orders').querySelectorAll('button[data-order]')) { b.classList.toggle('on', app.armed === b.dataset.order); b.disabled = !app.selected.size || (b.dataset.order === 'smoke' && !canSmoke); }
     $('btn-arty').classList.toggle('on', app.armed === 'arty');
     $('btn-contours').classList.toggle('on', app.contours); $('btn-los').classList.toggle('on', app.losTool); $('btn-sound').classList.toggle('on', !app.muted);
@@ -135,7 +144,8 @@ export class Hud {
   }
   feed(text, cls = '') { const f = $('feed'), d = document.createElement('div'); d.className = cls; d.textContent = text; f.appendChild(d); while (f.children.length > 6) f.firstChild.remove(); setTimeout(() => d.remove(), 9000); }
   intercept(text) { const f = $('intercept'), d = document.createElement('div'); d.innerHTML = `<b>INTERCEPT</b> ${esc(text)}`; f.appendChild(d); while (f.children.length > 3) f.firstChild.remove(); setTimeout(() => d.remove(), 16000); }
-  hint(text) { const h = $('hint'); h.textContent = text || ''; h.classList.toggle('show', !!text); }
+  // ms: take it down again after that long, unless something else has been put up since
+  hint(text, ms = 0) { const h = $('hint'); h.textContent = text || ''; h.classList.toggle('show', !!text); clearTimeout(this.hintT); if (text && ms) this.hintT = setTimeout(() => { if (h.textContent === text) this.hint(''); }, ms); }
 
   // the order menu at the tapped point
   openRadial(sx, sy, kinds, pick) {
@@ -160,8 +170,12 @@ export class Hud {
     $('db-stats').innerHTML = stat(`${g.held(me)} / ${g.flags.length}`, 'flags you hold') + stat(`${all(me) - men(me)} of ${all(me)}`, 'your men lost') + stat(`${all(1 - me) - men(1 - me)} of ${all(1 - me)}`, 'enemy men lost')
       + stat(g.buildings.filter(b => b.state === 2).length, 'buildings destroyed') + stat(g.units.filter(u => u.kind === 'tank' && !u.alive).map(u => g.sides[u.side].name).join(' and ') || 'none', 'tanks lost')
       + (rc ? stat(`${rc.stats.ok} / ${rc.stats.calls}`, `enemy plans received · ${Math.round((rc.stats.inTokens + rc.stats.outTokens) / 1000)}k tokens`) : '');
+    // your casualties, by name
+    const roll = (state) => g.men.filter(m => m.side === me && m.state === state).map(m => `${esc(m.rank)} ${esc(m.first)} ${esc(m.last)} <span>(${esc(m.unit.label)})</span>`);
+    const killed = roll(DEAD), hurt = g.men.filter(m => m.side === me && m.state !== OK && m.state !== DEAD).map(m => `${esc(m.rank)} ${esc(m.first)} ${esc(m.last)} <span>(${esc(m.unit.label)})</span>`);
+    $('db-roll').innerHTML = killed.length + hurt.length ? (killed.length ? `<p><b>Killed (${killed.length}).</b> ${killed.join(', ')}</p>` : '') + (hurt.length ? `<p><b>Wounded (${hurt.length}).</b> ${hurt.join(', ')}</p>` : '') : '<p>None: every man came through.</p>';
     const rows = [];
-    if (rc) for (const h of rc.history) rows.push({ t: h.t, html: `<div class="tl plan"><time>${mmss(h.t)}</time><div><div>${esc(h.intent)}</div>${h.radio ? `<div class="radio">“${esc(h.radio)}”</div>` : ''}<div class="ords">${h.results.map(r => `<span class="${r.ok ? '' : 'no'}">${esc(r.unit)} ${esc(r.order)}${r.at ? ' ' + esc(r.at) : ''}${r.ok ? '' : ' (refused: ' + esc(r.why) + ')'}</span>`).join(' · ') || 'no new orders'}</div>${h.notes ? `<div class="notes">${esc(h.notes)}</div>` : ''}</div></div>` });
+    if (rc) for (const h of rc.history) rows.push({ t: h.t, html: `<div class="tl plan"><time>${mmss(h.t)}</time><div><div>${esc(h.intent)}</div>${h.radio ? `<div class="radio">“${esc(h.radio)}”</div>` : ''}<div class="ords">${h.results.map(r => `<span class="${r.ok ? '' : 'no'}">${esc(r.unit)} ${esc(r.order)}${r.at ? ' ' + esc(r.at) : ''}${r.form ? ' in ' + esc(FORM_NAME[r.form] || r.form) : ''}${r.ok ? '' : ' (refused: ' + esc(r.why) + ')'}</span>`).join(' · ') || 'no new orders'}</div>${h.notes ? `<div class="notes">${esc(h.notes)}</div>` : ''}</div></div>` });
     for (const d of app.downLog) rows.push({ t: d.t, html: `<div class="tl down"><time>${mmss(d.t)}</time><div>${esc(d.text)}</div></div>` });
     for (const e of g.log) if (['flag', 'tankdead', 'collapse', 'wiped', 'end'].includes(e.type)) rows.push({ t: e.t, html: `<div class="tl event"><time>${mmss(e.t)}</time><div>${esc(e.text)}</div></div>` });
     rows.sort((a, b) => a.t - b.t);

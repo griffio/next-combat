@@ -31,7 +31,8 @@ export function suppress(g, m, amount, fx, fy) {
   if (u.order.ambush) u.sprung = true;
 }
 
-// A hit is a casualty: dead, or down and out of the fight. by: the unit that did it (or null); cause: for the log.
+// A hit is a casualty: dead, or down and out of the fight. by: the unit that did it (or null); cause: for the log,
+// as it follows "killed" or "wounded" ("by a shell burst").
 export function casualty(g, m, lethal, by, cause) {
   if (m.state !== OK) return;
   const u = m.unit, M = RULES.morale;
@@ -42,7 +43,7 @@ export function casualty(g, m, lethal, by, cause) {
   for (const o of g.units) if (o !== u && o.side === u.side && o.alive && o.kind !== 'tank' && dist(o.x, o.y, m.x, m.y) < M.nearRadius) o.morale = Math.max(0, o.morale - M.nearLoss * (UNITS[o.kind].moraleLoss || 1));
   if (m.w !== 'rifle') { const o = u.men.find(x => x.state === OK && x.w === 'rifle'); if (o) { o.w = m.w; m.w = 'rifle'; o.cd = 4; o.target = null; o.pickT = 0; } }   // a team-mate takes up the launcher or the scoped rifle
   g.ev({ type: 'casualty', side: m.side, x: m.x, y: m.y, dead: m.state === DEAD });
-  g.say(m.side, 'casualty', `${u.id} lost a man to ${cause || (by ? 'fire from the ' + bearing(m.x, m.y, by.x, by.y) : 'enemy fire')}`, m.x, m.y);
+  g.say(m.side, 'casualty', `${m.name} (${u.label}) ${m.state === DEAD ? 'killed' : 'wounded'} ${cause || (by ? 'by fire from the ' + bearing(m.x, m.y, by.x, by.y) : 'by enemy fire')}`, m.x, m.y);
 }
 
 // one burst of small-arms fire at a man. sx,sy: the muzzle; mod: the shooter's steadiness. Returns whether it hit.
@@ -294,13 +295,13 @@ export function explode(g, x, y, w, by, struck = null) {
     const b = T.groundAt(m.x, m.y), L = T.los(x, y, gz, m.x, m.y, b, b + STANCE_H[m.stance], 0.5, m.inB ? B.ignore : 1.2);
     const pk = he.power * Math.pow(inner, 1.4) * (0.2 + 0.8 * L.frac) * (m.stance === PRONE ? 0.5 : 1) * (sheltered ? 0.4 : 1);
     u.morale = Math.max(0, u.morale - M.blast * inner * (UNITS[u.kind].moraleLoss || 1)); u.hitAt = Math.max(u.hitAt, g.t - 2);
-    if (g.rng() < pk * 0.72) casualty(g, m, 0.58, by, 'a shell burst');
+    if (g.rng() < pk * 0.72) casualty(g, m, 0.58, by, 'by a shell burst');
   }
   if (w.pen) for (const tk of g.units) {      // a hand grenade does nothing to armour
     if (tk.kind !== 'tank' || !tk.alive || tk === struck) continue;
     const d = dist(x, y, tk.x, tk.y);
     if (d < 3) damageVehicle(g, tk, w, x, y, by, true);
-    else if (d < he.r * 0.6 && !tk.immob && g.rng() < 0.04 * he.power) { tk.immob = true; g.say(tk.side, 'tankhit', `${tk.id} lost a track to a near miss: immobilised`, tk.x, tk.y); g.ev({ type: 'ricochet', x: tk.x, y: tk.y, side: tk.side }); }
+    else if (d < he.r * 0.6 && !tk.immob && g.rng() < 0.04 * he.power) { tk.immob = true; g.say(tk.side, 'tankhit', `${tk.cmdr}'s tank lost a track to a near miss: immobilised`, tk.x, tk.y); g.ev({ type: 'ricochet', x: tk.x, y: tk.y, side: tk.side }); }
   }
   const b = bid >= 0 ? g.buildings[bid] : g.buildingNear(x, y, 3);
   if (b && w.vsStruct) damageBuilding(g, b, w.vsStruct * (bid >= 0 ? 1 : 0.5), by);
@@ -317,7 +318,7 @@ export function explode(g, x, y, w, by, struck = null) {
 export function damageBuilding(g, b, dmg, by) {
   if (b.state === 2) return;
   b.hp -= dmg;
-  for (const m of g.men) if (m.state === OK && m.inB && m.unit.bld === b.id) { m.supp = Math.min(100, m.supp + 30 * dmg); if (g.rng() < 0.1 * dmg) casualty(g, m, 0.5, by, 'a hit on the building'); }
+  for (const m of g.men) if (m.state === OK && m.inB && m.unit.bld === b.id) { m.supp = Math.min(100, m.supp + 30 * dmg); if (g.rng() < 0.1 * dmg) casualty(g, m, 0.5, by, 'by a hit on the building'); }
   if (b.hp <= 0) collapse(g, b, by);
   else if (b.hp <= b.hp0 / 2 && b.state === 0) { b.state = 1; g.ev({ type: 'bdamage', id: b.id, x: b.x, y: b.y }); }
 }
@@ -326,7 +327,7 @@ export function damageBuilding(g, b, dmg, by) {
 function collapse(g, b, by) {
   const T = g.T;
   b.state = 2; b.hp = 0;
-  for (const m of g.men) if (m.state === OK && m.inB && m.unit.bld === b.id) { if (g.rng() < 0.6) casualty(g, m, 0.58, by, 'the collapse'); else m.supp = 100; }
+  for (const m of g.men) if (m.state === OK && m.inB && m.unit.bld === b.id) { if (g.rng() < 0.6) casualty(g, m, 0.58, by, 'in the collapse'); else m.supp = 100; }
   for (const u of g.units) if (u.bld === b.id) { u.bld = -1; u.settled = false; u.morale = Math.max(0, u.morale - 15); for (const m of u.men) m.inB = false; }
   T.stampRect(b.x, b.y, b.w + 5, b.h + 5, b.rot, (k) => { T.rubble[k] = Math.max(T.rubble[k], 0.5); });
   T.stampRect(b.x, b.y, b.w, b.h, b.rot, (k) => { T.obj[k] = 0.4 + g.rng() * 1.0; T.flags[k] = (T.flags[k] & ~F.BUILDING) | F.RUBBLE; T.rubble[k] = 1; T.bld[k] = -1; });
@@ -344,10 +345,10 @@ export function damageVehicle(g, tk, w, fx, fy, by, top) {
     if (g.rng() < 0.25) tk.immob = true;
     g.ev({ type: 'penetration', x: tk.x, y: tk.y, side: tk.side });
     if (tk.hp <= 0) return destroyTank(g, tk, by);
-    g.say(tk.side, 'tankhit', `${tk.id} hit in the ${where} and damaged` + (tk.immob ? ', immobilised' : ''), tk.x, tk.y);
+    g.say(tk.side, 'tankhit', `${tk.cmdr}'s tank hit in the ${where} and damaged` + (tk.immob ? ', immobilised' : ''), tk.x, tk.y);
   } else {
     g.ev({ type: 'ricochet', x: tk.x, y: tk.y, side: tk.side });
-    g.say(tk.side, 'tankhit', `${tk.id} hit in the ${where}: no penetration`, tk.x, tk.y);
+    g.say(tk.side, 'tankhit', `${tk.cmdr}'s tank hit in the ${where}: no penetration`, tk.x, tk.y);
   }
 }
 function destroyTank(g, tk, by) {

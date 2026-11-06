@@ -41,8 +41,15 @@ key). Without the server, or with the Recruit commander, the game plays against 
   lost to a force with one nearly every time: only rocket teams, from the side or rear, stop a tank.
 - Tap a unit or its card, then tap the ground and pick an order: Move (cautious, by a covered route), Sneak (a slow
   crawl, prone all the way, hard to see and to hit, no firing), Rush, Defend, Ambush, Fire, Smoke. Right-click is Move, or
-  Fire on an enemy. Keys: M N R D A F H S, G artillery, Space pause, 1 2 3 speed,
+  Fire on an enemy. Keys: M N R D A F H S, G artillery, V B I formation, Space pause, 1 2 3 speed,
   Tab next unit, C relief, L sight ruler.
+- Formations (the Arrow, Abreast and File buttons, or V, B, I): how the men of the selected teams stand to one
+  another, on the move and halted in the open. Arrow is the default: one man at the point, the others back on either
+  side. Abreast puts every weapon to the front and is the widest (18 m for seven men): the one for a firing line
+  along a hedge. File puts every man on the route, round its corners too, and brings the least fire to the front.
+  A halted man takes the best cover within 4 m of his place; in a building the men take the windows whatever the
+  formation. The foremost man, not the middle of the team, stops at the place ordered. Several units sent to one
+  place take the same shape among themselves. The mark beside a unit's id on its card shows its formation.
 - Artillery (G) is off the map: a mission is six shells on any point, the first 25 s after the call. If one of your
   units can see the place, ranging shells are corrected and the rest fall on target; the spot is then registered, and a
   later mission on it arrives in 15 s. If nobody can see it, the whole mission falls at once and may be 50 m or more off.
@@ -55,6 +62,12 @@ key). Without the server, or with the Recruit commander, the game plays against 
 - Rifle squads and commandos carry frag and smoke grenades. Frags are thrown without orders at enemies within
   32 m (in buildings, flat on the ground, bunched, or very close). Smoke (S, or the Smoke order) is thrown up to 35 m:
   the cloud lasts about 50 seconds and neither side sees or shoots well through it.
+- Every man has a rank and a name, and messages use them: "Pvt Smith (Rifle Sq 1) wounded by fire from the N",
+  "Rifle Sq 2 (Sgt Novak) is pinned". The names are asked of Claude Haiku 5.5 while the lobby is up (about 4 s and
+  a fraction of a cent, whichever commander you pick): a fresh mix of English, American and European names for
+  every battle. Start waits up to 6 s for them; with no server, or no answer, the game uses its own list. Ranks
+  come from the man's place: a side's first squad is led by its captain, other rifle squads by a sergeant with a
+  corporal, commandos by a lieutenant. Hover over a unit's card for its men; the debrief lists your casualties.
 - Drag to pan, scroll or pinch to zoom, long-press to add a unit to the selection.
 - The whole map is always visible; enemy units only while your men can see them. Selecting one unit shades the
   ground it cannot see.
@@ -69,7 +82,7 @@ key). Without the server, or with the Recruit commander, the game plays against 
 |---|---|
 | `src/sim`, `src/world` | the simulation; no browser imports, runs headless in Node |
 | `src/ai` | the sitrep sent to the LLM, the order schema and validator, the remote commander |
-| `server/commander.js` | `POST /commander`: the Claude call, shared by `serve.mjs` and the optional Worker |
+| `server/commander.js` | `POST /commander` (the enemy commander) and `POST /names` (the men's names): the Claude calls, shared by `serve.mjs` and the optional Worker |
 | `src/gpu` | WebGPU renderer (terrain pass, sprite atlas, effects) behind `gfx.js` |
 | `src/ui`, `src/main.js` | input, HUD, overlay, lobby, debrief, the frame loop |
 | `src/audio` | WebAudio engine |
@@ -82,13 +95,14 @@ key). Without the server, or with the Recruit commander, the game plays against 
 npm test                        # 60 scripted matches (determinism, win-rate band, odd forces) + the rules, sitrep and validator tests
 node tools/sim-test.mjs --forces --seeds 12    # the attacker's win rate for every pairing of the computer's forces
 node tools/commander-test.mjs   # one live call per Claude tier (a few cents)
+node tools/commander-test.mjs names    # two live rosters of names (a fraction of a cent)
 node tools/sim-test.mjs --probe --seed 3    # one match, per-minute morale table
 node dev/shot.mjs "http://localhost:8080/?autoplay=1&speed=30&reveal=1" out.png --wait 12000    # a screenshot
 ```
 
 URL parameters: `autoplay=1` (both sides scripted), `role=attack|defend`, `tier=recruit|regular|veteran|elite`,
 `seed=N`, `speed=N`, `reveal=1`, `force=4,2,1,2,1,1` (your rifle squads, commandos, snipers, rocket teams, mortars,
-tanks; needs `role` or `autoplay`).
+tanks; needs `role` or `autoplay`), `names=0` (with `role`: the built-in names, no call to the model).
 
 ## Regenerate the assets
 
@@ -107,6 +121,6 @@ free tier, which requires attribution and allows non-commercial use only.
 
 ## Deploy (optional)
 
-`wrangler.jsonc` and `worker/index.js` publish the game and `/commander` as a Cloudflare Worker. A public
-`/commander` spends model tokens for anyone who finds it; the Worker has a small per-address rate limit and the
+`wrangler.jsonc` and `worker/index.js` publish the game, `/commander` and `/names` as a Cloudflare Worker. A public
+`/commander` or `/names` spends model tokens for anyone who finds it; the Worker has a small per-address rate limit and the
 gateway has its own.

@@ -1,5 +1,7 @@
 // What an LLM commander may answer, and the validation that turns any answer into orders the game can carry out.
 // Shared by the page, the Node dev server and the Cloudflare Worker, so it stays free of browser and server specifics.
+import { FORMS } from '../sim/data.js';
+
 export const ORDER_KINDS = ['move', 'sneak', 'rush', 'defend', 'ambush', 'fire', 'hold', 'smoke'];
 
 export const ORDERS_SCHEMA = {
@@ -9,12 +11,13 @@ export const ORDERS_SCHEMA = {
     orders: {
       type: 'array', description: 'new orders, only for units whose order should change; a unit you leave out carries on with what it is doing',
       items: {
-        type: 'object', additionalProperties: false, required: ['unit', 'order', 'at', 'face'],
+        type: 'object', additionalProperties: false, required: ['unit', 'order', 'at', 'face', 'formation'],
         properties: {
           unit: { type: 'string', description: 'a unit id from the sitrep, e.g. R2, C1, S1, K1, M1, T1' },
           order: { type: 'string', enum: ORDER_KINDS, description: 'move: go there cautiously by a covered route, stopping to return fire. sneak: crawl there flat on the ground by the most covered route: very slow (0.6 m/s), hard to see and to hit, no firing on the way, and the team stays low when it arrives; a pinned team can still sneak, though not toward an enemy it sees. rush: run there by the direct route without firing. defend: go there (or stay), take the best cover or the windows of a building, face "face". ambush: defend, but hold fire until an enemy is within 60 m or the unit is fired on. fire: stay put and fire on the place or contact in "at" for 45 s (the tank shells it, a launcher fires rockets at it, rifles suppress it). hold: stop where it is. For the mortar team, fire is a mission of HE rounds on the place. smoke: a rifle team throws one of its smoke grenades toward "at" (up to 35 m; farther and it lands as far as it can be thrown) and carries on with the order it has; may be given alongside another order for the same unit. For the mortar team, smoke is a mission of smoke rounds on the place, anywhere in its range' },
           at: { type: 'string', description: 'where: a landmark name exactly as listed in the briefing, a contact id such as c12, or map coordinates "x,y" in metres. "" for hold' },
           face: { type: 'string', description: 'for defend and ambush: what to face, as a landmark name, a contact id or "x,y". "" otherwise or when unsure' },
+          formation: { type: 'string', enum: ['', ...FORMS], description: 'the formation the unit takes with this order and keeps afterwards: wedge (an arrowhead, the usual one), line (abreast, facing the enemy: every weapon to the front), file (single file: every man on the covered route). "" leaves it as it is. Not for the tank or for smoke' },
         },
       },
     },
@@ -29,7 +32,7 @@ export const ORDERS_SCHEMA = {
 const clean = (v, n) => typeof v === 'string' ? v.replace(/\s+/g, ' ').trim().slice(0, n) : '';
 
 // ctx: { units: [ids of our live units], landmarks: [{name, x, y}], contacts: [{id, x, y}], w, h }.
-// Returns { intent, orders: [{unit, order, x, y, fx, fy, at}], artillery: {x, y, at} | null, radio, notes, nextReviewIn,
+// Returns { intent, orders: [{unit, order, x, y, fx, fy, at, form}], artillery: {x, y, at} | null, radio, notes, nextReviewIn,
 // dropped: [{unit, why}] } or null when the answer is not usable at all. Unknown units and places are dropped, never guessed.
 // It also accepts its own output (places already resolved to x, y), so the server and then the page can both run it.
 export function validateOrders(raw, ctx) {
@@ -57,21 +60,22 @@ export function validateOrders(raw, ctx) {
     const p = place(o.at) || (fin(o.x) && fin(o.y) ? xy(o.x, o.y, clean(o.at, 60)) : null), f = place(o.face) || (fin(o.fx) && fin(o.fy) ? xy(o.fx, o.fy) : null);
     if (o.order !== 'hold' && !p) { dropped.push({ unit, why: `no such place "${clean(o.at, 30)}"` }); continue; }
     seen.add(key);
-    orders.push({ unit, order: o.order, x: p ? p.x : null, y: p ? p.y : null, at: p ? p.at : '', fx: f ? f.x : null, fy: f ? f.y : null });
+    const form = FORMS.includes(o.formation) ? o.formation : FORMS.includes(o.form) ? o.form : '';      // o.form: resolved already
+    orders.push({ unit, order: o.order, x: p ? p.x : null, y: p ? p.y : null, at: p ? p.at : '', fx: f ? f.x : null, fy: f ? f.y : null, form });
   }
   const a = place(raw.artillery);
   const n = Number.isFinite(+raw.nextReviewIn) ? Math.round(Math.min(45, Math.max(10, +raw.nextReviewIn))) : 20;
   return { intent: clean(raw.intent, 400), orders, artillery: a, radio: clean(raw.radio, 140), notes: clean(raw.notes, 300), nextReviewIn: n, dropped };
 }
 
-// Carry a validated plan out. Returns what happened to each order: [{unit, order, at, ok, why}]. A refusal (a pinned
+// Carry a validated plan out. Returns what happened to each order: [{unit, order, at, form, ok, why}]. A refusal (a pinned
 // team told to advance, a broken one told anything) also stays on the unit, and so reaches the next sitrep.
 export function applyOrders(game, side, plan) {
   const out = [];
   for (const o of plan.orders) {
     const type = o.order === 'ambush' ? 'defend' : o.order;
-    const r = type === 'smoke' ? game.throwSmoke(side, o.unit, o.x, o.y) : game.order(side, o.unit, { type, x: o.x, y: o.y, fx: o.fx, fy: o.fy, ambush: o.order === 'ambush' });
-    out.push({ unit: o.unit, order: o.order, at: o.at, ok: r.ok, why: r.ok ? undefined : r.why });
+    const r = type === 'smoke' ? game.throwSmoke(side, o.unit, o.x, o.y) : game.order(side, o.unit, { type, x: o.x, y: o.y, fx: o.fx, fy: o.fy, ambush: o.order === 'ambush', form: o.form || undefined });
+    out.push({ unit: o.unit, order: o.order, at: o.at, form: type !== 'smoke' && o.form ? o.form : undefined, ok: r.ok, why: r.ok ? undefined : r.why });
   }
   if (plan.artillery) { const r = game.callArtillery(side, plan.artillery.x, plan.artillery.y); out.push({ unit: 'ARTY', order: 'fire mission', at: plan.artillery.at, ok: r.ok, why: r.ok ? undefined : r.why }); }
   return out;

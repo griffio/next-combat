@@ -5,23 +5,37 @@ import { makeRng, clamp, dist } from '../util.js';
 import { F } from '../world/terrain.js';
 import { makeCrossroads } from '../world/crossroads.js';
 import { Nav, MC } from './nav.js';
-import { UNITS, TANK, DEFAULT_FORCE, forceUnits, RULES, STANCE_H, STANCE_EYE, STANCE_SPOT, STAND, CROUCH, PRONE, OK, DEAD } from './data.js';
+import { UNITS, TANK, DEFAULT_FORCE, forceUnits, FORMS, formSlots, RULES, STANCE_H, STANCE_EYE, STANCE_SPOT, STAND, CROUCH, PRONE, OK, DEAD } from './data.js';
 import { stepCombat, stepShells, stepArtillery, callArtillery, throwSmoke, stepSmoke } from './combat.js';
 import { stepMorale } from './morale.js';
 import { stepTank, tankOrder } from './vehicles.js';
+import { cleanNames, builtinNames } from './names.js';
 import { mortarMission, stepMortar, stepRounds } from './mortar.js';
 
 const GOLD = 2.39996;
 const num = (v) => typeof v === 'number' && Number.isFinite(v);      // null, '' and undefined are not coordinates (+null is 0)
 const SPOT_EVERY = Math.round(RULES.spot.interval / RULES.dt), MORALE_EVERY = 5;      // in ticks: an accumulated float drifts a tick late
 let EXPOSURE = null;    // per nav cell, the share of the flags' defensive positions that can see a man there (static; built once)
-const FORMATION = [[0, 0], [-3, 2.2], [-3, -2.2], [-6, 0], [-6, 4.4], [-6, -4.4], [-9, 2.2], [-9, -2.2]];   // staggered column behind the leader: [back, side] metres
 export const ORDER_TYPES = ['move', 'sneak', 'rush', 'defend', 'fire', 'hold'];
+
+// a path with its last metres cut off (never all of it: the unit still turns the way it was sent)
+function shorten(path, cut) {
+  const P = path.map(p => [p[0], p[1]]);
+  let total = 0; for (let i = 1; i < P.length; i++) total += dist(P[i - 1][0], P[i - 1][1], P[i][0], P[i][1]);
+  cut = Math.min(cut, total - 1);
+  while (cut > 0 && P.length >= 2) {
+    const a = P[P.length - 2], b = P[P.length - 1], L = dist(a[0], a[1], b[0], b[1]);
+    if (L > cut || P.length === 2) { const k = Math.max(0, L - cut) / (L || 1); P[P.length - 1] = [a[0] + (b[0] - a[0]) * k, a[1] + (b[1] - a[1]) * k]; break; }
+    P.pop(); cut -= L;
+  }
+  return P;
+}
 
 export class Game {
   // forces: [Blue's, Red's], each a count of every unit kind ({ rifle: 4, commando: 2, ... }); the standard force
-  // for the role when not given (data.js)
-  constructor({ seed = 1, blueRole = 'attack', forces = null } = {}) {
+  // for the role when not given (data.js). names: a roster for the men, [{ first, last }] or "First Surname"
+  // strings, handed out in the order they take the field; the built-in names for whoever it does not reach.
+  constructor({ seed = 1, blueRole = 'attack', forces = null, names = null } = {}) {
     this.seed = seed; this.rng = makeRng(seed);
     this.map = makeCrossroads(7);            // the map is always the same; the seed only drives the dice
     this.T = this.map.terrain; this.nav = new Nav(this.T);
@@ -39,6 +53,9 @@ export class Game {
     this.events = [];    // transient, for sound and effects: the page drains it every frame
     this.log = [];       // the match's history: {t, side (who knows it, -1 both), type, text, x, y}
     this.exposure = EXPOSURE || (EXPOSURE = this.buildExposure());
+    const need = this.sides.reduce((n, s) => n + forceUnits(s.force).reduce((k, [, kind]) => k + Math.max(1, UNITS[kind].men.length), 0), 0);      // a tank has its commander
+    const given = cleanNames(names || [], need);
+    this.roster = given.concat(builtinNames(seed, need - given.length, new Set(given.map(n => n.last.toLowerCase())))); this.rosterI = 0;
     for (const s of this.sides) {
       const places = this.map.spawns[s.role], used = {};
       for (const [id, kind] of forceUnits(s.force)) {
@@ -51,22 +68,29 @@ export class Game {
   }
 
   spawn(side, id, kind, x, y, facing) {
-    const spec = UNITS[kind];
+    const spec = UNITS[kind], foot = (k) => k === 'rifle' || k === 'commando';
+    const first = foot(kind) && !this.units.some(o => o.side === side && foot(o.kind));      // the side's first squad: its leader is the captain
+    // label: what messages call the unit (Rifle Sq 1); cmdr: a tank's commander
     const u = {
-      uid: this.units.length, id, side, kind, name: spec.name, x, y, px: x, py: y, home: { x, y }, facing, alive: true, men: [], fit: spec.men.length,
+      uid: this.units.length, id, side, kind, name: spec.name, label: kind === 'tank' ? spec.label : `${spec.label} ${id.slice(1)}`, cmdr: null, x, y, px: x, py: y, home: { x, y }, facing, alive: true, men: [], fit: spec.men.length,
       morale: 100, state: 'steady', mstate: 'steady', pinned: false, suppAvg: 0, threat: null, hitAt: -99, firedAt: -99,
       order: { type: 'hold', x, y, fx: null, fy: null, ambush: false, t: 0 }, path: null, pathI: 0, moving: false, haltUntil: 0, nextHalt: 0, settled: false,
+      form: 'wedge',      // its formation: wedge | line | file (data.js); x, y are the middle of it
+      pathD: null, pathRef: null,      // the distance along its path to each point of it
       bld: -1, visT: -1, lastSeen: null, refused: null, fleeing: false, fleeAt: -99, sprung: false, rockets: spec.rockets || 0, frags: spec.frags || 0, smokes: spec.smokes || 0, grenT: 0, low: false,
       he: spec.he || 0, smk: spec.smk || 0, mission: null, readyAt: 0, reg: [],      // the mortar: rounds, its fire mission, when it is set up, the spots it has ranged
     };
+    if (kind === 'tank') u.cmdr = `${spec.ranks[0]} ${this.roster[this.rosterI++].last}`;
     if (kind === 'tank') Object.assign(u, { dir: facing, pdir: facing, tdir: facing, ptdir: facing, speed: 0, hp: TANK.hp, immob: false, cdMain: 2, cdCoax: 1, target: null, aimT: 0, shockT: -99, firedT: -99, wreck: false, recoil: 0 });
     this.units.push(u);
     spec.men.forEach((w, i) => {
       const a = i * GOLD, r = i ? 2.5 : 0;
       const m = { id: this.men.length, unit: u, side, w, leader: i === 0, x: x + Math.cos(a) * r, y: y + Math.sin(a) * r, px: 0, py: 0, sx: 0, sy: 0, dir: facing,
         stance: CROUCH, supp: 0, state: OK, cd: this.rng.range(0.5, 2.5), aimT: 0, pickT: this.rng() * 0.6, target: null, tFrac: 0, tConceal: 0,
-        visT: -1, firedT: -99, upT: -99, moving: false, inB: false, anim: this.rng() * 6, bodySeen: false };
+        visT: -1, firedT: -99, upT: -99, moving: false, inB: false, anim: this.rng() * 6, bodySeen: false, si: i };      // si: his place in the formation
       m.px = m.sx = m.x; m.py = m.sy = m.y;
+      const nm = this.roster[this.rosterI++];
+      m.rank = i === 0 && first ? 'Capt' : spec.ranks[i] || 'Pvt'; m.first = nm.first; m.last = nm.last; m.name = `${m.rank} ${m.last}`;      // name: as messages give it
       u.men.push(m); this.men.push(m);
     });
     return u;
@@ -91,6 +115,8 @@ export class Game {
   routeOpts(side, type) { return this.sides[side].role === 'attack' && type !== 'rush' ? { danger: this.exposure, dangerW: RULES.coverRoute * (type === 'sneak' ? RULES.sneakRoute : 1) } : {}; }
 
   unit(side, id) { return this.units.find(u => u.side === side && u.id === id) || null; }
+  // who speaks for a unit: its senior man still on his feet (they are in order of rank), or a tank's commander
+  leaderName(u) { return u.kind === 'tank' ? u.cmdr : (u.men.find(m => m.state === OK) || u.men[0]).name; }
   say(side, type, text, x, y) { this.log.push({ t: +this.t.toFixed(1), side, type, text, x: x === undefined ? null : Math.round(x), y: y === undefined ? null : Math.round(y) }); }
   ev(e) { this.events.push(e); }
   // the direction a side expects its enemy from, when it knows nothing better
@@ -119,15 +145,25 @@ export class Game {
     if (u.kind === 'mortar' && ord.type === 'fire') { const r = mortarMission(this, u, 'he', x, y); return r.ok ? r : refuse(r.why); }      // a fire mission
     if (ord.type === 'fire') { ord.fx = x; ord.fy = y; ord.x = u.x; ord.y = u.y; ord.until = this.t + 45; }
     if (u.kind === 'tank') return tankOrder(this, u, ord, refuse);
-    const goes = (ord.type === 'move' || ord.type === 'sneak' || ord.type === 'rush' || ord.type === 'defend') && dist(u.x, u.y, x, y) > 6;   // told to go where it already is: it stays
+    if (FORMS.includes(o.form) && o.form !== u.form) { u.form = o.form; if (u.bld < 0) u.settled = false; }      // an order may change the formation as well
+    // Told to go where it already is, or where its foremost man already stands, the team stays.
+    const head = u.bld >= 0 || !u.fit ? [u.x, u.y] : this.slot(u, 0, u.fit, !!u.path);
+    const goes = (ord.type === 'move' || ord.type === 'sneak' || ord.type === 'rush' || ord.type === 'defend') && dist(u.x, u.y, x, y) > 6 && dist(head[0], head[1], x, y) > 6;
     if (goes) {
       const th = u.threat;
       if (u.state === 'pinned' && th && dist(x, y, th.x, th.y) < dist(u.x, u.y, th.x, th.y) - 5) return refuse('pinned: will not advance on an enemy it can see');
-      const path = this.nav.find(MC.INF, u.x, u.y, x, y, this.routeOpts(side, ord.type));
+      let path = this.nav.find(MC.INF, u.x, u.y, x, y, this.routeOpts(side, ord.type));
       if (!path || path.length < 2) return refuse('no way there');
       const end = path[path.length - 1]; ord.x = end[0]; ord.y = end[1];
+      // The unit's position is the middle of its formation, so it stops short by as much as its foremost man is
+      // ahead of the middle: he, not the middle of a file, ends at the place ordered. Not at a building: there the
+      // team goes right up to it and inside.
+      const lead = u.fit ? formSlots(u.form, u.fit)[0][0] * RULES.form.gap[u.form] : 0;
+      if (lead > 0.5 && !this.buildingNear(end[0], end[1], 6)) path = shorten(path, lead);
       u.path = path; u.pathI = 1; u.settled = false; u.bld = -1; u.haltUntil = 0; u.nextHalt = this.t + 4;
       for (const m of u.men) m.inB = false;
+      if (path.length > 1) u.facing = Math.atan2(path[1][1] - u.y, path[1][0] - u.x);
+      this.fallIn(u, u.men.filter(m => m.state === OK), true);
     } else {
       u.path = null;
       if (ord.type !== 'fire') { u.settled = false; ord.x = u.x; ord.y = u.y; if (ord.type !== 'defend') ord.type = 'hold'; }
@@ -137,6 +173,46 @@ export class Game {
     return { ok: true };
   }
 
+  // wedge | line | file. The unit keeps its order: men on the move take their new places as they go, men halted in
+  // the open take them where they are. Returns { ok } or { ok: false, why }.
+  setFormation(side, id, form) {
+    const u = this.unit(side, id);
+    if (!u || !u.alive) return { ok: false, why: 'no such unit' };
+    if (!FORMS.includes(form)) return { ok: false, why: 'unknown formation' };
+    if (u.kind === 'tank') return { ok: false, why: 'a tank has no formation' };
+    if (u.state === 'broken') return { ok: false, why: 'broken: takes no orders until it rallies' };
+    if (u.form !== form) { u.form = form; if (u.bld < 0) u.settled = false; }
+    return { ok: true };
+  }
+  // Place k of n in the unit's formation, about the unit's position. Halted: as the unit faces. On the move
+  // (along): laid along its path, each place as far ahead of or behind the unit by the path as it is in the
+  // formation, and out to the side of the path there. So a file follows the path round a corner, and the wings
+  // of a wedge swing round it as they come to it.
+  slot(u, k, n, along = false) {
+    const s = formSlots(u.form, n)[k], gap = RULES.form.gap[u.form];
+    if (!along || !u.path || u.path.length < 2) { const ca = Math.cos(u.facing), sa = Math.sin(u.facing); return [u.x + (s[0] * ca - s[1] * sa) * gap, u.y + (s[0] * sa + s[1] * ca) * gap]; }
+    const P = u.path, D = this.pathDist(u), i = Math.min(Math.max(u.pathI, 1), P.length - 1), a = D[i - 1] + dist(P[i - 1][0], P[i - 1][1], u.x, u.y) + s[0] * gap;
+    let j = 0; if (a >= D[P.length - 1]) j = P.length - 2; else while (j < P.length - 2 && D[j + 1] < a) j++;
+    const L = (D[j + 1] - D[j]) || 1, dx = (P[j + 1][0] - P[j][0]) / L, dy = (P[j + 1][1] - P[j][1]) / L, t = a - D[j];      // before the path's start and past its end: straight on
+    return [P[j][0] + dx * t - dy * s[1] * gap, P[j][1] + dy * t + dx * s[1] * gap];
+  }
+  pathDist(u) {
+    if (u.pathRef === u.path) return u.pathD;
+    const P = u.path, D = [0];
+    if (u.pathI <= 1) P[0] = [u.x, u.y];      // the path starts where the unit is, not at the middle of a nav cell
+    for (let i = 1; i < P.length; i++) D.push(D[i - 1] + dist(P[i - 1][0], P[i - 1][1], P[i][0], P[i][1]));
+    u.pathRef = P; return u.pathD = D;
+  }
+  // each place in turn, the foremost first, goes to the man nearest it who has none yet: nobody crosses the team
+  // to reach his place
+  fallIn(u, fit, along) {
+    const free = new Set(fit);
+    for (let k = 0; k < fit.length; k++) {
+      const p = this.slot(u, k, fit.length, along);
+      let best = null, bd = Infinity; for (const m of free) { const d = dist(m.x, m.y, p[0], p[1]); if (d < bd) { bd = d; best = m; } }
+      best.si = k; free.delete(best);
+    }
+  }
   callArtillery(side, x, y) { return callArtillery(this, side, x, y); }
   // a unit throws one smoke grenade toward a point; it keeps its order. Returns { ok } or { ok: false, why }
   throwSmoke(side, id, x, y) { return throwSmoke(this, side, id, x, y); }
@@ -164,12 +240,17 @@ export class Game {
       }
     }
     u.bld = -1;
-    const used = [];
+    // In the open the team keeps its formation, facing the threat: each man takes the place nearest him, and the
+    // best cover within reach of it.
+    this.fallIn(u, fit, false);
+    fit.sort((a, b) => a.si - b.si);
+    const used = [], reach = RULES.form.reach;
     fit.forEach((m, i) => {
+      const [ax, ay] = this.slot(u, i, fit.length);
       let best = null, bs = -1e9;
       for (let k = 0; k <= 13; k++) {
-        const r = k ? 2 + (fit.length > 4 ? 10 : 7) * Math.sqrt((k - 0.5) / 13) : 0, a = k * GOLD + i * 1.3;      // a big squad spreads wider
-        const cx = clamp(u.x + Math.cos(a) * r, 2, this.map.w - 2), cy = clamp(u.y + Math.sin(a) * r, 2, this.map.h - 2);
+        const r = k ? 1 + (reach - 1) * Math.sqrt((k - 0.5) / 13) : 0, a = k * GOLD + i * 1.3;
+        const cx = clamp(ax + Math.cos(a) * r, 2, this.map.w - 2), cy = clamp(ay + Math.sin(a) * r, 2, this.map.h - 2);
         const fl = T.flagsAt(cx, cy);
         if (fl & (F.BUILDING | F.WRECK)) continue;
         let s = Math.min(T.coverToward(cx, cy, th.x, th.y), 1.8) * 1.2 + Math.min(T.coverAny(cx, cy), 1.2) * 0.5 + T.vegAt(cx, cy) * 0.7 - r * 0.04;
@@ -186,7 +267,7 @@ export class Game {
   stepUnit(u, dt) {
     const fit = u.men.filter(m => m.state === OK);
     u.fit = fit.length;
-    if (!fit.length) { if (u.alive) { u.alive = false; u.path = null; this.say(-1, 'wiped', `${this.sides[u.side].name} ${u.id} wiped out`, u.x, u.y); this.ev({ type: 'wiped', side: u.side, id: u.id, x: u.x, y: u.y }); } return; }
+    if (!fit.length) { if (u.alive) { u.alive = false; u.path = null; this.say(-1, 'wiped', `${this.sides[u.side].name} ${u.label} wiped out`, u.x, u.y); this.ev({ type: 'wiped', side: u.side, id: u.id, x: u.x, y: u.y }); } return; }
     let sp = 0; for (const m of fit) sp += m.supp; u.suppAvg = sp / fit.length;
     const o = u.order;
     if (o.type === 'fire' && this.t > o.until) { o.type = 'hold'; o.fx = o.fy = null; }
@@ -215,7 +296,8 @@ export class Game {
           if (d <= step) { u.x = p[0]; u.y = p[1]; step -= d; if (++u.pathI >= u.path.length) { u.path = null; this.arrive(u); } }
           else { u.x += (p[0] - u.x) / d * step; u.y += (p[1] - u.y) / d * step; step = 0; }
         }
-        if (u.path) { const ca = Math.cos(u.facing), sa = Math.sin(u.facing); fit.forEach((m, i) => { const f = FORMATION[i % FORMATION.length]; m.sx = u.x + f[0] * ca - f[1] * sa; m.sy = u.y + f[0] * sa + f[1] * ca; }); }
+        // the men keep their places, closing up on the places of those who have fallen
+        if (u.path) fit.slice().sort((a, b) => a.si - b.si).forEach((m, k) => { const p = this.slot(u, k, fit.length, true); m.sx = clamp(p[0], 1, this.map.w - 1); m.sy = clamp(p[1], 1, this.map.h - 1); });
       }
     } else { u.moving = false; if (!u.settled && o.type !== 'fire') this.settle(u); }
     // the men walk to their places

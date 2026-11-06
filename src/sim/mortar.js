@@ -51,7 +51,7 @@ export function stepMortar(g, u) {
   if (u.moving || g.t < u.readyAt || g.t < ms.next || u.state === 'pinned') return;
   const crew = u.men.filter(m => m.state === OK && m.supp < S.pinned);
   if (!crew.length) return;            // heads down: nobody serves the tube
-  if ((ms.kind === 'smoke' ? u.smk : u.he) <= 0) { ms.left = 0; g.say(u.side, 'mortar', `${u.id} is out of ${ms.kind === 'smoke' ? 'smoke' : 'HE'} rounds`, u.x, u.y); return; }
+  if ((ms.kind === 'smoke' ? u.smk : u.he) <= 0) { ms.left = 0; g.say(u.side, 'mortar', `${u.label} is out of ${ms.kind === 'smoke' ? 'smoke' : 'HE'} rounds`, u.x, u.y); return; }
   const range = dist(u.x, u.y, ms.x, ms.y), sr = M.disp[0] + M.disp[1] * range, fl = M.flight[0] + range / M.flight[1];
   g.rounds.push({ t: g.t + fl, kind: ms.kind, side: u.side, by: u, ms, warned: false,
     x: clamp(ms.x + ms.bx + g.rng.gauss() * sr, 1, g.map.w - 1), y: clamp(ms.y + ms.by + g.rng.gauss() * sr, 1, g.map.h - 1) });
@@ -84,7 +84,7 @@ export function stepRounds(g) {
       if (ms.sigma <= M.ranged) {
         ms.state = 'ffe';      // the last correction is laid on in the usual time, then the rate picks up
         u.reg.push({ x: ms.x, y: ms.y }); if (u.reg.length > 4) u.reg.shift();
-        g.say(u.side, 'mortar', `${u.id} is ranged in on ${g.nearestLandmark(ms.x, ms.y).name}: firing for effect`, ms.x, ms.y);
+        g.say(u.side, 'mortar', `${u.label} is ranged in on ${g.nearestLandmark(ms.x, ms.y).name}: firing for effect`, ms.x, ms.y);
       }
     } else if (ms.state === 'ranging') { ms.state = 'blind'; ms.next = Math.min(ms.next, g.t + 1); }      // nobody saw it fall: nothing to correct by
   }

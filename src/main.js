@@ -6,14 +6,16 @@
 import { clamp, dist } from './util.js';
 import { Game } from './sim/game.js';
 import { ScriptedCommander } from './sim/scripted.js';
-import { RULES, OK, KINDS, PRESETS, DEFAULT_FORCE, checkForce } from './sim/data.js';
+import { RULES, OK, KINDS, PRESETS, DEFAULT_FORCE, checkForce, formSlots } from './sim/data.js';
 import { RemoteCommander } from './ai/remote.js';
+import { cleanNames } from './sim/names.js';
 import { Overlay } from './ui/overlay.js';
-import { Hud } from './ui/hud.js';
+import { Hud, FORM_NAME } from './ui/hud.js';
 import { viewshed } from './ui/viewshed.js';
 
 const Q = new URLSearchParams(location.search);
 const $ = (id) => document.getElementById(id);
+const FORM_KEYS = { KeyV: 'wedge', KeyB: 'line', KeyI: 'file' };      // V an arrowhead, B abreast, I a file
 const ORDER_KEYS = { KeyM: 'move', KeyN: 'sneak', KeyR: 'rush', KeyD: 'defend', KeyA: 'ambush', KeyF: 'fire', KeyH: 'hold', KeyS: 'smoke', KeyG: 'arty' };
 // an intercepted transmission arrives late and with words missing
 const garble = (s) => s.split(' ').map(w => Math.random() < 0.3 ? '▒'.repeat(Math.min(6, Math.max(2, w.length))) : w).join(' ');
@@ -40,14 +42,36 @@ class App {
     window.addEventListener('resize', () => this.resize());
     // force=4,2,1,2,1,1: how many of each kind (rifle, commando, sniper, rocket, mortar, tank) to start with
     const force = Q.has('force') ? Object.fromEntries(KINDS.map((k, i) => [k, Math.floor(+Q.get('force').split(',')[i]) || 0])) : null;
-    if (Q.has('autoplay') || Q.has('role')) this.start({ role: Q.get('role') || 'attack', tier: Q.get('tier') || 'recruit', force }); else this.toLobby();
+    // straight into a battle: both sides on the script (autoplay) with the built-in names, or the player's with a roster asked for now (names=0: the built-in names)
+    if (Q.has('autoplay')) this.start({ role: Q.get('role') || 'attack', tier: Q.get('tier') || 'recruit', force });
+    else if (Q.has('role')) { if (Q.get('names') !== '0') this.muster(); this.begin({ role: Q.get('role'), tier: Q.get('tier') || 'recruit', force }); }
+    else this.toLobby();
     requestAnimationFrame((t) => { this.last = t; this.frame(t); });
   }
 
   // ---- screens ---------------------------------------------------------------------------------------------------
+  // The men's names for the next battle are asked of the model (POST /names) while the lobby is up, so they are
+  // there when the battle starts. this.roster: a promise of [{ first, last }], or of null if there is no answer
+  // (the game then uses its own names). One roster to a battle; a failed call is not tried again for a minute.
+  muster() {
+    if (this.roster || performance.now() < (this.musterAfter || 0)) return;
+    const ctl = new AbortController(), to = setTimeout(() => ctl.abort(), 20000);
+    const p = this.roster = fetch('/names', { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify({ count: 170 }), signal: ctl.signal })
+      .then(r => r.ok ? r.json() : null).then(j => { const names = cleanNames(j && j.names); return names.length >= 20 ? names : null; }).catch(() => null)
+      .then(names => { clearTimeout(to); if (!names && this.roster === p) { this.roster = null; this.musterAfter = performance.now() + 60000; } return names; });
+  }
+  // start a battle once the roster is in, or after 6 s without it
+  async begin(opts) {
+    if (this.starting) return;
+    this.starting = true; this.hud.starting(true);
+    const names = this.roster ? await Promise.race([this.roster, new Promise(r => setTimeout(() => r(null), 6000))]) : null;
+    this.roster = null; this.starting = false; this.hud.starting(false);
+    this.start({ ...opts, names });
+  }
   // the lobby has a scripted battle playing behind it
   toLobby() {
     if (this.remote) this.remote.stop();
+    this.muster();
     const pick = (role) => PRESETS[role][Math.floor(Math.random() * PRESETS[role].length)], blueRole = Math.random() < 0.5 ? 'attack' : 'defend';
     this.game = new Game({ seed: 1 + Math.floor(Math.random() * 9999), blueRole, forces: [pick(blueRole), pick(blueRole === 'attack' ? 'defend' : 'attack')] });
     this.scripted = [new ScriptedCommander(this.game, 0), new ScriptedCommander(this.game, 1)]; this.remote = null;
@@ -57,11 +81,12 @@ class App {
     fetch('/commander').then(r => r.ok ? r.json() : null).then(j => this.hud.lobbyNote(j && j.ok ? '' : 'The commander server is not answering: only Recruit will play. Start the game with "node serve.mjs".')).catch(() => this.hud.lobbyNote('The commander server is not answering: only Recruit will play. Start the game with "node serve.mjs".'));
   }
   // force: the player's, from the lobby ({ rifle: 4, ... }); the standard one if it is missing or not allowed. The
-  // enemy brings one of the computer's forces for its role, which one depending on the seed.
-  start({ role, tier, force = null }) {
+  // enemy brings one of the computer's forces for its role, which one depending on the seed. names: the roster
+  // (muster), or null for the game's own names.
+  start({ role, tier, force = null, names = null }) {
     if (this.remote) this.remote.stop();
     const seed = Q.has('seed') ? +Q.get('seed') : 1 + Math.floor(Math.random() * 99999), theirs = PRESETS[role === 'attack' ? 'defend' : 'attack'];
-    const g = this.game = new Game({ seed, blueRole: role, forces: [force && checkForce(force, role) === null ? force : DEFAULT_FORCE[role], theirs[Math.abs(Math.floor(seed)) % theirs.length]] });
+    const g = this.game = new Game({ seed, blueRole: role, forces: [force && checkForce(force, role) === null ? force : DEFAULT_FORCE[role], theirs[Math.abs(Math.floor(seed)) % theirs.length]], names });
     this.tier = tier; this.scripted = [Q.has('autoplay') ? new ScriptedCommander(g, 0) : null, new ScriptedCommander(g, 1)];
     this.remote = tier === 'recruit' ? null : new RemoteCommander(g, 1, { tier });
     this.downLog = []; this.intercepts = [];
@@ -101,6 +126,29 @@ class App {
     this.hud.hint(this.armed === 'arty' ? 'Tap the map to call the fire mission: first shell in 25 s, on target if one of your units can see the place, wide if not' : this.armed === 'smoke' ? 'Tap where the smoke should go (a rifle team throws it up to 35 m)' : this.armed ? `Tap the map: ${this.armed}` : '');
     this.hud.update();
   }
+  // the selected teams take a formation: arrow (wedge), abreast (line) or single file. They keep their orders.
+  setForm(form) {
+    const g = this.game, us = [...this.selected].map(uid => g.units[uid]).filter(u => u.alive && u.kind !== 'tank');
+    let done = 0;
+    for (const u of us) { const r = g.setFormation(this.side, u.id, form); if (r.ok) done++; else this.hud.feed(`${u.id}: ${r.why}`, 'warn'); }
+    if (done && !this.armed && !this.losTool) this.hud.hint(`${us.length === 1 ? us[0].id : done + ' teams'}: ${FORM_NAME[form]}`, 1600);
+    this.ui(done ? 'order' : 'deny'); this.hud.update();
+  }
+  // Several units sent to one place stand to one another in the formation their teams are in: an arrowhead, abreast
+  // or in file, facing the way they are going. Each unit takes the nearest place still free, so they do not cross.
+  groupPlaces(us, wx, wy) {
+    if (us.length < 2) return us.map(() => [wx, wy]);
+    const lead = us.find(u => u.kind !== 'tank'), form = lead ? lead.form : 'wedge', gap = RULES.form.unitGap[form], slots = formSlots(form, us.length);
+    const cx = us.reduce((s, u) => s + u.x, 0) / us.length, cy = us.reduce((s, u) => s + u.y, 0) / us.length;
+    const far = dist(cx, cy, wx, wy) > 5, ca = far ? (wx - cx) / dist(cx, cy, wx, wy) : 0, sa = far ? (wy - cy) / dist(cx, cy, wx, wy) : -1;
+    const W = g => clamp(g, 6, this.game.map.w - 6), free = new Set(us), out = new Map();
+    for (const s of slots) {
+      const px = W(wx + (s[0] * ca - s[1] * sa) * gap), py = W(wy + (s[0] * sa + s[1] * ca) * gap);
+      let best = null; for (const u of free) if (!best || dist(u.x, u.y, px, py) < dist(best.x, best.y, px, py)) best = u;
+      free.delete(best); out.set(best, [px, py]);
+    }
+    return us.map(u => out.get(u));
+  }
   issue(kind, wx, wy, foe) {
     const g = this.game, us = [...this.selected].map(uid => g.units[uid]).filter(u => u.alive);
     let deny = false;
@@ -108,9 +156,9 @@ class App {
       for (const u of this.smokers()) { const r = g.throwSmoke(this.side, u.id, wx, wy); if (!r.ok) { deny = true; this.hud.feed(`${u.id}: ${r.why}`, 'warn'); } }
       this.armed = null; this.hud.hint(''); this.ui(deny ? 'deny' : 'order'); this.hud.update(); return;
     }
+    const places = kind === 'hold' || kind === 'fire' ? null : this.groupPlaces(us, wx, wy);
     us.forEach((u, i) => {
-      const ox = us.length > 1 ? ((i % 3) - 1) * 14 : 0, oy = us.length > 1 ? Math.floor(i / 3) * 14 : 0;
-      const o = kind === 'hold' ? { type: 'hold' } : kind === 'fire' ? { type: 'fire', x: foe ? foe.x : wx, y: foe ? foe.y : wy } : { type: kind === 'ambush' ? 'defend' : kind, x: wx + ox, y: wy + oy, ambush: kind === 'ambush' };
+      const o = kind === 'hold' ? { type: 'hold' } : kind === 'fire' ? { type: 'fire', x: foe ? foe.x : wx, y: foe ? foe.y : wy } : { type: kind === 'ambush' ? 'defend' : kind, x: places[i][0], y: places[i][1], ambush: kind === 'ambush' };
       const r = g.order(this.side, u.id, o);
       if (!r.ok) { deny = true; this.hud.feed(`${u.id}: ${r.why}`, 'warn'); }
     });
@@ -210,6 +258,7 @@ class App {
       if (e.code === 'Space') { e.preventDefault(); this.setSpeed(0); }
       else if (e.code === 'Digit1') this.setSpeed(1); else if (e.code === 'Digit2') this.setSpeed(2); else if (e.code === 'Digit3' || e.code === 'Digit4') this.setSpeed(4);
       else if (ORDER_KEYS[e.code] && !e.repeat && (this.selected.size || e.code === 'KeyG')) this.arm(ORDER_KEYS[e.code]);
+      else if (FORM_KEYS[e.code] && !e.repeat && this.selected.size) this.setForm(FORM_KEYS[e.code]);
       else if (e.code === 'KeyC') this.toggle('contours'); else if (e.code === 'KeyL') this.toggle('losTool');
       else if (e.code === 'Escape') { if (this.hud.radialOpen) this.hud.closeRadial(); else if (this.armed) { this.armed = null; this.hud.hint(''); } else this.selected.clear(); this.hud.update(); }
       else if (e.code === 'Tab') {

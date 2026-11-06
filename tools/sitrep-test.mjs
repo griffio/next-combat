@@ -4,6 +4,8 @@
 // 2. Size: the sitrep stays small enough to send every few seconds.
 // 3. The validator drops unknown units, unknown places and unknown orders, and clamps the rest.
 // 4. A stub commander's orders go through the remote commander and are carried out.
+// 5 to 12. Review regressions, grenades, the sneak order, the mortar, artillery, forces and unit kinds, formations,
+// names.
 import { Game } from '../src/sim/game.js';
 import { ScriptedCommander } from '../src/sim/scripted.js';
 import { RULES, UNITS, W, BUDGET, MAX_UNITS, DEFAULT_FORCE, PRESETS, OK, checkForce, forceCost, forceUnits } from '../src/sim/data.js';
@@ -263,6 +265,7 @@ const ok = (cond, what) => { if (!cond) { failed++; console.log('FAIL', what); }
   ok(mean(b.hits) < 14, `registered rounds land ${mean(b.hits).toFixed(1)} m off on average`);
   // moving loses the registrations and it must set up again before it fires
   const g2 = fixed(11, 'defend'), v = g2.unit(0, 'M1'); v.reg.push({ x: 1, y: 1 });
+  g2.checkEnd = () => {}; for (const e of g2.units) if (e.side === 1) { e.alive = false; for (const m of e.men) m.state = 1; }      // nobody to shell it on the way
   ok(g2.order(0, 'M1', { type: 'move', x: v.x + 20, y: v.y - 6 }).ok, 'mortar moves'); run(g2, 30);
   ok(!v.path && v.reg.length === 0, 'arrived; registrations gone');
   const t0 = g2.t; let first = -1; const tgt = find(g2, v, 'direct') || [v.x, v.y - 200];
@@ -340,9 +343,10 @@ const ok = (cond, what) => { if (!cond) { failed++; console.log('FAIL', what); }
   const c = g.unit(0, 'C1'), r = g.unit(0, 'R1');
   place(c, 470, 930); place(r, 530, 930);
   for (const kind of ['rush', 'move']) {
-    place(c, 470, 930); place(r, 530, 930);
+    place(c, 470, 930); place(r, 530, 930); c.settled = r.settled = false; g.order(0, 'C1', { type: 'hold' }); g.order(0, 'R1', { type: 'hold' }); run(g, 8);      // time to fall in
+    const yc = c.y, yr = r.y;
     g.order(0, 'C1', { type: kind, x: 470, y: 760 }); g.order(0, 'R1', { type: kind, x: 530, y: 760 }); run(g, 14);
-    const dc = 930 - c.y, dr = 930 - r.y;
+    const dc = yc - c.y, dr = yr - r.y;
     ok(dr > 12 && dc > dr * 1.18 && dc < dr * 1.45, `commandos ${kind} about ${Math.round((UNITS.commando.speed - 1) * 100)}% faster (${dc.toFixed(0)} m against ${dr.toFixed(0)} m in 14 s)`);
   }
   g.order(0, 'C1', { type: 'hold' }); g.order(0, 'R1', { type: 'hold' }); run(g, 3);
@@ -384,6 +388,113 @@ const ok = (cond, what) => { if (!cond) { failed++; console.log('FAIL', what); }
   ok(sr.units.length === 8 && sb.units.length === 11 && sb.units.filter(u => u.kind === 'commando').length === 2 && sb.units.find(u => u.id === 'C1').frags === UNITS.commando.frags && sb.units.find(u => u.id === 'R1').of === 7, 'the report lists the force that was picked, commandos with their grenades');
   ok(/Commandos \(C1, C2/.test(br) && br.includes(`${BUDGET.attack} points`) && br.includes(`${BUDGET.defend}`) && br.includes(`up to ${MAX_UNITS} units`) && /not told what the enemy picked/.test(br) && !/The enemy (attack|defend)s with:/.test(br) && /half as often/.test(br), 'the briefing describes the kinds of unit and the budgets, not the enemy\'s force');
   console.log('forces: ok');
+}
+
+// 11. Formations: the three shapes, men keeping them on the move and when halted in the open, the windows of a
+// building whatever the formation, no creeping, and the commander's formation field.
+{
+  const { FORMS, formSlots } = await import('../src/sim/data.js'), { applyOrders } = await import('../src/ai/orders.js');
+  const span = (a) => Math.max(...a) - Math.min(...a), R = RULES.form;
+  for (const n of [2, 4, 7]) {
+    const w = formSlots('wedge', n), l = formSlots('line', n), f = formSlots('file', n), zero = (ps) => Math.abs(ps.reduce((q, p) => q + p[0], 0)) < 1e-9 && Math.abs(ps.reduce((q, p) => q + p[1], 0)) < 1e-9;
+    ok(zero(w) && zero(l) && zero(f), `the places of ${n} men are about the middle of the formation`);
+    ok(span(l.map(p => p[0])) === 0 && span(l.map(p => p[1])) === n - 1 && new Set(l.map(p => p[1])).size === n, `${n} abreast: one rank, a place each`);
+    ok(span(f.map(p => p[1])) === 0 && span(f.map(p => p[0])) === n - 1 && f.every((p, i) => !i || p[0] < f[i - 1][0]), `${n} in file: one behind another`);
+    ok(w.every((p, i) => Math.abs((p[0] - w[0][0]) + Math.abs(p[1] - w[0][1])) < 1e-9) && w.every((p, i) => !i || p[0] < w[0][0]), `${n} in a wedge: one place at the point, every other as far back as it is out to the side`);
+  }
+  const quiet = (g) => { g.checkEnd = () => {}; for (const u of g.units) if (u.side === 1) { u.alive = false; for (const m of u.men) m.state = 1; } };
+  const place = (u, x, y) => { u.x = u.px = x; u.y = u.py = y; u.path = null; u.bld = -1; u.settled = true; u.men.forEach((m, i) => { m.x = m.px = m.sx = x + (i % 2) * 2.5; m.y = m.py = m.sy = y + (i >> 1) * 2.5; m.inB = false; m.supp = 0; }); };
+  const run = (g, sec) => { for (let i = 0; i < sec * 20; i++) { g.step(); g.events.length = 0; } };
+  // the men's spread along the way the unit faces, and across it
+  const shape = (u) => { const ca = Math.cos(u.facing), sa = Math.sin(u.facing), fit = u.men.filter(m => m.state === OK), al = fit.map(m => (m.x - u.x) * ca + (m.y - u.y) * sa), ac = fit.map(m => -(m.x - u.x) * sa + (m.y - u.y) * ca), top = Math.max(...al);
+    return { along: span(al), across: span(ac), point: al.filter(v => v > top - 1).length === 1 && Math.abs(ac[al.indexOf(top)]) < 1.5, mid: Math.hypot(al.reduce((q, v) => q + v, 0), ac.reduce((q, v) => q + v, 0)) / fit.length }; };
+  const g = new Game({ seed: 12, blueRole: 'attack' }); quiet(g);
+  const u = g.unit(0, 'R1');
+  ok(u.form === 'wedge' && !g.setFormation(0, 'R1', 'blob').ok && !g.setFormation(0, 'T1', 'line').ok && !g.setFormation(0, 'R99', 'line').ok && g.setFormation(0, 'S1', 'file').ok, 'a wedge to start with; an unknown formation, a tank and an unknown unit are refused; a two-man team may form too');
+  const seen = {};
+  for (const form of FORMS) {
+    place(u, 500, 940); ok(g.setFormation(0, 'R1', form).ok && u.form === form, `${form} set`); run(g, 8);      // time to fall in
+    const before = { x: u.x, y: u.y };
+    g.order(0, 'R1', { type: 'move', x: 500, y: 800 }); const jump = Math.hypot(u.x - before.x, u.y - before.y); run(g, 16);
+    const mv = shape(u), moving = !!u.path, went = before.y - u.y;
+    while (u.path) run(g, 1); run(g, 8);
+    const head = Math.min(...u.men.map(m => Math.hypot(m.x - 500, m.y - 800)));
+    g.settle(u); const near = u.men.every(m => Math.hypot(m.sx - g.slot(u, m.si, 7)[0], m.sy - g.slot(u, m.si, 7)[1]) <= R.reach + 0.01) && new Set(u.men.map(m => m.si)).size === 7;
+    run(g, 4); seen[form] = { mv, moving, went, jump, head, halt: shape(u), near };
+  }
+  const { wedge: W7, line: L7, file: F7 } = seen, fmt = (q) => `${q.along.toFixed(0)} m deep, ${q.across.toFixed(0)} m wide`;
+  ok(L7.moving && L7.mv.along < 2.5 && L7.mv.across > 5.5 * R.gap.line, `on the move, abreast is one rank (${fmt(L7.mv)})`);
+  ok(F7.moving && F7.mv.across < 2.5 && F7.mv.along > 5.5 * R.gap.file, `on the move, a file is one behind another (${fmt(F7.mv)})`);
+  ok(W7.moving && W7.mv.point && W7.mv.along > 2.5 * R.gap.wedge && W7.mv.across > 5 * R.gap.wedge, `on the move, a wedge has one man at the point and its wings back (${fmt(W7.mv)})`);
+  ok([W7, L7, F7].every(q => q.jump < 0.01 && q.mv.mid < 1.5 && q.went > 20), `a team that has fallen in sets off at once, and the unit's position is the middle of its men (${[W7, L7, F7].map(q => q.went.toFixed(0)).join(', ')} m in 16 s)`);
+  ok([W7, L7, F7].every(q => q.head < R.reach + 2.5), `the foremost man ends at the place ordered, in any formation (${[W7, L7, F7].map(q => q.head.toFixed(1)).join(', ')} m from it)`);
+  ok(L7.near && F7.near && W7.near, `halted in the open, each man is within ${R.reach} m of his place`);
+  ok(L7.halt.across > 12 && L7.halt.across > L7.halt.along * 1.5 && F7.halt.along > 12 && F7.halt.along > F7.halt.across * 1.5, `halted, abreast is still wide (${fmt(L7.halt)}) and a file still long (${fmt(F7.halt)})`);
+  // a file follows its path round a corner: no man is ever far off the path
+  place(u, 500, 940); g.setFormation(0, 'R1', 'file'); run(g, 8);
+  u.path = [[u.x, u.y], [u.x, u.y - 40], [u.x + 60, u.y - 40]]; u.pathI = 1; u.order = { type: 'move', x: u.x + 60, y: u.y - 40, fx: null, fy: null, ambush: false, t: g.t }; u.settled = false;
+  const P = u.path.map(q => [q[0], q[1]]), off = (m) => Math.min(...[0, 1].map(k => { const a = P[k], b = P[k + 1], L = Math.hypot(b[0] - a[0], b[1] - a[1]), t = Math.max(-0.3, Math.min(1.3, ((m.x - a[0]) * (b[0] - a[0]) + (m.y - a[1]) * (b[1] - a[1])) / (L * L))); return Math.hypot(m.x - a[0] - (b[0] - a[0]) * t, m.y - a[1] - (b[1] - a[1]) * t); }));
+  let worst = 0, turned = false; for (let i = 0; i < 20 * 45 && u.path; i++) { g.step(); g.events.length = 0; if (i > 100) for (const m of u.men) worst = Math.max(worst, off(m)); if (u.pathI === 2) turned = true; }
+  ok(turned && worst < 2.5, `a file keeps to its path round a right-angle corner (worst ${worst.toFixed(1)} m off it)`);
+  // told again and again to defend where it stands, a team stays where it stands
+  place(u, 500, 900); g.setFormation(0, 'R1', 'wedge'); g.order(0, 'R1', { type: 'defend', x: 500, y: 900 }); run(g, 5);
+  const x0 = u.x, y0 = u.y; for (let i = 0; i < 8; i++) { g.order(0, 'R1', { type: 'defend', x: u.x, y: u.y, fx: 500, fy: 200 }); run(g, 4); }
+  ok(Math.hypot(u.x - x0, u.y - y0) < 5, `a wedge told eight times to defend where it stands does not creep (${Math.hypot(u.x - x0, u.y - y0).toFixed(1)} m)`);
+  // an order may carry the formation; one that is not a formation is ignored
+  ok(g.order(0, 'R2', { type: 'move', x: 420, y: 880, form: 'file' }).ok && g.unit(0, 'R2').form === 'file' && g.order(0, 'R2', { type: 'move', x: 420, y: 870, form: 'heap' }).ok && g.unit(0, 'R2').form === 'file', 'an order carries a formation, and ignores one it does not know');
+  // in a building the men take the windows whatever the formation; it is theirs again when they come out
+  const g2 = new Game({ seed: 12, blueRole: 'defend' }), d = g2.unit(0, 'R1'), bld = d.bld;
+  ok(bld >= 0 && g2.setFormation(0, 'R1', 'line').ok, 'a garrison may be told its formation'); run(g2, 3);
+  ok(d.bld === bld && d.men.every(m => m.inB) && d.form === 'line', 'and stays at its windows');
+  // the commander: the field is kept, an unknown value dropped, the answer validates twice the same
+  const g3 = new Game({ seed: 12, blueRole: 'attack' }), ctx = { units: ['R1', 'R2', 'T1'], landmarks: landmarks(), contacts: [], w: 1000, h: 1000 };
+  const item = ORDERS_SCHEMA.properties.orders.items;
+  const p = validateOrders({ intent: '', radio: '', notes: '', nextReviewIn: 20, artillery: '', orders: [{ unit: 'R1', order: 'move', at: 'Gully', face: '', formation: 'file' }, { unit: 'R2', order: 'defend', at: 'Mid Hedge', face: 'Church', formation: 'sideways' }, { unit: 'T1', order: 'move', at: 'South Road', face: '', formation: 'line' }] }, ctx);
+  const again = validateOrders(p, ctx), res = applyOrders(g3, 0, again);
+  ok(item.required.includes('formation') && FORMS.every(f => item.properties.formation.enum.includes(f)) && item.properties.formation.enum.includes(''), 'the schema has the formation field');
+  ok(p.orders.length === 3 && p.orders[0].form === 'file' && p.orders[1].form === '' && again.orders[0].form === 'file' && again.orders[2].form === 'line', 'the validator keeps a formation, drops one it does not know, and reads its own output');
+  ok(res.every(r => r.ok) && g3.unit(0, 'R1').form === 'file' && g3.unit(0, 'R2').form === 'wedge', 'the orders are carried out with their formations');
+  const sr = buildSitrep(g3, 0, {});
+  ok(sr.units.find(x => x.id === 'R1').formation === 'file' && sr.units.find(x => x.id === 'R2').formation === undefined && /single file/.test(briefing('attack')) && /abreast/.test(briefing('defend')), 'the report shows a formation that is not a wedge, and the briefing explains them');
+  console.log('formations: ok');
+}
+
+// 12. Names: a roster is cleaned before it is used, the game names every man and gives him a rank, the names
+// make no difference to the fighting, and the messages carry them.
+{
+  const { cleanNames, builtinNames } = await import('../src/sim/names.js'), { handleNames } = await import('../server/commander.js');
+  const c = cleanNames(['John Smith', 'Jan van der Berg', "Sean O'Neill", 'José  García-López', '<script>alert(1)</script> Evil', 'Mononym', 'Bob Smith', { first: 'Zed', last: 'Zimmer' }, { first: 'X', last: 'Short' }, 42, null, 'Max Mustermann99', 'A'.repeat(40) + ' ' + 'B'.repeat(40)]);
+  ok(c.map(n => n.first + '|' + n.last).join(',') === "John|Smith,Jan|van der Berg,Sean|O'Neill,José|García-López,scriptalertscr|Evil,Zed|Zimmer,Max|Mustermann", `a roster is cleaned (markup and digits stripped; one-word, one-letter, repeated-surname, non-string and overlong entries dropped): ${c.map(n => n.first + ' ' + n.last).join(', ')}`);
+  ok(c.every(n => /^[\p{L}' -]+$/u.test(n.first + n.last)) && cleanNames('nope').length === 0 && cleanNames(['A B', 'C D', 'E F'].map(x => x + 'x y'), 2).length <= 2, 'nothing but letters, spaces, hyphens and apostrophes gets through, and no more than asked');
+  const b1 = builtinNames(7, 150), b2 = builtinNames(7, 150), b3 = builtinNames(8, 150);
+  ok(b1.length === 150 && new Set(b1.map(n => n.last)).size === 150 && JSON.stringify(b1) === JSON.stringify(b2) && JSON.stringify(b1) !== JSON.stringify(b3), 'the built-in names: as many as asked, no surname twice, the same for the same seed');
+  ok(builtinNames(7, 30, new Set(['smith', 'baker'])).every(n => !['Smith', 'Baker'].includes(n.last)), 'and none of the surnames already taken');
+  // in a game
+  const given = ['Alan Jeffries', 'Bob Marsh', 'Carl Carter', 'Dai Evans', 'Ed Dupont'];
+  const g = new Game({ seed: 4, blueRole: 'attack', names: given }), plain = new Game({ seed: 4, blueRole: 'attack' });
+  const r1 = g.unit(0, 'R1'), need = g.men.length + g.units.filter(u => u.kind === 'tank').length;
+  ok(r1.men.slice(0, 5).map(m => `${m.first} ${m.last}`).join(',') === given.join(',') && r1.men[0].name === 'Capt Jeffries' && r1.men[1].rank === 'Cpl' && r1.men[2].name === 'Pvt Carter', `the roster is handed out in order, with ranks: ${r1.men.slice(0, 3).map(m => m.name).join(', ')}`);
+  ok(new Set([...g.men.map(m => m.last.toLowerCase()), ...g.units.filter(u => u.cmdr).map(u => u.cmdr.split(' ').slice(1).join(' ').toLowerCase())]).size === need && g.men.every(m => m.first && m.last && m.rank && m.name === `${m.rank} ${m.last}`), `every man has a name, and no surname is used twice (${need} of them)`);
+  ok(g.unit(0, 'R2').men[0].rank === 'Sgt' && g.unit(0, 'C1').men[0].rank === 'Lt' && g.unit(0, 'S1').men[0].rank === 'Sgt' && g.unit(0, 'K1').men[1].rank === 'Pvt' && g.unit(1, 'R1').men[0].rank === 'Capt' && /^Lt /.test(g.unit(0, 'T1').cmdr)
+    && g.men.filter(m => m.rank === 'Capt').length === 2, 'one captain a side, the leader of its first squad; sergeants, lieutenants and a tank commander where they belong');
+  ok(r1.label === 'Rifle Sq 1' && g.unit(0, 'C2').label === 'Commando 2' && g.unit(0, 'K1').label === 'Rocket 1' && g.unit(0, 'T1').label === 'Tank', 'units are labelled for messages');
+  const play = (q) => { const cmd = [new ScriptedCommander(q, 0), new ScriptedCommander(q, 1)]; while (!q.over && q.t < 420) { cmd[0].tick(RULES.dt); cmd[1].tick(RULES.dt); q.step(); q.events.length = 0; } return q; };
+  play(g); play(plain);
+  ok(g.hash() === plain.hash() && g.log.length === plain.log.length, 'the same battle is fought whatever the men are called');
+  const cas = g.log.filter(e => e.type === 'casualty'), st = g.log.filter(e => e.type === 'state'), RANK = '(Capt|Lt|Sgt|Cpl|Pvt)', UNIT = '(Rifle Sq|Commando|Sniper|Rocket|Mortar) \\d+';
+  ok(cas.length > 3 && cas.every(e => new RegExp(`^${RANK} [\\p{L}' -]+ \\(${UNIT}\\) (killed|wounded) (by|in) `, 'u').test(e.text)), `a casualty is reported by name: "${cas[0] && cas[0].text}"`);
+  ok(st.length > 0 && st.every(e => new RegExp(`^${UNIT} \\(${RANK} [\\p{L}' -]+\\) is (steady|shaken|pinned|broken)$`, 'u').test(e.text)) && st.filter(e => / broken$/.test(e.text)).length === st.filter(e => /broken/.test(e.text)).length, `a unit's state is reported with its leader: "${st[0] && st[0].text}"`);
+  ok(cas.some(e => cas.filter(o => o.text.split(' (')[0] === e.text.split(' (')[0]).length === 1), 'a man is a casualty once');
+  // the leader is the senior man still fit
+  const q = new Game({ seed: 4, blueRole: 'attack' }), u = q.unit(0, 'R2'); const before = q.leaderName(u); u.men[0].state = 2;
+  ok(before === u.men[0].name && q.leaderName(u) === u.men[1].name && /^Cpl /.test(q.leaderName(u)), 'with its sergeant down the corporal speaks for the squad');
+  // what the commander is told, and the endpoint's refusals (no model is called here)
+  const sr = buildSitrep(q, 0, {});
+  ok(sr.units.find(x => x.id === 'R2').leader === u.men[1].name && sr.units.find(x => x.id === 'T1').leader === q.unit(0, 'T1').cmdr && /by name/.test(briefing('attack')), 'the report names each unit\'s leader');
+  const post = (body, method = 'POST') => handleNames(new Request('http://local/names', { method, headers: { 'content-type': 'application/json' }, body: method === 'POST' ? body : undefined }), {});
+  const bad = await Promise.all([post('{"count":0}'), post('{"count":999}'), post('{"count":"7"}'), post('not json'), post(undefined, 'GET'), post('{"count":5}')]);
+  ok(bad.slice(0, 4).every(r => r.status === 400) && bad[4].status === 405 && bad[5].status === 502 && /GATEWAY/.test((await bad[5].json()).error), 'the names endpoint refuses a bad count, a bad body and a GET, and says what it lacks when it has no gateway');
+  console.log('names: ok');
 }
 
 console.log(failed ? `${failed} FAILED` : 'PASS');

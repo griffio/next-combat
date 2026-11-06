@@ -64,6 +64,12 @@ button:disabled { opacity: 0.4; cursor: default; }
 #orders { display: flex; gap: 5px; flex-wrap: wrap; }
 #orders button { background: var(--panel); }
 #orders button.on { background: rgba(230, 180, 85, 0.4); }
+/* formations: three buttons that show which one the selected teams are in */
+#forms { display: flex; gap: 2px; margin-left: 8px; }
+#forms button { display: flex; align-items: center; gap: 5px; padding: 0 9px; }
+#forms svg { width: 18px; height: 18px; fill: currentColor; flex: none; }
+#forms button:first-child { border-radius: 4px 0 0 4px; } #forms button:last-child { border-radius: 0 4px 4px 0; } #forms button:not(:first-child):not(:last-child) { border-radius: 0; }
+.card .form { color: var(--dim); font-size: 13px; margin: 0 auto 0 5px; line-height: 1; }
 #btn-arty { margin-left: auto; border-color: var(--amber); }
 #btn-arty b { color: var(--amber); margin-left: 4px; }
 #hint { position: absolute; left: 50%; transform: translateX(-50%); bottom: calc(150px + var(--sab)); background: var(--panel); border: 1px solid var(--amber); border-radius: 4px; padding: 5px 12px; font-size: 13px; pointer-events: none; opacity: 0; transition: opacity 0.2s; white-space: nowrap; }
@@ -114,6 +120,7 @@ h2 { margin: 16px 0 8px; font-size: 14px; letter-spacing: 0.14em; text-transform
 #db-stats { display: grid; grid-template-columns: repeat(auto-fit, minmax(170px, 1fr)); gap: 8px; margin-top: 10px; }
 #db-stats div { background: rgba(233, 230, 214, 0.06); border: 1px solid var(--line); border-radius: 4px; padding: 8px 10px; font-size: 13px; color: var(--dim); }
 #db-stats b { display: block; font-size: 22px; color: var(--ink); font-weight: 600; }
+#db-roll p { margin: 4px 0; font-size: 14px; line-height: 1.5; color: var(--ink); } #db-roll b { color: var(--amber); font-weight: 600; } #db-roll span { color: var(--dim); }
 #db-timeline { display: flex; flex-direction: column; gap: 6px; font-size: 14px; }
 .tl { display: grid; grid-template-columns: 58px 1fr; gap: 10px; border-left: 3px solid var(--line); padding: 4px 0 4px 10px; }
 .tl.plan { border-left-color: var(--red); } .tl.event { border-left-color: var(--dim); color: var(--dim); } .tl.down { border-left-color: var(--amber); color: var(--amber); }
