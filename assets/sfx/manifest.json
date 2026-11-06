@@ -281,7 +281,7 @@
    "takes": [
     {
      "file": "ui_order_a.mp3",
-     "dur": 0.48,
+     "dur": 0.16,
      "src": "elevenlabs"
     }
    ]

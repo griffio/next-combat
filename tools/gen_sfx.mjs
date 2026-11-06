@@ -117,8 +117,8 @@ const SOUNDS = [
     'Seamless loop: the rumble of a battle several kilometres away, muffled low thuds of distant artillery and explosions and the faint far-off crackle of small-arms fire, all heavily muffled by distance. Low and continuous, nothing close.' + NO] },
   { id: 'ui_select', cat: 'ui', dur: 0.5, inf: 0.7, level: -30, lp: 1500, cc0: ['ui_select'], texts: [      // heard on every tap: kept low and dull
     'A tiny soft click blip for selecting a unit in the interface of a military tactics game: one short clean high tick. Very short, dry, no reverb.' + NO] },
-  { id: 'ui_order', cat: 'ui', dur: 0.5, inf: 0.7, cc0: ['ui_click'], texts: [
-    'A short two-tone rising confirmation beep from a military field computer, clean and dry, order acknowledged. Very short, no reverb.' + NO] },
+  { id: 'ui_order', cat: 'ui', dur: 0.5, inf: 0.8, level: -24, lp: 4500, cc0: ['ui_click'], texts: [      // a click, not a beep: heard at every order (the take was all top: the low-pass gives it body)
+    'A single short mechanical click: a sturdy metal toggle switch flicked once. One crisp, dry, solid click with a little body. No beep, no tone, no chime, no ringing, no electronic sound, no reverb.' + NO] },
   { id: 'ui_deny', cat: 'ui', dur: 0.5, inf: 0.7, texts: [
     'A short low error buzz, a dull negative denied tone from a military field computer. Very short, dry, no reverb.' + NO] },
   { id: 'ui_radio', cat: 'ui', dur: 0.6, inf: 0.7, cc0: ['radio_squelch'], texts: [

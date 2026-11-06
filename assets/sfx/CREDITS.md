@@ -40,7 +40,7 @@ Written by `tools/gen_sfx.mjs` with `manifest.json`; run the tool again rather t
 | ambience_a.wav | ambience | 8.91 |
 | battle_a.wav | battle | 7.11 |
 | ui_select_a.mp3 | ui_select | 0.14 |
-| ui_order_a.mp3 | ui_order | 0.48 |
+| ui_order_a.mp3 | ui_order | 0.16 |
 | ui_deny_a.mp3 | ui_deny | 0.46 |
 | ui_radio_a.mp3 | ui_radio | 0.60 |
 | ui_flag_won_a.mp3 | ui_flag_won | 1.48 |

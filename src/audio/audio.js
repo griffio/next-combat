@@ -193,7 +193,7 @@ export class Sound {
       case 'battle': b = mk(8, (t) => { lp += (noise() - lp) * 0.02; if (Math.random() < 1.5 / sr) e = 1; e *= 1 - 6 / sr; return lp * (0.4 + 3 * e) * (0.6 + 0.4 * Math.sin(TAU * t / 8)); }); break;
       case 'fire': b = mk(3, (t) => { if (Math.random() < 25 / sr) e = 0.5 + Math.random(); e *= 1 - 90 / sr; lp += (noise() - lp) * 0.5; return lp * (0.12 + e); }); break;
       case 'ui_select': b = mk(0.05, (t) => Math.sin(TAU * 620 * t) * Math.exp(-t * 90) * 0.5); break;
-      case 'ui_order': b = tones([880, 1320], 0.07); break;
+      case 'ui_order': b = mk(0.05, (t) => { lp += (noise() - lp) * 0.45; return lp * Math.exp(-t * 240) * 1.4; }); break;      // a click
       case 'ui_deny': b = mk(0.22, (t) => Math.sign(Math.sin(TAU * 150 * t)) * Math.exp(-t * 6)); break;
       case 'ui_radio': b = mk(0.25, (t) => noise() * (t < 0.02 || t > 0.23 ? 1 : 0.45)); break;
       case 'ui_flag_won': b = tones([523, 784], 0.16); break;
