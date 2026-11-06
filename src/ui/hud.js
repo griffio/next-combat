@@ -21,6 +21,8 @@ export class Hud {
     for (const id of ['pick-role', 'pick-tier']) for (const b of $(id).querySelectorAll('button')) b.onclick = () => { for (const o of $(id).querySelectorAll('button')) o.classList.toggle('on', o === b); };
     $('start').onclick = () => app.start({ role: $('pick-role').querySelector('.on').dataset.role, tier: $('pick-tier').querySelector('.on').dataset.tier });
     $('again').onclick = () => app.toLobby();
+    // a flag's chip takes the view to that flag
+    $('flags').onclick = (e) => { const el = e.target.closest('.flag'), f = el && app.game && app.game.flags.find(x => x.id === el.dataset.f); if (f) { app.centreOn(f); app.ui('select'); } };
   }
   screen(name) { for (const s of ['lobby', 'debrief', 'fatal']) $(s).classList.toggle('hidden', s !== name); $('hud').classList.toggle('hidden', name !== 'battle'); if (name !== 'battle') this.closeRadial(); }
   fatal(msg) { $('fatal-msg').textContent = msg; this.screen('fatal'); }
@@ -37,7 +39,7 @@ export class Hud {
       $('cards').appendChild(el);
       this.cards.set(u.uid, { el, men: el.querySelector('.men'), bar: el.querySelector('.bar i'), supp: el.querySelector('.supp i'), st: el.querySelector('.st'), key: '' });
     }
-    $('flags').innerHTML = g.flags.map(f => `<div class="flag" data-f="${f.id}">${esc(f.name)}<i></i></div>`).join('');
+    $('flags').innerHTML = g.flags.map(f => `<button class="flag" data-f="${f.id}" title="Go to ${esc(f.name)}">${esc(f.name)}<i></i></button>`).join('');
   }
 
   update() {
