@@ -296,8 +296,7 @@ export class Scene {
         D.push(x - ca * len, y - sa * len, len * 1.3, len * 1.3, 0, K.GLOW, 0, 0, 1, 0.6, 0.25, 0.6);
       } else if (inView(x, y, 30)) {
         const len = Math.min(Math.max(8, 14 * pxm), gone * 0.5 + 1), w = Math.max(0.24, 2.2 * pxm);
-        A.push(x - ca * len, y - sa * len, len, w, s.dir, K.TRACER, 0, 0, 1, 0.86, 0.5, 1);
-        D.push(x, y, w * 4, w * 4, 0, K.GLOW, 0, 0, 1, 0.8, 0.45, 0.7);
+        A.push(x - ca * len, y - sa * len, len, w, s.dir, K.TRACER, 0, 0, 1, 0.86, 0.5, 1);      // a straight line, no glow at its tip
       }
     }
 
