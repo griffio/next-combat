@@ -1,6 +1,6 @@
 // What an LLM commander may answer, and the validation that turns any answer into orders the game can carry out.
 // Shared by the page, the Node dev server and the Cloudflare Worker, so it stays free of browser and server specifics.
-export const ORDER_KINDS = ['move', 'rush', 'defend', 'ambush', 'fire', 'hold'];
+export const ORDER_KINDS = ['move', 'rush', 'defend', 'ambush', 'fire', 'hold', 'smoke'];
 
 export const ORDERS_SCHEMA = {
   type: 'object', additionalProperties: false,
@@ -12,7 +12,7 @@ export const ORDERS_SCHEMA = {
         type: 'object', additionalProperties: false, required: ['unit', 'order', 'at', 'face'],
         properties: {
           unit: { type: 'string', description: 'a unit id from the sitrep, e.g. R2, S1, K1, T1' },
-          order: { type: 'string', enum: ORDER_KINDS, description: 'move: go there cautiously by a covered route, stopping to return fire. rush: run there by the direct route without firing. defend: go there (or stay), take the best cover or the windows of a building, face "face". ambush: defend, but hold fire until an enemy is within 60 m or the unit is fired on. fire: stay put and fire on the place or contact in "at" for 45 s (the tank shells it, a launcher fires rockets at it, rifles suppress it). hold: stop where it is' },
+          order: { type: 'string', enum: ORDER_KINDS, description: 'move: go there cautiously by a covered route, stopping to return fire. rush: run there by the direct route without firing. defend: go there (or stay), take the best cover or the windows of a building, face "face". ambush: defend, but hold fire until an enemy is within 60 m or the unit is fired on. fire: stay put and fire on the place or contact in "at" for 45 s (the tank shells it, a launcher fires rockets at it, rifles suppress it). hold: stop where it is. smoke: a rifle team throws one of its smoke grenades toward "at" (up to 35 m; farther and it lands as far as it can be thrown) and carries on with the order it has; may be given alongside another order for the same unit' },
           at: { type: 'string', description: 'where: a landmark name exactly as listed in the briefing, a contact id such as c12, or map coordinates "x,y" in metres. "" for hold' },
           face: { type: 'string', description: 'for defend and ambush: what to face, as a landmark name, a contact id or "x,y". "" otherwise or when unsure' },
         },
@@ -51,11 +51,12 @@ export function validateOrders(raw, ctx) {
     if (!o || typeof o !== 'object') continue;
     const unit = clean(o.unit, 8).toUpperCase();
     if (!ctx.units.includes(unit)) { dropped.push({ unit: unit || '?', why: 'no such unit' }); continue; }
-    if (seen.has(unit)) continue;
+    const key = o.order === 'smoke' ? unit + ':smoke' : unit;      // smoke is thrown on top of the unit's order, not instead of it
+    if (seen.has(key)) continue;
     if (!ORDER_KINDS.includes(o.order)) { dropped.push({ unit, why: 'unknown order' }); continue; }
     const p = place(o.at) || (fin(o.x) && fin(o.y) ? xy(o.x, o.y, clean(o.at, 60)) : null), f = place(o.face) || (fin(o.fx) && fin(o.fy) ? xy(o.fx, o.fy) : null);
     if (o.order !== 'hold' && !p) { dropped.push({ unit, why: `no such place "${clean(o.at, 30)}"` }); continue; }
-    seen.add(unit);
+    seen.add(key);
     orders.push({ unit, order: o.order, x: p ? p.x : null, y: p ? p.y : null, at: p ? p.at : '', fx: f ? f.x : null, fy: f ? f.y : null });
   }
   const a = place(raw.artillery);
@@ -69,7 +70,7 @@ export function applyOrders(game, side, plan) {
   const out = [];
   for (const o of plan.orders) {
     const type = o.order === 'ambush' ? 'defend' : o.order;
-    const r = game.order(side, o.unit, { type, x: o.x, y: o.y, fx: o.fx, fy: o.fy, ambush: o.order === 'ambush' });
+    const r = type === 'smoke' ? game.throwSmoke(side, o.unit, o.x, o.y) : game.order(side, o.unit, { type, x: o.x, y: o.y, fx: o.fx, fy: o.fy, ambush: o.order === 'ambush' });
     out.push({ unit: o.unit, order: o.order, at: o.at, ok: r.ok, why: r.ok ? undefined : r.why });
   }
   if (plan.artillery) { const r = game.callArtillery(side, plan.artillery.x, plan.artillery.y); out.push({ unit: 'ARTY', order: 'fire mission', at: plan.artillery.at, ok: r.ok, why: r.ok ? undefined : r.why }); }

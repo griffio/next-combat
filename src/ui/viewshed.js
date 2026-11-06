@@ -16,7 +16,9 @@ export function viewshed(T, x, y, eyeH = 1.6, ignore = 1.5, R = 700) {
       if ((g + 0.9 - ez) / s >= horizon) data[((py * ik) | 0) * nx + ((px * ik) | 0)] = 255;
       if (s <= ignore) continue;
       const top = (g + T.obj[k] - ez) / s; if (top > horizon) horizon = top;
-      const v = T.veg[k]; if (v > 0) { conceal += v * step * 0.055; if (conceal > 2.2) break; }      // the wood closes in
+      const v = T.veg[k]; if (v > 0) conceal += v * step * 0.055;
+      for (const c of T.smokes) { const cx = px - c.x, cy = py - c.y; if (cx * cx + cy * cy < c.r * c.r) conceal += c.k * step; }
+      if (conceal > 2.2) break;      // the wood, or the smoke, closes in
     }
   }
   // soften the edge: the grid is 4 m to a cell and is drawn stretched over the ground

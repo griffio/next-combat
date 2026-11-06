@@ -6,7 +6,7 @@ import { F } from '../world/terrain.js';
 import { makeCrossroads } from '../world/crossroads.js';
 import { Nav, MC } from './nav.js';
 import { UNITS, TANK, OOB, RULES, STANCE_H, STANCE_EYE, STANCE_SPOT, STAND, CROUCH, PRONE, OK, DEAD } from './data.js';
-import { stepCombat, stepShells, stepArtillery, callArtillery } from './combat.js';
+import { stepCombat, stepShells, stepArtillery, callArtillery, throwSmoke, stepSmoke } from './combat.js';
 import { stepMorale } from './morale.js';
 import { stepTank, tankOrder } from './vehicles.js';
 
@@ -31,6 +31,7 @@ export class Game {
     this.buildings = this.map.buildings;
     this.units = []; this.men = [];
     this.shells = []; this.missions = []; this.fires = [];
+    this.smokes = this.T.smokes;      // smoke clouds: the terrain's line of sight reads the same list
     this.events = [];    // transient, for sound and effects: the page drains it every frame
     this.log = [];       // the match's history: {t, side (who knows it, -1 both), type, text, x, y}
     this.exposure = EXPOSURE || (EXPOSURE = this.buildExposure());
@@ -46,7 +47,7 @@ export class Game {
       uid: this.units.length, id, side, kind, name: spec.name, x, y, px: x, py: y, facing, alive: true, men: [], fit: spec.men.length,
       morale: 100, state: 'steady', mstate: 'steady', pinned: false, suppAvg: 0, threat: null, hitAt: -99, firedAt: -99,
       order: { type: 'hold', x, y, fx: null, fy: null, ambush: false, t: 0 }, path: null, pathI: 0, moving: false, haltUntil: 0, nextHalt: 0, settled: false,
-      bld: -1, visT: -1, lastSeen: null, refused: null, fleeing: false, fleeAt: -99, sprung: false, rockets: spec.rockets || 0,
+      bld: -1, visT: -1, lastSeen: null, refused: null, fleeing: false, fleeAt: -99, sprung: false, rockets: spec.rockets || 0, frags: spec.frags || 0, smokes: spec.smokes || 0, grenT: 0,
     };
     if (kind === 'tank') Object.assign(u, { dir: facing, pdir: facing, tdir: facing, ptdir: facing, speed: 0, hp: TANK.hp, immob: false, cdMain: 2, cdCoax: 1, target: null, aimT: 0, shockT: -99, firedT: -99, wreck: false, recoil: 0 });
     this.units.push(u);
@@ -124,6 +125,8 @@ export class Game {
   }
 
   callArtillery(side, x, y) { return callArtillery(this, side, x, y); }
+  // a unit throws one smoke grenade toward a point; it keeps its order. Returns { ok } or { ok: false, why }
+  throwSmoke(side, id, x, y) { return throwSmoke(this, side, id, x, y); }
 
   // ---- taking cover ------------------------------------------------------------------------------------------
   // The team stops here: in or beside a standing building its men take the windows that face the threat; anywhere
@@ -242,7 +245,7 @@ export class Game {
       const L = this.T.los(e.x, e.y, e.z, x, y, base, top, e.ig, ig);
       if (L.frac <= 0) continue;
       let p = pb * Math.pow(L.frac, 0.6) * Math.exp(-1.6 * L.conceal);
-      if (d < 25) p = Math.max(p, 0.8);
+      if (d < 25 && L.smoke < 1) p = Math.max(p, 0.8);      // this close he is seen, unless smoke lies between
       if (p > best) best = p;
     }
     return best;
@@ -334,6 +337,7 @@ export class Game {
     stepCombat(this, dt, fwd);
     stepShells(this, dt);
     stepArtillery(this, dt);
+    stepSmoke(this, dt);
     if (this.tickN % MORALE_EVERY === 0) stepMorale(this, MORALE_EVERY * dt);
     this.stepFlags(dt);
     for (let i = this.fires.length - 1; i >= 0; i--) if (this.fires[i].until < this.t) this.fires.splice(i, 1);

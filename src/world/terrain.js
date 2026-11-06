@@ -26,7 +26,8 @@ export class Terrain {
     this.water = -1000;                   // no water on this map; kept so the copied line-of-sight maths is unchanged
     this.dirty = null;                    // {x0,y0,x1,y1} in cells for GPU re-upload
     this.navRect = null;                  // cells changed since the nav grid was built
-    this.L = { frac: 1, conceal: 0, blockD: -1 };
+    this.smokes = [];                     // smoke clouds {x, y, r, k}: the game's own list, read by los()
+    this.L = { frac: 1, conceal: 0, blockD: -1, smoke: 0 };
   }
   idx(x, y) {
     const cx = clamp((x / this.cell) | 0, 0, this.nx - 1), cy = clamp((y / this.cell) | 0, 0, this.ny - 1);
@@ -50,12 +51,13 @@ export class Terrain {
   // Line of sight from eye (ax,ay,aEye) to a target body spanning heights [bBase,bTop] (absolute metres).
   // Obstacles within ignoreA of the eye and ignoreB of the target are skipped, which is how a man at a window
   // sees out of (and is seen in) his own building. Returns this.L = {frac: visible fraction of the body 0..1,
-  // conceal: vegetation concealment along the ray, blockD: distance at which the ray was blocked, -1 if not}.
+  // conceal: vegetation and smoke concealment along the ray, smoke: the smoke's share of it, blockD: distance at
+  // which the ray was blocked, -1 if not}.
   los(ax, ay, aEye, bx, by, bBase, bTop, ignoreA = 1.2, ignoreB = 1.2) {
     const L = this.L;
     const dx = bx - ax, dy = by - ay;
     const D = Math.hypot(dx, dy);
-    L.frac = 1; L.conceal = 0; L.blockD = -1;
+    L.frac = 1; L.conceal = 0; L.blockD = -1; L.smoke = 0;
     if (bTop <= bBase) { L.frac = 0; return L; }
     if (D < 0.5) return L;
     const step = this.cell * 0.85;
@@ -90,6 +92,19 @@ export class Terrain {
       }
     }
     L.frac = clamp((bTop - zmin) / (bTop - bBase), 0, 1);
+    // smoke: every metre of the line that lies inside a cloud hides a little more
+    if (this.smokes.length) {
+      let sm = 0;
+      const A = D * D;
+      for (const s of this.smokes) {
+        const fx = ax - s.x, fy = ay - s.y, B = 2 * (fx * dx + fy * dy), C = fx * fx + fy * fy - s.r * s.r;
+        let disc = B * B - 4 * A * C; if (disc <= 0) continue;
+        disc = Math.sqrt(disc);
+        const t0 = Math.max(0, (-B - disc) / (2 * A)), t1 = Math.min(1, (-B + disc) / (2 * A));
+        if (t1 > t0) sm += (t1 - t0) * D * s.k;
+      }
+      L.smoke = sm; conceal += sm;
+    }
     L.conceal = conceal;
     return L;
   }

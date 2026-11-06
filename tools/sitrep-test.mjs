@@ -130,5 +130,50 @@ const ok = (cond, what) => { if (!cond) { failed++; console.log('FAIL', what); }
   console.log('review regressions: ok');
 }
 
+// 6: grenades
+{
+  const place = (g, u, x, y) => { u.x = u.px = x; u.y = u.py = y; u.path = null; u.bld = -1; u.settled = true; u.men.forEach((m, i) => { m.x = m.px = m.sx = x + (i % 2) * 2.5; m.y = m.py = m.sy = y + (i >> 1) * 2.5; m.inB = false; }); };
+  // smoke: only rifle teams carry it; it is thrown no farther than a man can throw; the cloud hides what is behind it and then clears
+  const g = new Game({ seed: 3, blueRole: 'attack' }), T = g.T, u = g.unit(0, 'R2'), G = RULES.grenade;
+  ok(u.frags === 6 && u.smokes === 2 && g.unit(0, 'S1').smokes === 0 && g.unit(0, 'T1').frags === 0, 'rifle teams carry 6 frags and 2 smokes; others none');
+  ok(!g.throwSmoke(0, 'S1', u.x, u.y - 30).ok && !g.throwSmoke(0, 'R2', null, null).ok, 'smoke refused without grenades or a place');
+  const eye = [{ x: u.x, y: u.y, z: T.groundAt(u.x, u.y) + 1.6, q: 1, R: 800, ig: 1.2 }], tx = u.x, ty = u.y - 60, b = T.groundAt(tx, ty);
+  const clear = g.spotChance(eye, tx, ty, b, b + 1.75, 1.6, 1.2, false);
+  ok(g.throwSmoke(0, 'R2', u.x, u.y - 200).ok && u.smokes === 1, 'smoke thrown, one fewer');
+  ok(!g.throwSmoke(0, 'R2', u.x, u.y - 30).ok, 'not two grenades at once');
+  for (let i = 0; i < 200; i++) { g.step(); g.events.length = 0; }
+  const c = g.smokes[0];
+  ok(g.smokes.length === 1 && Math.hypot(c.x - u.x, c.y - u.y) < G.smokeRange + 12 && Math.abs(c.r - G.smokeR) < 0.5, 'a cloud where it could be thrown, grown to size');
+  const L = T.los(u.x, u.y, eye[0].z, c.x, c.y - 30, b, b + 1.75);
+  ok(L.frac > 0.5 && L.smoke > 2 && L.conceal >= L.smoke, `the cloud conceals what is behind it (${L.smoke.toFixed(1)})`);
+  const hidden = g.spotChance(eye, c.x, c.y - 30, b, b + 1.75, 1.6, 1.2, false), near = g.spotChance([{ ...eye[0], x: c.x, y: c.y + 10, z: T.groundAt(c.x, c.y + 10) + 1.6 }], c.x, c.y - 9, b, b + 1.75, 1.6, 1.2, false);
+  ok(clear > 0.5 && hidden < 0.05 && near < 0.2, `seen ${clear.toFixed(2)} in the clear, ${hidden.toFixed(3)} through smoke, ${near.toFixed(2)} at 19 m through it`);
+  for (let i = 0; i < 1000; i++) { g.step(); g.events.length = 0; }
+  ok(g.smokes.length === 0, 'the cloud clears');
+  // frags: thrown without orders at an enemy close by who is in a building
+  const g2 = new Game({ seed: 5, blueRole: 'attack' }), red = g2.unit(1, 'R2'), blue = g2.unit(0, 'R1');
+  const rm = red.men[0];
+  place(g2, blue, rm.x - 2, rm.y + 22);
+  let throws = 0, bangs = 0;
+  for (let i = 0; i < 600 && throws < 3; i++) { g2.step(); for (const e of g2.events) { if (e.type === 'throw' && e.kind === 'frag') throws++; if (e.type === 'explosion' && e.w === 'frag grenade') bangs++; } g2.events.length = 0; }
+  ok(throws >= 1 && bangs >= 1 && blue.frags + red.frags < 12, `frags thrown at close quarters (${throws} thrown, ${bangs} burst, ${blue.frags} + ${red.frags} left)`);
+  const { explode } = await import('../src/sim/combat.js'), { W } = await import('../src/sim/data.js');
+  const g4 = new Game({ seed: 5, blueRole: 'attack' }), church = g4.buildings[4], tk = g4.unit(1, 'T1'), gx = g4.T.groundAt(300, 900), trees = g4.map.trees.filter(t => t.state).length;
+  explode(g4, church.x, church.y, W.frag, null); explode(g4, tk.x + 1, tk.y, W.frag, null); explode(g4, 300, 900, W.frag, null); explode(g4, g4.map.trees[0].x, g4.map.trees[0].y, W.frag, null);
+  ok(church.hp === church.hp0 && tk.hp === 300 && !tk.immob && g4.T.groundAt(300, 900) === gx && g4.map.trees.filter(t => t.state).length === trees, 'a hand grenade harms no building, tank, ground or tree');
+  // the commander's smoke order: kept alongside another order for the same unit, and carried out
+  const g3 = new Game({ seed: 3, blueRole: 'attack' });
+  const ctx = { units: ['R1', 'R2', 'S1'], landmarks: landmarks(), contacts: [], w: 1000, h: 1000 };
+  const p = validateOrders({ intent: '', radio: '', notes: '', nextReviewIn: 20, artillery: '', orders: [{ unit: 'R1', order: 'move', at: 'Gully', face: '' }, { unit: 'R1', order: 'smoke', at: 'Gully', face: '' }, { unit: 'R1', order: 'smoke', at: 'Farm', face: '' }, { unit: 'S1', order: 'smoke', at: 'Gully', face: '' }] }, ctx);
+  ok(p.orders.length === 3 && p.orders.filter(o => o.unit === 'R1').length === 2, 'smoke rides alongside a unit\'s other order, once');
+  const { applyOrders } = await import('../src/ai/orders.js');
+  const res = applyOrders(g3, 0, p);
+  ok(res[0].ok && res[1].ok && !res[2].ok && g3.unit(0, 'R1').smokes === 1 && g3.unit(0, 'R1').order.type === 'move', 'smoke thrown, the move order stands, the sniper team refuses');
+  const sr = buildSitrep(g3, 0, {});
+  ok(sr.units.find(x => x.id === 'R1').smoke === 1 && sr.units.find(x => x.id === 'R2').frags === 6 && sr.units.find(x => x.id === 'S1').frags === undefined, 'the sitrep counts grenades for rifle teams');
+  ok(/smoke/.test(briefing('attack')) && ORDERS_SCHEMA.properties.orders.items.properties.order.enum.includes('smoke'), 'the commander is told about smoke');
+  console.log('grenades: ok');
+}
+
 console.log(failed ? `${failed} FAILED` : 'PASS');
 process.exit(failed ? 1 : 0);

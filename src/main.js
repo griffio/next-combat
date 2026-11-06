@@ -14,7 +14,7 @@ import { viewshed } from './ui/viewshed.js';
 
 const Q = new URLSearchParams(location.search);
 const $ = (id) => document.getElementById(id);
-const ORDER_KEYS = { KeyM: 'move', KeyR: 'rush', KeyD: 'defend', KeyA: 'ambush', KeyF: 'fire', KeyH: 'hold', KeyG: 'arty' };
+const ORDER_KEYS = { KeyM: 'move', KeyR: 'rush', KeyD: 'defend', KeyA: 'ambush', KeyF: 'fire', KeyH: 'hold', KeyS: 'smoke', KeyG: 'arty' };
 // an intercepted transmission arrives late and with words missing
 const garble = (s) => s.split(' ').map(w => Math.random() < 0.3 ? '▒'.repeat(Math.min(6, Math.max(2, w.length))) : w).join(' ');
 
@@ -85,16 +85,23 @@ class App {
     this.visAt = null; this.ui('select'); this.hud.update();
   }
   centreOn(u) { this.fly = { x: u.x, y: u.y }; }
+  // the selected teams that still have a smoke grenade
+  smokers() { return [...this.selected].map(uid => this.game.units[uid]).filter(u => u.alive && u.smokes > 0); }
   arm(kind) {
     if (kind === 'hold') { this.issue('hold'); return; }
+    if (kind === 'smoke' && !this.smokers().length) { this.hud.feed('No smoke grenades in the selection (rifle teams carry them)', 'warn'); this.ui('deny'); return; }
     if (kind === 'arty' && this.game.sides[this.side].arty.left <= 0) return;
     this.armed = this.armed === kind ? null : kind;
-    this.hud.hint(this.armed === 'arty' ? 'Tap the map to call the fire mission (lands in 25 s, scatters about 30 m)' : this.armed ? `Tap the map: ${this.armed}` : '');
+    this.hud.hint(this.armed === 'arty' ? 'Tap the map to call the fire mission (lands in 25 s, scatters about 30 m)' : this.armed === 'smoke' ? 'Tap where the smoke should go (a rifle team throws it up to 35 m)' : this.armed ? `Tap the map: ${this.armed}` : '');
     this.hud.update();
   }
   issue(kind, wx, wy, foe) {
     const g = this.game, us = [...this.selected].map(uid => g.units[uid]).filter(u => u.alive);
     let deny = false;
+    if (kind === 'smoke') {      // thrown on top of whatever the team is doing
+      for (const u of this.smokers()) { const r = g.throwSmoke(this.side, u.id, wx, wy); if (!r.ok) { deny = true; this.hud.feed(`${u.id}: ${r.why}`, 'warn'); } }
+      this.armed = null; this.hud.hint(''); this.ui(deny ? 'deny' : 'order'); this.hud.update(); return;
+    }
     us.forEach((u, i) => {
       const ox = us.length > 1 ? ((i % 3) - 1) * 14 : 0, oy = us.length > 1 ? Math.floor(i / 3) * 14 : 0;
       const o = kind === 'hold' ? { type: 'hold' } : kind === 'fire' ? { type: 'fire', x: foe ? foe.x : wx, y: foe ? foe.y : wy } : { type: kind === 'ambush' ? 'defend' : kind, x: wx + ox, y: wy + oy, ambush: kind === 'ambush' };
@@ -138,7 +145,8 @@ class App {
     if (!this.selected.size) return;
     const foe = this.pick(wx, wy, 1 - this.side);
     if (this.armed) return this.issue(this.armed, wx, wy, foe);
-    this.hud.openRadial(sx, sy, foe ? ['fire', 'move'] : ['move', 'rush', 'defend', 'ambush', 'fire'], (k) => this.issue(k, wx, wy, foe));
+    const smoke = this.smokers().length ? ['smoke'] : [];
+    this.hud.openRadial(sx, sy, foe ? ['fire', 'move', ...smoke] : ['move', 'rush', 'defend', 'ambush', 'fire', ...smoke], (k) => this.issue(k, wx, wy, foe));
   }
   context(sx, sy) {      // right-click: the obvious order, at once
     if (this.screen !== 'battle' || !this.selected.size || this.game.over) return;

@@ -53,6 +53,7 @@ button:disabled { opacity: 0.4; cursor: default; }
 .card .kind { color: var(--dim); text-transform: uppercase; font-size: 10px; letter-spacing: 0.06em; }
 .card .men { letter-spacing: 2px; font-size: 11px; color: var(--blue); height: 14px; }
 .card .men s { color: rgba(233, 230, 214, 0.25); text-decoration: none; }
+.card .men .gren { color: var(--dim); letter-spacing: 0.02em; font-size: 10px; margin-left: 2px; }
 .card .bar { height: 4px; background: rgba(233, 230, 214, 0.14); border-radius: 2px; margin: 3px 0; overflow: hidden; }
 .card .bar i { display: block; height: 100%; background: var(--ok); }
 .card .bar.supp i { background: var(--red); }

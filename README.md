@@ -25,8 +25,11 @@ key). Without the server, or with the Recruit commander, the game plays against 
 - Pick Attack or Defend and the enemy commander: Recruit (scripted), Regular (Claude Haiku 5.5), Veteran (Sonnet 5.5)
   or Elite (Opus 5.5).
 - Tap a unit or its card, then tap the ground and pick an order: Move (cautious, by a covered route), Rush, Defend,
-  Ambush, Fire. Right-click is Move, or Fire on an enemy. Keys: M R D A F H, G artillery, Space pause, 1 2 3 speed,
+  Ambush, Fire, Smoke. Right-click is Move, or Fire on an enemy. Keys: M R D A F H S, G artillery, Space pause, 1 2 3 speed,
   Tab next unit, C relief, L sight ruler.
+- Rifle teams carry six frag grenades and two smoke grenades. Frags are thrown without orders at enemies within
+  32 m (in buildings, flat on the ground, bunched, or very close). Smoke (S, or the Smoke order) is thrown up to 35 m:
+  the cloud lasts about 50 seconds and neither side sees or shoots well through it.
 - Drag to pan, scroll or pinch to zoom, long-press to add a unit to the selection.
 - The whole map is always visible; enemy units only while your men can see them. Selecting one unit shades the
   ground it cannot see.

@@ -43,7 +43,7 @@ function landmarkTable(m) {
 const briefs = {};
 export function briefing(role) {
   if (briefs[role]) return briefs[role];
-  const m = map(), A = RULES.arty, Mo = RULES.morale, enemy = role === 'attack' ? 'defend' : 'attack';
+  const m = map(), A = RULES.arty, Mo = RULES.morale, G = RULES.grenade, enemy = role === 'attack' ? 'defend' : 'attack';
   const oob = (r) => OOB[r].map(([id, kind]) => `${id} ${UNITS[kind].name.toLowerCase()}${kind === 'tank' ? '' : ` (${UNITS[kind].men.length} men)`}`).join(', ');
   const wl = (k) => `${W[k].name} effective ${W[k].eff} m, maximum ${W[k].range} m`;
   return briefs[role] = `You command one side in Next Combat, a slow, realistic tactical wargame between two fictional forces, Blue and Red, played against a human on the other side. Every 10 to 45 seconds of game time you are given a situation report and answer with orders. Between your answers the units act on their own: they take cover, return fire, go to ground when suppressed, and refuse or run when their morale fails. You decide where each unit goes, what it faces, what it fires on, and where the artillery lands.
@@ -64,6 +64,7 @@ HOW IT WORKS
 - Weapons: ${wl('rifle')}; ${wl('sniper')} (slow, accurate, pins a team); ${wl('rocket')}, ${UNITS.rocket.rockets} rockets a team, also breaches buildings; tank gun effective ${W.cannon.eff} m with high explosive, plus a machine gun to ${W.coax.eff} m.
 - A hit puts a man out of the fight. Fire that misses still suppresses: suppressed men aim badly, pinned men lie flat and neither advance nor shoot much. Fire from the flank or rear suppresses half as much again.
 - Morale by team: steady, shaken (aims worse), pinned (will not advance on an enemy it can see: such an order is refused), broken (runs for cover, takes no orders until it rallies). Casualties, sustained fire, shellfire, an enemy tank within ${Mo.tankRadius} m of a team with no launcher, and friends breaking nearby wear it down; a few quiet minutes, a building, or friends nearby restore it.
+- Grenades: each rifle team carries ${UNITS.rifle.frags} frag grenades and ${UNITS.rifle.smokes} smoke grenades. Frags are thrown without orders at enemies within ${G.range} m, and are what clears a building or a hedge line at close quarters. The "smoke" order makes a team throw one smoke grenade up to ${G.smokeRange} m: the cloud is about ${G.smokeR * 2} m across, lasts about ${G.smokeLife} s, and neither side sees or shoots well through it. Use it to cross open ground or to blind a building.
 - Cover is real: hedges, walls, craters, rubble, hill crests and woods block or thin fire and sight. A team told to defend at a building mans its windows: hard to see, hard to hit, until the building is knocked down. Rockets, tank shells and artillery damage buildings; a collapse usually kills or breaks whoever is inside and leaves rubble.
 - The tank: front armour stops rockets, side and rear do not, so it must not let launchers get within ${W.rocket.eff} m on its flank; it sees poorly, cannot enter woods or buildings, flattens hedges and walls. It kills infantry in the open and demolishes buildings from a distance.
 - Artillery: off-map, any point on the map, no line of sight needed. ${A.shells} shells land ${A.delay} s after the call scattered over about 30 m; ${A.cooldown} s between missions. It hurts your own men too: keep them 100 m clear. It is best aimed at where the enemy is forming up or dug in, including places you only suspect.
@@ -89,7 +90,7 @@ export function buildSitrep(g, side, memory = {}) {
     if (u.kind === 'tank') return { ...base, hp: Math.round(100 * u.hp / TANK.hp), ...(u.immob ? { immobilised: true } : {}), order: ord, ...(t - u.firedAt < 5 ? { firing: true } : {}), ...ref };
     const where = u.bld >= 0 ? 'building' : T.vegAt(u.x, u.y) > 0.45 ? 'woods' : T.coverAny(u.x, u.y) > 0.35 ? 'cover' : 'open';
     return { ...base, men: u.fit, of: u.men.length, state: u.state, morale: Math.round(u.morale), ...(u.suppAvg > 15 ? { underFire: Math.round(u.suppAvg) } : {}), in: where,
-      ...(u.kind === 'rocket' ? { rockets: u.rockets } : {}), order: ord, ...(t - u.firedAt < 5 ? { firing: true } : {}), ...ref };
+      ...(u.kind === 'rocket' ? { rockets: u.rockets } : {}), ...(u.kind === 'rifle' ? { frags: u.frags, smoke: u.smokes } : {}), order: ord, ...(t - u.firedAt < 5 ? { firing: true } : {}), ...ref };
   });
   const contacts = g.contacts(side).map(c => ({ id: c.id, kind: c.kind, ...(c.kind === 'tank' ? {} : { men: c.men }), at: [Math.round(c.x), Math.round(c.y)], near: near(g, c.x, c.y), age: c.age,
     ...(c.moving ? { moving: true } : {}), ...(c.firing ? { firing: true } : {}), ...(c.inBuilding ? { inBuilding: true } : {}) }));

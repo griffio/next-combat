@@ -20,11 +20,14 @@ export const W = {
   cannon: { name: 'tank gun', eff: 600, range: 1000, min: 20, rate: 6, burst: 1, acc: 0.85, sup: 0, aim: 1.2, proj: 420, he: { power: 2.4, r: 8 }, pen: 110, vsVeh: 120, vsStruct: 1.5 },
   coax:   { name: 'coaxial MG', eff: 400, range: 700, rate: 1.7, burst: 8, acc: 0.3, sup: 11, lethal: 0.5, aim: 0.4 },
   shell:  { name: 'artillery', he: { power: 2.4, r: 14 }, pen: 40, vsVeh: 90, vsStruct: 2 },
+  // hand grenades, carried by the rifle teams (RULES.grenade): thrown, so proj is the speed of the throw
+  frag:   { name: 'frag grenade', proj: 15, he: { power: 1.0, r: 4.5 }, pen: 0, vsVeh: 0, vsStruct: 0 },
+  smoke:  { name: 'smoke grenade', proj: 15 },
 };
 
 // Teams: the men's weapons, first man is the leader. eyeQ: how well the team spots.
 export const UNITS = {
-  rifle:  { name: 'Rifle team', men: ['rifle', 'rifle', 'rifle', 'rifle'], eyeQ: 1 },
+  rifle:  { name: 'Rifle team', men: ['rifle', 'rifle', 'rifle', 'rifle'], eyeQ: 1, frags: 6, smokes: 2 },
   sniper: { name: 'Sniper team', men: ['sniper', 'rifle'], eyeQ: 1.5 },
   rocket: { name: 'Rocket team', men: ['rocket', 'rifle'], eyeQ: 1, rockets: 6 },
   tank:   { name: 'Tank', men: [], eyeQ: 0.55 },
@@ -60,6 +63,12 @@ export const RULES = {
   spot: { R: 800, interval: 0.5, hold: 3.5, lastSeen: 60, fired: 1.5 },
   flag: { r: 25, capture: 10, decay: 20 },
   arty: { delay: 25, shells: 6, over: 8, scatter: 17, cooldown: 45, attack: 5, defend: 3, warn: 1.4, duck: 40 },   // warn: the whistle before each shell; men within duck metres go flat
+  // Grenades (the numbers a team carries are in UNITS.rifle). A frag is thrown without an order at an enemy between
+  // min and range metres who is worth one: in a building, flat on the ground, bunched up, or very close. Smoke is
+  // thrown on the smoke order, up to smokeRange; the cloud grows to smokeR metres over smokeGrow seconds, lasts
+  // smokeLife, thins over its last smokeFade, drifts on the wind, and hides smokeK of concealment per metre of sight
+  // line through it (ten metres of smoke is as good as a wall).
+  grenade: { range: 32, min: 7, cooldown: 7, teamGap: 2.5, safe: 7, smokeRange: 35, smokeLife: 50, smokeR: 9, smokeGrow: 5, smokeFade: 10, smokeK: 0.2, wind: [0.22, 0.07] },
   ambushRange: 60,          // an ambushing team holds its fire until an enemy is this close, or it is fired on
   coverRoute: 5,            // how strongly a cautious attacker's route keeps out of sight of the flags (0: shortest way)
   breakShare: 0.7,          // a side gives up when this share of its units is broken or gone

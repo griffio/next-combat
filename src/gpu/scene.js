@@ -3,7 +3,7 @@
 import { InstanceList, IFLOATS } from './renderer.js';
 import { FX } from './fx.js';
 import { K, DK } from '../kinds.js';
-import { TANK, W, STANCE_H } from '../sim/data.js';
+import { TANK, W, STANCE_H, RULES } from '../sim/data.js';
 import { normAngle, clamp } from '../util.js';
 
 const STANCES = ['stand', 'crouch', 'prone'], WEAPONS = ['rifle', 'sniper', 'rocket'], SIDES = ['blue', 'red'];
@@ -225,6 +225,7 @@ export class Scene {
 
     // ---- shells in flight: the rocket a bright body trailing smoke, the tank shell a fast streak
     for (const s of g.shells) {
+      if (s.lob) continue;      // a thrown grenade is drawn by the effects (fx.js, 'throw')
       const gone = Math.hypot(s.x - s.sx, s.y - s.sy), back = Math.min(gone, (s.speed || W[s.w].proj) * 0.05 * (1 - ik));
       const ca = Math.cos(s.dir), sa = Math.sin(s.dir), x = s.x - ca * back, y = s.y - sa * back;
       if (s.w === 'rocket') {
@@ -243,6 +244,19 @@ export class Scene {
         const len = Math.min(Math.max(8, 14 * pxm), gone * 0.5 + 1), w = Math.max(0.24, 2.2 * pxm);
         A.push(x - ca * len, y - sa * len, len, w, s.dir, K.TRACER, 0, 0, 1, 0.86, 0.5, 1);
         D.push(x, y, w * 4, w * 4, 0, K.GLOW, 0, 0, 1, 0.8, 0.45, 0.7);
+      }
+    }
+
+    // ---- smoke clouds: fed with puffs for as long as they last, thinning as they do, carried on the wind
+    for (const s of g.smokes) {
+      const st = this.st(s), G = RULES.grenade;
+      if (dt <= 0) continue;
+      st.a += dt;
+      while (st.a > 0.09) {
+        st.a -= 0.09;
+        const a = rnd() * 6.283, r = Math.sqrt(rnd()) * s.r * 0.85;
+        fx.P(K.SMOKE, s.x + Math.cos(a) * r, s.y + Math.sin(a) * r, G.wind[0] + sym() * 0.4, G.wind[1] + sym() * 0.4, 5 + rnd() * 3, s.r * 0.42, 0.25,
+          [0.88, 0.88, 0.86, 0.55 * s.k / G.smokeK], false, rnd() * 6.283, 0, 0);
       }
     }
 

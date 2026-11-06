@@ -73,6 +73,10 @@ export class Overlay {
         else for (const m of u.men) if (m.state === OK) { ctx.beginPath(); ctx.arc(X(m.px + (m.x - m.px) * k), Y(m.py + (m.y - m.py) * k), Math.max(5, 0.75 * z), 0, 6.2832); ctx.stroke(); }
         ctx.globalAlpha = 1;
         this.orderMarks(app, u, X, Y, x, y);
+        if (app.armed === 'smoke' && u.smokes > 0) {      // how far it can be thrown
+          ctx.strokeStyle = 'rgba(233,230,214,0.7)'; ctx.lineWidth = 1.2; ctx.setLineDash([3, 6]);
+          ctx.beginPath(); ctx.arc(x, y, RULES.grenade.smokeRange * z, 0, 6.2832); ctx.stroke(); ctx.setLineDash([]);
+        }
       }
       if (far) {
         ctx.fillStyle = c; ctx.strokeStyle = sel ? '#fff' : STATE_COL[u.state] || '#1a1d12'; ctx.lineWidth = sel ? 2.5 : 2;

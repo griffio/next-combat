@@ -6,7 +6,7 @@ const $ = (id) => document.getElementById(id);
 const esc = (s) => String(s).replace(/[&<>"]/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;' }[c]));
 const mmss = (s) => { s = Math.max(0, Math.round(s)); return `${Math.floor(s / 60)}:${String(s % 60).padStart(2, '0')}`; };
 export const TIER_NAMES = { recruit: 'Recruit (scripted)', regular: 'Regular · Haiku 5.5', veteran: 'Veteran · Sonnet 5.5', elite: 'Elite · Opus 5.5' };
-const RADIAL = { move: 'Move', rush: 'Rush', defend: 'Defend', ambush: 'Ambush', fire: 'Fire' };
+const RADIAL = { move: 'Move', rush: 'Rush', defend: 'Defend', ambush: 'Ambush', fire: 'Fire', smoke: 'Smoke' };
 
 export class Hud {
   constructor(app) {
@@ -53,10 +53,11 @@ export class Hud {
       const ord = (o.type === 'defend' && o.ambush ? 'ambush' : o.type) + where;
       const men = u.kind === 'tank' ? (u.alive ? `HULL ${Math.round(100 * u.hp / TANK.hp)}%${u.immob ? ' · TRACK' : ''}` : '') : u.men.map(m => m.state === OK ? '●' : '<s>●</s>').join('');
       const st = !u.alive ? 'lost' : u.kind === 'tank' ? ord : u.state === 'steady' ? ord : `${u.state} · ${ord}`;
-      const key = [u.alive, app.selected.has(u.uid), men, Math.round(u.morale / 4), Math.round((u.suppAvg || 0) / 5), st, u.rockets].join('|');
+      const key = [u.alive, app.selected.has(u.uid), men, Math.round(u.morale / 4), Math.round((u.suppAvg || 0) / 5), st, u.rockets, u.frags, u.smokes].join('|');
       if (key === c.key) continue; c.key = key;
       c.el.className = 'card' + (app.selected.has(u.uid) ? ' sel' : '') + (u.alive ? '' : ' gone');
-      c.men.innerHTML = men + (u.kind === 'rocket' && u.alive ? ` <span style="color:var(--amber)">${u.rockets}⟫</span>` : '');
+      c.men.innerHTML = men + (u.kind === 'rocket' && u.alive ? ` <span style="color:var(--amber)">${u.rockets}⟫</span>` : '')
+        + (u.kind === 'rifle' && u.alive ? ` <span class="gren" title="frag grenades · smoke grenades">F${u.frags} S${u.smokes}</span>` : '');
       c.bar.style.width = (u.kind === 'tank' ? 100 * u.hp / TANK.hp : u.morale) + '%'; c.bar.style.background = u.kind === 'tank' ? 'var(--blue)' : u.morale < 35 ? 'var(--red)' : u.morale < 60 ? 'var(--amber)' : 'var(--ok)';
       c.supp.style.width = (u.suppAvg || 0) + '%';
       c.st.className = 'st ' + (u.alive ? u.state : ''); c.st.textContent = st;
@@ -64,7 +65,8 @@ export class Hud {
     const s = g.sides[app.side].arty;
     $('arty-n').textContent = s.left + (s.left && g.t < s.readyAt ? ` · ${Math.ceil(s.readyAt - g.t)}s` : '');
     $('btn-arty').disabled = !s.left;
-    for (const b of $('orders').querySelectorAll('button[data-order]')) { b.classList.toggle('on', app.armed === b.dataset.order); b.disabled = !app.selected.size; }
+    const canSmoke = app.smokers().length > 0;
+    for (const b of $('orders').querySelectorAll('button[data-order]')) { b.classList.toggle('on', app.armed === b.dataset.order); b.disabled = !app.selected.size || (b.dataset.order === 'smoke' && !canSmoke); }
     $('btn-arty').classList.toggle('on', app.armed === 'arty');
     $('btn-contours').classList.toggle('on', app.contours); $('btn-los').classList.toggle('on', app.losTool); $('btn-sound').classList.toggle('on', !app.muted);
     for (const b of $('speed').querySelectorAll('button')) b.classList.toggle('on', +b.dataset.speed === (app.paused ? 0 : app.speed));
@@ -92,7 +94,7 @@ export class Hud {
     const r = $('radial'); r.innerHTML = ''; r.style.left = sx + 'px'; r.style.top = sy + 'px'; r.classList.remove('hidden');
     const R = matchMedia('(pointer: coarse)').matches ? 96 : 80, n = kinds.length;
     kinds.forEach((k, i) => {
-      const a = -Math.PI / 2 + (i - (n - 1) / 2) * 1.15, b = document.createElement('button');
+      const a = -Math.PI / 2 + (i - (n - 1) / 2) * Math.min(1.15, 5.3 / Math.max(1, n - 1)), b = document.createElement('button');
       b.textContent = RADIAL[k]; b.style.left = Math.cos(a) * R + 'px'; b.style.top = Math.sin(a) * R + 'px';
       b.onclick = (e) => { e.stopPropagation(); this.closeRadial(); pick(k); };
       r.appendChild(b);

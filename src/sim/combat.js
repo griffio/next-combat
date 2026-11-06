@@ -4,7 +4,7 @@ import { clamp, dist, normAngle } from '../util.js';
 import { F } from '../world/terrain.js';
 import { W, RULES, TANK, STANCE_H, STANCE_EYE, STANCE_EXPOSE, STANCE_AIM, STAND, CROUCH, PRONE, OK, DOWN, DEAD } from './data.js';
 
-const S = RULES.supp, B = RULES.building;
+const S = RULES.supp, B = RULES.building, G = RULES.grenade;
 const COMPASS = ['E', 'SE', 'S', 'SW', 'W', 'NW', 'N', 'NE'];
 export const bearing = (ax, ay, bx, by) => COMPASS[((Math.round(Math.atan2(by - ay, bx - ax) / (Math.PI / 4)) % 8) + 8) % 8];
 
@@ -158,7 +158,7 @@ export function stepCombat(g, dt, fwd) {
     if (m.cd > 0) m.cd -= dt;
     if (u.state === 'broken' || (m.moving && (u.order.type === 'rush' || u.fleeing))) { m.target = null; continue; }
     if (m.w === 'rocket') { stepRocket(g, m, dt); continue; }
-    if ((m.pickT -= dt) <= 0) { m.pickT = 0.6; pickTarget(g, m); }
+    if ((m.pickT -= dt) <= 0) { m.pickT = 0.6; pickTarget(g, m); if (u.frags > 0 && tryFrag(g, m)) continue; }
     const tg = m.target;
     if (!tg) { areaFire(g, m); continue; }
     const d = dist(m.x, m.y, tg.x, tg.y), w = W[m.w];
@@ -166,6 +166,70 @@ export function stepCombat(g, dt, fwd) {
     if (m.moving && d > 60) continue;        // men on the move only snap-shoot close in
     if (m.aimT > 0) { m.aimT -= dt; continue; }
     if (m.cd <= 0) shoot(g, m, tg, d);
+  }
+}
+
+// ---- grenades (the rifle teams) ---------------------------------------------------------------------------------
+// One grenade in the air: lobbed, so it clears a hedge or a wall. kind: 'frag' | 'smoke'. It lands a little off.
+function throwGrenade(g, m, kind, tx, ty) {
+  const sc = 0.8 + dist(m.x, m.y, tx, ty) * 0.05;
+  tx = clamp(tx + g.rng.gauss() * sc, 1, g.map.w - 1); ty = clamp(ty + g.rng.gauss() * sc, 1, g.map.h - 1);
+  const dir = Math.atan2(ty - m.y, tx - m.x);
+  g.shells.push({ w: kind, side: m.side, by: m.unit, x: m.x, y: m.y, sx: m.x, sy: m.y, tx, ty, d: Math.max(0.5, dist(m.x, m.y, tx, ty)), go: 0, speed: W[kind].proj, dir, lob: true });
+  if (!m.moving) { m.stance = Math.min(m.stance, CROUCH); m.upT = g.t; m.dir = dir; }      // up on a knee to throw
+  m.cd = Math.max(m.cd, 1.2); m.grenT = g.t + G.cooldown; m.unit.grenT = g.t + G.teamGap;
+  if (kind === 'frag') { m.firedT = g.t; m.unit.firedAt = g.t; }
+  g.ev({ type: 'throw', kind, side: m.side, x: m.x, y: m.y, tx, ty, speed: W[kind].proj });
+}
+// A rifleman throws a frag, without being told to, at an enemy in reach who is worth one: bullets do little to a man
+// in a building or flat on the ground, a bunch is a better target than one man, and close in anything goes.
+function tryFrag(g, m) {
+  const u = m.unit, t = g.t;
+  if (t < u.grenT || t < (m.grenT || 0) || m.supp >= S.pinned || (u.order.ambush && !u.sprung)) return false;
+  let best = null, bs = 0.55;
+  for (const e of g.men) {
+    if (e.side === m.side || e.state !== OK || e.visT <= t) continue;
+    const d = dist(m.x, m.y, e.x, e.y);
+    if (d < G.min || d > G.range) continue;
+    let near = 0; for (const o of e.unit.men) if (o !== e && o.state === OK && dist(o.x, o.y, e.x, e.y) < 4.5) near++;
+    const v = (e.inB ? 1 : 0) + (e.stance === PRONE ? 0.6 : 0) + 0.45 * near + (d < 16 ? 0.6 : 0);
+    if (v > bs) { bs = v; best = e; }
+  }
+  if (!best) return false;
+  for (const f of g.men) if (f.side === m.side && f.state === OK && dist(f.x, f.y, best.x, best.y) < G.safe) return false;      // our own men too close to it
+  const T = g.T, eb = T.groundAt(best.x, best.y);
+  // the arc clears three metres: a hedge or a wall is no bar, a house in the way is
+  if (T.los(m.x, m.y, T.groundAt(m.x, m.y) + 1.6, best.x, best.y, eb, eb + 3, m.inB ? B.ignore : 1.2, best.inB ? B.ignore : 1.2).frac < 0.3) return false;
+  throwGrenade(g, m, 'frag', best.x, best.y);
+  u.frags--; if (u.order.ambush) u.sprung = true;
+  return true;
+}
+// The smoke order: the man nearest the place throws one that way, as far as he can if it is out of reach. The team
+// keeps the order it has. Pinned teams can still do it: that is when it is needed.
+export function throwSmoke(g, side, id, x, y) {
+  const u = g.unit(side, id);
+  if (!u || !u.alive) return { ok: false, why: 'no such unit' };
+  if (!(u.smokes > 0)) return { ok: false, why: 'no smoke grenades' };
+  if (u.state === 'broken') return { ok: false, why: 'broken: takes no orders until it rallies' };
+  if (typeof x !== 'number' || typeof y !== 'number' || !Number.isFinite(x) || !Number.isFinite(y)) return { ok: false, why: 'no place to throw it' };
+  if (g.t < u.grenT) return { ok: false, why: 'still throwing the last grenade' };
+  let m = null, bd = 1e9;
+  for (const o of u.men) if (o.state === OK) { const d = dist(o.x, o.y, x, y); if (d < bd) { bd = d; m = o; } }
+  if (!m) return { ok: false, why: 'no one fit to throw it' };
+  if (bd > G.smokeRange) { const k = G.smokeRange / bd; x = m.x + (x - m.x) * k; y = m.y + (y - m.y) * k; }
+  throwGrenade(g, m, 'smoke', x, y);
+  u.smokes--;
+  return { ok: true };
+}
+function addSmoke(g, x, y) { g.smokes.push({ x, y, r: 1.5, k: G.smokeK, t0: g.t, until: g.t + G.smokeLife }); g.ev({ type: 'smoke', x, y }); }
+// each cloud billows out, drifts on the wind and thins away at the end
+export function stepSmoke(g, dt) {
+  for (let i = g.smokes.length - 1; i >= 0; i--) {
+    const s = g.smokes[i], left = s.until - g.t, k = Math.min(1, (g.t - s.t0) / G.smokeGrow);
+    if (left <= 0) { g.smokes.splice(i, 1); continue; }
+    s.r = 1.5 + (G.smokeR - 1.5) * k * (2 - k);
+    s.k = G.smokeK * Math.min(1, left / G.smokeFade);
+    s.x += G.wind[0] * dt; s.y += G.wind[1] * dt;
   }
 }
 
@@ -203,6 +267,7 @@ export function stepShells(g, dt) {
     s.go += s.speed * dt;
     if (s.go < s.d) { const k = s.go / s.d; s.x = s.sx + (s.tx - s.sx) * k; s.y = s.sy + (s.ty - s.sy) * k; continue; }
     g.shells.splice(i, 1);
+    if (s.w === 'smoke') { addSmoke(g, s.tx, s.ty); continue; }
     const w = W[s.w], tk = s.hitUnit && s.hitUnit.alive ? s.hitUnit : null;
     if (tk) { s.tx = tk.x; s.ty = tk.y; damageVehicle(g, tk, w, s.sx, s.sy, s.by, false); }
     explode(g, s.tx, s.ty, w, s.by, tk);
@@ -226,7 +291,7 @@ export function explode(g, x, y, w, by, struck = null) {
     u.morale = Math.max(0, u.morale - M.blast * inner); u.hitAt = Math.max(u.hitAt, g.t - 2);
     if (g.rng() < pk * 0.72) casualty(g, m, 0.58, by, 'a shell burst');
   }
-  for (const tk of g.units) {
+  if (w.pen) for (const tk of g.units) {      // a hand grenade does nothing to armour
     if (tk.kind !== 'tank' || !tk.alive || tk === struck) continue;
     const d = dist(x, y, tk.x, tk.y);
     if (d < 3) damageVehicle(g, tk, w, x, y, by, true);
@@ -236,7 +301,7 @@ export function explode(g, x, y, w, by, struck = null) {
   if (b && w.vsStruct) damageBuilding(g, b, w.vsStruct * (bid >= 0 ? 1 : 0.5), by);
   if (he.power >= 1.3 && bid < 0) T.addCrater(x, y, he.r * 0.3, he.power * 0.3);
   let torn = false;
-  for (const tr of g.map.trees) {
+  if (he.power >= 1.3) for (const tr of g.map.trees) {      // shells tear trees down; a grenade does not
     if (tr.state === 2) continue;
     const d = dist(x, y, tr.x, tr.y);
     if (d < he.r * 0.45) { tr.state = 2; torn = true; } else if (d < he.r && tr.state === 0 && g.rng() < 0.7) { tr.state = 1; torn = true; }

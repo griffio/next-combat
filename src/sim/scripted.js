@@ -11,7 +11,7 @@ export class ScriptedCommander {
     this.g = g; this.side = side; this.role = g.sides[side].role;
     this.acc = 4; this.jobs = new Map();
     this.seq = g.seed % 2 ? ['A', 'B', 'C'] : ['C', 'B', 'A'];      // the attacker's order of objectives
-    this.obj = null; this.phase = 'stage'; this.phaseT = 0; this.shellI = 0; this.shellT = -99;
+    this.obj = null; this.phase = 'stage'; this.phaseT = 0; this.shellI = 0; this.shellT = -99; this.smoked = new Map();
   }
   u(id) { const u = this.g.unit(this.side, id); return u && u.alive && u.state !== 'broken' ? u : null; }
   lm(name) { return this.g.map.landmarks.find(l => l.name === name); }
@@ -31,6 +31,13 @@ export class ScriptedCommander {
     if (this.g.over || (this.acc += dt) < 5) return;
     this.acc = 0;
     if (this.role === 'attack') this.attack(); else this.defend();
+  }
+  // an assault team under fire puts smoke between itself and where it is going, and goes on through it
+  smokeAhead(u, tx, ty) {
+    const g = this.g, d = dist(u.x, u.y, tx, ty);
+    if (u.smokes <= 0 || g.t - (this.smoked.get(u.id) || -99) < 40 || d < 45 || d > 220 || !(u.suppAvg > 10 || g.t - u.hitAt < 6)) return;
+    const k = Math.min(1, 30 / d);
+    if (g.throwSmoke(this.side, u.id, u.x + (tx - u.x) * k, u.y + (ty - u.y) * k).ok) this.smoked.set(u.id, g.t);
   }
   // shell the largest group of enemy infantry seen lately that is standing still and well clear of our own men
   shellContacts(cs, minMen) {
@@ -113,7 +120,7 @@ export class ScriptedCommander {
     } else if (this.phase === 'prep') {
       if (t - this.phaseT > (this.called ? 31 : 2)) { this.phase = 'assault'; this.phaseT = t; }
     } else {
-      assault.forEach((u, i) => { const d = i === 0 ? [f.x, f.y] : f.def[(i - 1) % f.def.length]; this.give(u.id, 'move', d[0], d[1]); });
+      assault.forEach((u, i) => { const d = i === 0 ? [f.x, f.y] : f.def[(i - 1) % f.def.length]; this.give(u.id, 'move', d[0], d[1]); this.smokeAhead(u, d[0], d[1]); });
       if (t - this.phaseT > 300 || !assault.length) { this.phase = 'stage'; this.phaseT = t; for (const u of assault) this.jobs.delete(u.id); }
     }
     if (this.phase !== 'prep' && g.sides[me].arty.left > todo.length) this.shellContacts(cs, 4);

@@ -120,6 +120,15 @@ export class FX {
         this.P(K.FLASH, e.x, e.y, 0, 0, 0.09, 1.5, 3, [1, 0.9, 0.7, 0.9], true);
         for (let i = 0; i < 6; i++) { const a = rnd() * 6.283, s = 12 + rnd() * 30; this.P(K.SPARK, e.x + sym() * 1.5, e.y + sym() * 1.5, Math.cos(a) * s, Math.sin(a) * s, 0.15 + rnd() * 0.25, 0.28, 0, [1, 0.9, 0.6, 1], true); }
         break;
+      case 'throw': {      // a grenade in the air: a small lump on an arc, gone as it lands
+        const T = Math.max(0.2, Math.hypot(e.tx - e.x, e.ty - e.y) / (e.speed || 15));
+        this.add({ kind: K.DEBRIS, x: e.x, y: e.y, vx: (e.tx - e.x) / T, vy: (e.ty - e.y) / T, life: T + 0.25, t: 0, size: 0.32, grow: 0,
+          c: e.kind === 'smoke' ? [0.62, 0.64, 0.6, 1] : [0.13, 0.15, 0.1, 1], add: false, rot: rnd() * 6.283, spin: 9, air: T, hgt: 2 + T * 1.2, seed: rnd() });
+        break;
+      }
+      case 'smoke':        // it pops: a first burst of white before the cloud builds (scene.js feeds the cloud)
+        for (let i = 0; i < 10; i++) this.P(K.SMOKE, e.x + sym() * 0.8, e.y + sym() * 0.8, sym() * 2.4, sym() * 2.4, 2.5 + rnd() * 2, 1.2, 1.6, [0.9, 0.9, 0.88, 0.6], false);
+        break;
       case 'casualty':
         for (let i = 0; i < 2; i++) this.P(K.DUST, e.x + sym() * 0.6, e.y + sym() * 0.6, sym() * 1.2, sym() * 1.2, 0.7 + rnd() * 0.5, 0.5, 1.1, [0.6, 0.54, 0.43, 0.6], false);
         break;
