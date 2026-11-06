@@ -11,6 +11,8 @@
   {"name": "rubble", "tile": 5, "source": "Google Gemini gemini-3.1-flash-image (SynthID watermarked), post-processed by tools/gen_textures.py", "mean": [137, 120, 107]},
   {"name": "scorched", "tile": 6, "source": "Google Gemini gemini-3.1-flash-image (SynthID watermarked), post-processed by tools/gen_textures.py", "mean": [64, 60, 56]},
   {"name": "roof_tile", "tile": 4.5, "source": "Google Gemini gemini-3.1-flash-image (SynthID watermarked), post-processed by tools/gen_textures.py", "mean": [158, 96, 70]},
-  {"name": "roof_slate", "tile": 4, "source": "Google Gemini gemini-3.1-flash-image (SynthID watermarked), post-processed by tools/gen_textures.py", "mean": [92, 93, 95]}
+  {"name": "roof_slate", "tile": 4, "source": "Google Gemini gemini-3.1-flash-image (SynthID watermarked), post-processed by tools/gen_textures.py", "mean": [92, 93, 95]},
+  {"name": "roof_thatch", "tile": 4, "source": "Google Gemini gemini-3.1-flash-image (SynthID watermarked), post-processed by tools/gen_textures.py", "mean": [146, 124, 82]},
+  {"name": "roof_tin", "tile": 3.5, "source": "Google Gemini gemini-3.1-flash-image (SynthID watermarked), post-processed by tools/gen_textures.py", "mean": [116, 121, 119]}
  ]
 }

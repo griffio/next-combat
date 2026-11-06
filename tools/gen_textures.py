@@ -187,16 +187,26 @@ MATERIALS = {
     'scorched': dict(span=6, target=(64, 60, 56), sat=0.60, contrast=0.065, bump=0.36, feather=22, even=0.6,
                      desc='burnt ground after a fire: black and dark grey scorched earth covered with fine pale-grey ash, cinders and small '
                           'charred fragments of wood. There are no flames, no smoke and no glowing embers.'),
-    'roof_tile': dict(span=3, tile=4.5, target=(158, 96, 70), sat=0.85, contrast=0.080, bump=0.50, feather=8, rows=True,
+    'roof_tile': dict(span=3, tile=4.5, target=(158, 96, 70), sat=0.85, contrast=0.100, bump=0.50, feather=8, rows=True,
                       desc='the surface of an old farmhouse roof seen square-on, filling the frame: weathered red-orange clay roof tiles laid in '
                            'straight, regular, overlapping horizontal rows that run exactly from the left edge to the right edge, about ten rows '
                            'from top to bottom, every tile the same size, with a little dark lichen and age staining. There is no ridge, no '
                            'gutter, no chimney and no roof edge.'),
-    'roof_slate': dict(span=3, tile=4, target=(92, 93, 95), sat=0.55, contrast=0.070, bump=0.42, feather=8, rows=True,
+    'roof_slate': dict(span=3, tile=4, target=(92, 93, 95), sat=0.55, contrast=0.090, bump=0.42, feather=8, rows=True,
                        desc='the surface of an old village roof seen square-on, filling the frame: dark grey rectangular roofing slates laid in '
                             'straight, regular, overlapping horizontal rows that run exactly from the left edge to the right edge, about ten rows '
                             'from top to bottom, with staggered joints, every slate the same size, weathered with a little pale lichen. There is '
                             'no ridge, no gutter, no chimney and no roof edge.'),
+    'roof_thatch': dict(span=3, tile=4, target=(146, 124, 82), sat=0.75, contrast=0.085, bump=0.50, feather=12, rows=True,
+                        desc='the surface of an old thatched cottage roof seen square-on, filling the frame: thick, weathered, golden-brown straw '
+                             'thatch, every straw combed straight down from the top edge to the bottom edge, laid in soft overlapping horizontal '
+                             'courses that run exactly from the left edge to the right edge, about six courses from top to bottom, with a few '
+                             'darker damp streaks and a little green moss. There is no ridge, no netting, no gutter, no chimney and no roof edge.'),
+    'roof_tin': dict(span=3, tile=3.5, target=(116, 121, 119), sat=0.55, contrast=0.085, bump=0.55, feather=8, rows=True,
+                     desc='the surface of an old barn roof seen square-on, filling the frame: weathered grey galvanised corrugated iron sheets, '
+                          'the corrugations running straight down from the top edge to the bottom edge, the sheets overlapping in straight '
+                          'horizontal rows that run exactly from the left edge to the right edge, about three rows from top to bottom, with '
+                          'lines of nail heads, dull patches and streaks of orange-brown rust. There is no ridge, no gutter and no roof edge.'),
 }
 
 

@@ -10,8 +10,10 @@ const MAT_LAYERS = 12;            // room in the tile-size uniform
 // Mean colours of the materials in assets/tex/manifest.json order: a 1x1 stand-in so the ground still renders if
 // the textures fail to load.
 const MAT_FALLBACK = [[0.36, 0.42, 0.22], [0.66, 0.60, 0.42], [0.42, 0.33, 0.24], [0.60, 0.53, 0.42], [0.55, 0.54, 0.52],
-  [0.28, 0.26, 0.17], [0.56, 0.53, 0.48], [0.20, 0.18, 0.16], [0.62, 0.36, 0.26], [0.34, 0.36, 0.40]];
-const UFLOATS = 24 + MAT_LAYERS + MAX_LIGHTS * 8;
+  [0.28, 0.26, 0.17], [0.56, 0.53, 0.48], [0.20, 0.18, 0.16], [0.62, 0.36, 0.26], [0.34, 0.36, 0.40], [0.57, 0.49, 0.32], [0.45, 0.47, 0.47]];
+const MAX_ROADS = 16;             // road segments the terrain shader is told of (ruts, crowns, kerbs, verges)
+const ROADS_AT = 24 + MAT_LAYERS + MAX_LIGHTS * 8;
+const UFLOATS = ROADS_AT + MAX_ROADS * 4 + MAX_ROADS;
 
 export class InstanceList {
   constructor(cap = 4096) { this.data = new Float32Array(cap * IFLOATS); this.n = 0; }
@@ -214,6 +216,12 @@ export class Renderer {
 
   // A new map (or a new match on the same one): fresh terrain and splat uploads, an empty decal layer.
   setMap(map) {
+    // the roads' centre lines, a segment at a time: (ax, ay, bx, by), then each segment's half width
+    this.roadData = new Float32Array(MAX_ROADS * 5); this.nRoads = 0;
+    for (const r of map.roads || []) for (let k = 0; k + 1 < r.pts.length && this.nRoads < MAX_ROADS; k++) {
+      this.roadData.set([r.pts[k][0], r.pts[k][1], r.pts[k + 1][0], r.pts[k + 1][1]], this.nRoads * 4);
+      this.roadData[MAX_ROADS * 4 + this.nRoads++] = r.w / 2;
+    }
     const T = map.terrain, d = this.device;
     this.map = map;
     for (const t of [this.terrTex, this.splatTex, this.decalTex]) if (t) t.destroy();
@@ -409,9 +417,10 @@ export class Renderer {
     U[4] = W; U[5] = H; U[6] = 1 / W; U[7] = 1 / H;
     U[8] = this.map.w; U[9] = this.map.h; U[10] = this.map.terrain.cell; U[11] = this.decalM;
     U[12] = env.tint[0]; U[13] = env.tint[1]; U[14] = env.tint[2]; U[15] = env.ambient;
-    U[16] = env.contours || 0; U[17] = nl; U[18] = this.visOn && this.visTex ? 1 : 0; U[19] = 0;
+    U[16] = env.contours || 0; U[17] = nl; U[18] = this.visOn && this.visTex ? 1 : 0; U[19] = this.nRoads || 0;
     U[20] = env.sun[0]; U[21] = env.sun[1]; U[22] = env.sun[2]; U[23] = env.shadow ?? 1;
     U.set(this.tiles, 24);
+    if (this.roadData) U.set(this.roadData, ROADS_AT);
     for (let i = 0; i < nl; i++) {
       const l = env.lights[i], o = 24 + MAT_LAYERS + i * 8;
       U[o] = l.x; U[o + 1] = l.y; U[o + 2] = l.r; U[o + 3] = l.i;

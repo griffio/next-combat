@@ -7,10 +7,12 @@ struct U {
   view: vec4f,   // w, h, 1/w, 1/h (device px)
   map: vec4f,    // mapW, mapH, cell, decal m/texel
   amb: vec4f,    // tint rgb, ambient
-  misc: vec4f,   // contour strength 0..1, nLights, viewshed on, unused
+  misc: vec4f,   // contour strength 0..1, nLights, viewshed on, number of road segments
   sun: vec4f,    // sun dir xyz, shadow strength
   tiles: array<vec4f, 3>,    // metres per repeat of each material layer (assets/tex/manifest.json)
   lights: array<vec4f, 12>,  // 6 lights: (x, y, radius, intensity), (r, g, b, unused)
+  roads: array<vec4f, 16>,   // road centre lines, a segment each: (ax, ay, bx, by)
+  roadW: array<vec4f, 4>,    // each segment's half width (m)
 };
 @group(0) @binding(0) var<uniform> u: U;
 @group(0) @binding(3) var samp: sampler;               // clamp, trilinear
@@ -97,6 +99,7 @@ var<private> MPX: f32;      // metres per device pixel
 var<private> MK: f32;       // anti-tiling noise
 var<private> ACC_C: vec3f;  // accumulated albedo
 var<private> ACC_N: vec2f;  // accumulated tangent normal (xy)
+var<private> CLOSE: f32;    // 0 from far off to 1 close in: a material's own detail is stronger the closer the view
 // Anti-tiled sample (two offset lookups blended by low-frequency noise, after Inigo Quilez) of material i.
 fn matSample(i: i32, w: f32) {
   if (w < 0.004) { return; }
@@ -104,8 +107,7 @@ fn matSample(i: i32, w: f32) {
   // Texture detail only once a tile spans enough pixels; smaller, its repeats read as a regular dot lattice,
   // so blend toward the material's mean colour (1x1 mip) instead.
   let fade = smoothstep(10.0, 36.0, tile / MPX);
-  var mean = vec3f(0.0);
-  if (fade < 1.0) { mean = textureSampleLevel(matAlb, matSamp, vec2f(0.5), i, 9.0).rgb; }
+  let mean = textureSampleLevel(matAlb, matSamp, vec2f(0.5), i, 9.0).rgb;
   if (fade <= 0.0) { ACC_C += mean * w; return; }
   let uvt = MP / tile;
   let g = MPX / tile;
@@ -119,7 +121,7 @@ fn matSample(i: i32, w: f32) {
   let k = smoothstep(0.2, 0.8, f - 0.1 * (a.r + a.g + a.b - b.r - b.g - b.b));
   let na = textureSampleGrad(matNrm, matSamp, uvt + oa, i, dx, dy).xy;
   let nb = textureSampleGrad(matNrm, matSamp, uvt + ob, i, dx, dy).xy;
-  ACC_C += mix(mean, mix(a, b, k), fade) * w;
+  ACC_C += max(mean + (mix(a, b, k) - mean) * fade * (1.0 + 0.6 * CLOSE), vec3f(0.0)) * w;
   ACC_N += (mix(na, nb, k) * 2.0 - 1.0) * w * fade;
 }
 // How strongly the lie of the land shows in the ground itself (the Relief button adds the contour lines on top).
@@ -128,6 +130,19 @@ const RELIEF_CREST = 0.07;   // lightening per metre above, darkening per metre 
 const RELIEF_LOW = 2.0;      // heights (m) between which the tint runs from low, lush ground to high, dry ground
 const RELIEF_HIGH = 17.0;
 // 1 on a contour line of the given interval (m), about wpx pixels wide; hw = height change per pixel
+// the road a point is on or beside: metres from its centre line, its half width, and the way straight out from it
+fn roadAt(p: vec2f) -> vec4f {
+  var bd = 1e9; var bw = 1.0; var bv = vec2f(1.0, 0.0);
+  let n = i32(u.misc.w + 0.5);
+  for (var i = 0; i < n; i++) {
+    let s = u.roads[i]; let ba = s.zw - s.xy; let pa = p - s.xy;
+    let v = pa - ba * clamp(dot(pa, ba) / max(dot(ba, ba), 1e-4), 0.0, 1.0);
+    let d = length(v);
+    let w = u.roadW[i / 4][i % 4];
+    if (d - w < bd - bw) { bd = d; bw = w; bv = v / max(d, 1e-3); }
+  }
+  return vec4f(bd, bw, bv);
+}
 fn contour(h: f32, iv: f32, hw: f32, wpx: f32) -> f32 {
   return 1.0 - smoothstep(wpx * 0.5, wpx * 0.5 + 1.0, abs(fract(h / iv + 0.5) - 0.5) * iv / hw);
 }
@@ -176,7 +191,7 @@ fn contour(h: f32, iv: f32, hw: f32, wpx: f32) -> f32 {
   if (fd3 > 0.0) { n3 = mix(0.5, vnoiseR(p * 0.35), fd3); }
   let big = textureSampleLevel(noiseTex, nsamp, (p * 0.011 + vec2f(2.7, 6.1)) * NS, 0.0).ga;
   MP = p; MPX = 1.0 / u.cam.z; MK = vnoise(p * 0.11 + vec2f(4.2, 1.7));
-  ACC_C = vec3f(0.0); ACC_N = vec2f(0.0);
+  ACC_C = vec3f(0.0); ACC_N = vec2f(0.0); CLOSE = smoothstep(2.5, 9.0, u.cam.z);
 
   // ---------- ground: material weights, layered bottom to top ----------
   let sp = textureSampleLevel(splatTex, samp, uv, LOD);        // fields: ragged edges
@@ -205,6 +220,61 @@ fn contour(h: f32, iv: f32, hw: f32, wpx: f32) -> f32 {
   // broad colour variation: brightness, and warm (dry) against cool (lush) patches on open ground
   var land = ACC_C * (0.92 + 0.16 * n1);
   land *= mix(vec3f(1.07, 1.0, 0.86), vec3f(0.93, 1.0, 1.03), big.x) * (0.93 + 0.14 * big.y);
+
+  // ---------- pasture: patches twenty metres across, lusher and darker or drier and paler; close in, tufts a
+  // pace across and the blades themselves; closer still, drifts of small flowers ----------
+  let meadowW = k1;
+  if (meadowW > 0.02) {
+    let pch = fbm(p * 0.045 + vec2f(13.0, 5.0));
+    land = mix(land, land * vec3f(0.84, 0.95, 0.78), smoothstep(0.54, 0.74, pch) * 0.6 * meadowW);
+    land = mix(land, land * vec3f(1.13, 1.07, 0.82), smoothstep(0.46, 0.26, pch) * 0.55 * meadowW);
+    let fdt = detailFade(3.0);
+    if (fdt > 0.0) {
+      let tuft = vnoiseR(p * 2.6 + vec2f(7.0, 1.0));
+      let blade = textureSampleLevel(noiseTex, nsamp, (p * 6.3 + vec2f(2.0, 9.0)) * NS, 0.0).g;
+      land *= 1.0 + ((tuft - 0.5) * 0.26 + (blade - 0.5) * 0.18 * detailFade(6.5)) * fdt * meadowW;
+      land = mix(land, land * vec3f(1.13, 1.07, 0.78), smoothstep(0.62, 0.86, tuft) * 0.32 * fdt * meadowW);     // seed heads and dry blades
+      let ffl = detailFade(9.0) * meadowW * smoothstep(0.5, 0.7, fbm2(p * 0.031 + vec2f(31.0, 7.0)));
+      if (ffl > 0.0) {
+        let fc = p * 2.3; let id = floor(fc);
+        let r4 = textureSampleLevel(noiseTex, nsamp, (id * 3.31 + 0.5) / 256.0, 0.0);
+        let bloom = smoothstep(0.13, 0.06, length(fract(fc) - 0.5 - (r4.xy - 0.5) * 0.6)) * step(0.7, r4.z);
+        land = mix(land, mix(vec3f(0.92, 0.90, 0.78), vec3f(0.93, 0.78, 0.22), step(0.55, r4.w)), bloom * 0.85 * ffl);
+      }
+    }
+  }
+  // the edge of a field: a rough headland where the plough turns, darker than the crop or the pasture
+  let headland = max(stubW * (1.0 - stubW), plowW * (1.0 - plowW)) * 4.0;
+  land = mix(land, land * vec3f(0.80, 0.88, 0.70), headland * 0.5 * k5);
+
+  // ---------- roads: wheel ruts and a grassy crown on a track, a kerb and worn wheel lines on cobbles, a rough
+  // verge alongside ----------
+  if (sr.b + sr.a > 0.02 && u.misc.w > 0.5) {
+    let rd = roadAt(p + warp * 0.35);
+    let hw = rd.y; let dd = rd.x + (n3 - 0.5) * 0.35;        // (the ruts wander a little)
+    // where a road runs through a paved square or a trodden yard it has no edge: no kerb, no gutter, no verge
+    let past = textureSampleLevel(splatTex, samp, (p + rd.zw * (hw - rd.x + 1.7)) / u.map.xy, LOD);
+    let edged = 1.0 - smoothstep(0.25, 0.6, max(past.a, past.b));
+    let lane = min(hw * 0.42, 1.05);                          // the wheels run this far either side of the middle
+    let onRoad = smoothstep(hw + 0.3, hw - 0.3, dd);
+    let rut = smoothstep(0.46, 0.12, abs(dd - lane)) * onRoad;
+    let crown = smoothstep(lane * 0.8, 0.0, dd) * onRoad;
+    let track = k4 * dirtW; let paved = k6 * cobW;
+    // a track: ruts darker and damp, here and there a puddle; grass between them and along the sides
+    let grass = textureSampleLevel(matAlb, matSamp, vec2f(0.5), 0, 9.0).rgb * (0.85 + 0.3 * n2);
+    land = mix(land, grass, crown * smoothstep(0.42, 0.62, n3 + (n2 - 0.5) * 0.4) * 0.6 * track);
+    land = mix(land, grass, smoothstep(hw - 1.1, hw - 0.1, dd) * smoothstep(0.38, 0.6, n2 + (n3 - 0.5) * 0.5) * 0.5 * track * edged);
+    land = mix(land, land * vec3f(0.60, 0.58, 0.56), rut * 0.75 * track);
+    let puddle = rut * smoothstep(0.70, 0.78, vnoise(p * 0.13 + vec2f(5.0, 2.0))) * smoothstep(0.3, 0.6, n2) * track;
+    land = mix(land, vec3f(0.22, 0.25, 0.28), puddle * 0.7);
+    // cobbles: the middle a little higher and lighter, the wheel lines worn smooth, a kerb of long stones, dirt in the gutter
+    land *= 1.0 + (0.07 * crown + 0.06 * rut - 0.16 * smoothstep(hw - 1.3, hw - 0.5, dd) * edged) * paved;
+    land = mix(land, land * 0.6, smoothstep(0.2, 0.07, abs(dd - (hw - 0.3))) * paved * edged * detailFade(1.5));
+    // the verge: rough grass, with earth thrown up from the road
+    let verge = smoothstep(hw - 0.2, hw + 0.5, dd) * smoothstep(hw + 2.8, hw + 0.9, dd) * (1.0 - dirtW) * (1.0 - cobW) * edged;
+    land = mix(land, land * vec3f(0.80, 0.86, 0.66), verge * 0.55);
+    land = mix(land, textureSampleLevel(matAlb, matSamp, vec2f(0.5), 3, 9.0).rgb * 0.9, verge * smoothstep(0.55, 0.75, n2 + (n3 - 0.5) * 0.6) * 0.5);
+  }
   let tn = ACC_N;
   // ambient occlusion from local relief: hollows and craters darken, crests catch light
   let ao = clamp(1.0 + (h - hMean) * 0.5, 0.6, 1.08);
@@ -359,8 +429,21 @@ fn shadowVec() -> vec2f { return -u.sun.xy / max(u.sun.z, 0.2); }   // ground sh
 
 var<private> AA: f32;    // metres per pixel, for antialiased edges
 
-// A building seen from above. hs: half footprint; prm: state (1 damaged), seed, material layer, ridge height (m);
-// extra: x = 1 draws the floor and walls under the roof instead, y = 1 chimney, 2 church tower.
+// how brightly the sun lights a roof face whose normal leans by nl in (along the ridge, across it)
+fn roofLight(nl: vec2f, alongX: bool, rot: f32) -> f32 {
+  let nq = select(nl.yx, nl, alongX);                                    // back to sprite axes
+  let cs = cos(rot); let sn = sin(rot);
+  let nw = normalize(vec3f(nq.x * cs - nq.y * sn, nq.x * sn + nq.y * cs, 1.0));
+  let sun = normalize(u.sun.xyz);
+  return clamp(0.54 + 0.48 * dot(nw, sun) / sun.z, 0.5, 1.34);
+}
+
+// A building seen from above. hs: half footprint with its eaves; prm: state (1 damaged), seed, material layer, rise
+// (m) of the ridge above the eaves; extra: x = 1 draws the floor and walls under the roof instead; y = form + 8 * features.
+// Forms: 0 gable, 1 hip (the ends slope in too), 2 lean-to (one slope), 3 pyramid, 4 church (a gabled nave with a
+// square, parapeted tower at one end).
+// Features, as bits: 1 a chimney, 2 a second chimney, 4 dormer windows, 8 moss on the faces away from the sun,
+// 16 windmill sails, 32 thatch (a thick block ridge, rounded creases).
 fn roof(q: vec2f, hs: vec2f, prm: vec4f, col: vec4f, extra: vec2f, rot: f32, wp: vec2f, dqx: vec2f, dqy: vec2f) -> vec4f {
   let d = sdBox(q, hs);
   let cov = clamp(0.5 - d / AA, 0.0, 1.0);
@@ -375,52 +458,116 @@ fn roof(q: vec2f, hs: vec2f, prm: vec4f, col: vec4f, extra: vec2f, rot: f32, wp:
     let c = visDim(mix(fl, wl, wall), wp);
     return vec4f(lighting(wp, c, 0.0) * cov, cov);
   }
+  let code = i32(extra.y + 0.5); let form = code % 8; let feat = code / 8;
+  let thatch = (feat & 32) != 0;
   let alongX = hs.x >= hs.y;                      // the ridge runs along the long axis
   let a = select(q.y, q.x, alongX);               // along the ridge
   let c = select(q.x, q.y, alongX);               // across it, signed
   let hc = select(hs.x, hs.y, alongX);            // half span
   let hl = select(hs.y, hs.x, alongX);
-  // slope normal in (along, across): a gable; the church tower is a pyramid at one end
-  var nA = 0.0; var nC = clamp(c / 0.12, -1.0, 1.0) * prm.w / hc;
-  var ridge = smoothstep(0.24, 0.08, abs(c));
-  var seam = 0.0;
-  if (extra.y > 1.5) {
-    let th = hc * 0.94; let ta = a - (th - hl);
-    if (abs(ta) < th) {
-      let k = clamp((abs(ta) - abs(c)) / 0.12, -1.0, 1.0);
-      nA = sign(ta) * max(k, 0.0) * 1.25; nC = sign(c) * max(-k, 0.0) * 1.25;
-      ridge = smoothstep(0.24, 0.08, abs(abs(ta) - abs(c)));
-      seam = smoothstep(0.3, 0.0, th - ta);
-    }
+  let pitch = prm.w / hc;
+  // the church: a square tower at one end, the nave a gable for the rest of its length
+  var tower = false; var ta = 0.0; var th = 0.0; var seam = 0.0;
+  if (form == 4) {
+    th = hc * 0.8; ta = a - (th - hl);
+    if (abs(ta) < th && abs(c) < th) { tower = true; } else { seam = smoothstep(1.8, 0.0, ta - th) * step(0.0, ta); }   // the nave under the tower's wall
   }
-  // roofing material in roof coordinates: courses running with the ridge, the top of the image up the slope
+  // The face this pixel is on. dn: the way downhill, in (along, across); slope; (fu, fv): metres along its eave and
+  // down from its ridge, for the roofing; crease: metres to the nearest ridge or hip line; endF: an end face.
+  var dn = vec2f(0.0, sign(c)); var slope = pitch; var fu = a; var fv = abs(c); var crease = abs(c); var endF = false;
+  if (tower) {
+    if (abs(ta) > abs(c)) { dn = vec2f(sign(ta), 0.0); fu = c; fv = abs(ta); endF = true; } else { fu = ta; }
+    slope = pitch * 1.35; crease = abs(abs(ta) - abs(c)) * 0.7071;
+  } else if (form == 1 || form == 3) {
+    let k = select(1.0, hl / hc, form == 3);       // a pyramid's four faces meet at one point
+    let ea = (hl - abs(a)) / k; let ec = hc - abs(c);
+    if (ea < ec) { endF = true; dn = vec2f(sign(a), 0.0); slope = pitch / k; fu = c; fv = hc - ea; }
+    crease = min(abs(ea - ec) * 0.7071, select(1e3, abs(c), form == 1 && abs(a) < hl - hc));
+  } else if (form == 2) {
+    dn = vec2f(0.0, 1.0); slope = pitch * 0.5; fv = c + hc; crease = 1e3;
+  }
+  // roofing material in the face's own coordinates: courses running with the eave, the top of the image up the slope
   let layer = i32(prm.z + 0.5);
   let tile = u.tiles[layer / 4][layer % 4];
-  let uvr = vec2f(a, abs(c)) / tile + vec2f(seed * 3.7, 0.0);
-  let gx = select(dqx.yx, dqx, alongX) / tile; let gy = select(dqy.yx, dqy, alongX) / tile;
+  let uvr = vec2f(fu, fv) / tile + vec2f(seed * 3.7, 0.0);
+  let gx0 = select(dqx.yx, dqx, alongX) / tile; let gy0 = select(dqy.yx, dqy, alongX) / tile;
+  let gx = select(gx0, gx0.yx, endF); let gy = select(gy0, gy0.yx, endF);
   let fade = smoothstep(6.0, 18.0, tile / AA);
+  let close = smoothstep(3.0, 10.0, u.cam.z);     // close in, the courses stand out more
   let mean = textureSampleLevel(matAlb, matSamp, vec2f(0.5), layer, 9.0).rgb;
-  var rc = mix(mean, textureSampleGrad(matAlb, matSamp, uvr, layer, gx, gy).rgb, fade) * col.rgb;
+  var rc = (mean + (textureSampleGrad(matAlb, matSamp, uvr, layer, gx, gy).rgb - mean) * fade * (1.0 + 0.45 * close)) * col.rgb;
   let nm = (textureSampleGrad(matNrm, matSamp, uvr, layer, gx, gy).xy * 2.0 - 1.0) * fade;
-  rc *= 0.95 + 0.07 * sin((hc - abs(c)) * 14.0) * detailFade(2.2);       // courses
-  rc *= 0.9 + 0.2 * vnoise(q * 0.5 + seed * 17.0);                       // weathering
-  rc = mix(rc, rc * 1.22 + 0.02, ridge * 0.6);                           // ridge tiles
-  rc *= 1.0 - 0.42 * smoothstep(-0.5, -0.05, d) - 0.3 * seam;            // eaves in shade
-  let nl = vec2f(nA + nm.x * 0.35, nC - sign(c) * nm.y * 0.35);
-  let nq = select(nl.yx, nl, alongX);                                    // back to sprite axes
-  let cs = cos(rot); let sn = sin(rot);
-  let nw = normalize(vec3f(nq.x * cs - nq.y * sn, nq.x * sn + nq.y * cs, 1.0));
+  rc *= 0.93 + 0.14 * vnoise(vec2f(fu * 1.9 + seed * 5.0, fv * 0.27 + seed * 3.0));     // streaks run down the slope
+  rc *= 0.9 + 0.2 * vnoise(q * 0.5 + seed * 17.0);                                      // weathering
+  // which way the face looks, on the map: moss gathers on the faces turned from the sun
   let sun = normalize(u.sun.xyz);
-  var lit = rc * clamp(0.54 + 0.48 * dot(nw, sun) / sun.z, 0.5, 1.34);
-  if (extra.y > 0.5 && extra.y < 1.5) {
-    // chimney near the ridge, and its shadow down the slope
-    let pc = vec2f(hl * (0.35 + 0.3 * seed) * select(-1.0, 1.0, seed > 0.5), hc * 0.22);
-    let qa = vec2f(a, c) - pc;
-    let ls = rot2(shadowVec(), rot); let lsa = select(ls.yx, ls, alongX);
-    lit *= 1.0 - 0.45 * clamp(0.5 - sdBox(qa - lsa * 0.9, vec2f(0.5, 0.42)) / 0.35, 0.0, 1.0);
-    let dch = sdBox(qa, vec2f(0.46, 0.38));
-    let top = vec3f(0.40, 0.25, 0.20) * (1.0 - 0.75 * smoothstep(0.16, 0.06, length(qa)));
-    lit = mix(lit, top, clamp(0.5 - dch / AA, 0.0, 1.0));
+  let cs = cos(rot); let sn = sin(rot);
+  let dq = select(dn.yx, dn, alongX);
+  let away = clamp(0.5 - 0.5 * dot(vec2f(dq.x * cs - dq.y * sn, dq.x * sn + dq.y * cs), normalize(sun.xy)), 0.0, 1.0);
+  if ((feat & 8) != 0) {
+    let ms = smoothstep(0.5, 0.74, fbm2(q * 0.55 + seed * 9.0)) * (0.2 + 0.8 * away) * smoothstep(0.0, 1.2, fv);
+    rc = mix(rc, vec3f(0.26, 0.32, 0.17) * (0.8 + 0.4 * vnoise(q * 3.1 + seed)), ms * select(0.55, 0.7, thatch));
+  }
+  // ridge and hip tiles; on thatch a thick block ridge, its lower edge cut in scallops
+  let rw = select(0.25, 0.62 + 0.1 * sin(fu * 5.2), thatch);
+  let ridge = smoothstep(rw, rw * 0.4, crease);
+  rc = mix(rc, select(rc * 1.2 + 0.02, rc * 0.74, thatch), ridge * select(0.6, 0.85, thatch));
+  if (form == 2) { rc = mix(rc, rc * 1.25, smoothstep(0.4, 0.15, fv)); }                // the flashing along a lean-to's top
+  rc *= 1.0 - 0.2 * smoothstep(-0.7, -0.1, d) - 0.34 * seam;                           // eaves in shade
+  rc = mix(rc, rc * 0.5, smoothstep(-0.17, -0.07, d) * select(1.0, 0.5, thatch));       // gutters and bargeboards: a dark line round the edge
+  let soft = clamp(crease / select(0.12, 0.4, thatch), 0.0, 1.0);
+  let uDir = vec2f(abs(dn.y), abs(dn.x));                                               // along the eave
+  var lit = rc * roofLight(dn * slope * soft + (uDir * nm.x - dn * nm.y) * 0.35, alongX, rot);
+  let ls = rot2(shadowVec(), rot); let lsa = select(ls.yx, ls, alongX);                 // a metre of height's shadow, in (along, across)
+  if (tower) {
+    // the parapet round the tower's top: pale stone, a merlon and a gap by turns
+    let dt = sdBox(vec2f(ta, c), vec2f(th));
+    let per = select(ta, c, abs(ta) > abs(c));
+    let stone = vec3f(0.66, 0.63, 0.57) * (0.84 + 0.3 * vnoise(vec2f(ta, c) * 2.1 + seed * 7.0)) * (0.8 + 0.2 * step(0.5, fract(per * 0.8 + 0.25)));
+    lit = mix(lit * (1.0 - 0.3 * smoothstep(-1.5, -0.75, dt)), stone * (0.86 + 0.2 * (1.0 - away)), smoothstep(-0.75, -0.62, dt));
+  } else if (form != 4) {
+    // chimneys near the ridge, each with its shadow down the slope
+    let rl = select(hl * 0.78, max(hl - hc, 0.6) * 0.9, form == 1);
+    for (var i = 0; i < 2; i++) {
+      if ((feat & (1 << u32(i))) == 0) { continue; }
+      let hsh = fract(seed * (7.31 + f32(i) * 5.17) + f32(i) * 0.37);
+      let pc = vec2f(select(-1.0, 1.0, i == 0) * rl * (0.3 + 0.6 * hsh), hc * 0.2 * select(-1.0, 1.0, hsh > 0.5));
+      let qa = vec2f(a, c) - pc;
+      lit *= 1.0 - 0.45 * clamp(0.5 - sdBox(qa - lsa * 1.1, vec2f(0.62, 0.5)) / 0.35, 0.0, 1.0);
+      let dch = sdBox(qa, vec2f(0.58, 0.46));
+      var top = vec3f(0.45, 0.28, 0.21) * (0.85 + 0.3 * hsh) * (0.8 + 0.4 * vnoise(qa * 6.0 + seed * 3.0));
+      top = mix(top, top * 1.3, smoothstep(-0.16, -0.06, dch));                               // its capping course
+      top = mix(top, vec3f(0.05, 0.045, 0.04), smoothstep(0.2, 0.12, length(qa - vec2f(0.0, 0.0))));   // the flue
+      lit = mix(lit, top, clamp(0.5 - dch / AA, 0.0, 1.0));
+    }
+    // dormers: two little gabled windows on one slope, their ridges running down it, glass in the downhill face
+    if ((feat & 4) != 0 && form < 2) {
+      let sd = select(-1.0, 1.0, fract(seed * 13.7) > 0.5);
+      for (var i = 0; i < 2; i++) {
+        let ad = hl * 0.4 * select(-1.0, 1.0, i == 0) + (fract(seed * 3.1 + f32(i) * 0.5) - 0.5) * 0.6;
+        let qd = vec2f(a - ad, (c - sd * hc * 0.56) * sd);
+        lit *= 1.0 - 0.38 * clamp(0.5 - sdBox(qd - vec2f(lsa.x, lsa.y * sd) * 0.6, vec2f(0.8, 0.75)) / 0.3, 0.0, 1.0);
+        let dd = sdBox(qd, vec2f(0.78, 0.72));
+        if (dd < AA) {
+          var dc = rc * roofLight(vec2f(clamp(qd.x / 0.1, -1.0, 1.0) * pitch * 1.1, 0.0), alongX, rot);
+          dc = mix(dc, dc * 1.2, smoothstep(0.12, 0.04, abs(qd.x)));
+          dc = mix(dc, vec3f(0.07, 0.085, 0.10) + vec3f(0.13, 0.15, 0.17) * smoothstep(0.3, 0.0, abs(qd.x - 0.25)), smoothstep(0.5, 0.56, qd.y));
+          lit = mix(lit, dc, clamp(0.5 - dd / AA, 0.0, 1.0));
+        }
+      }
+    }
+  }
+  if ((feat & 16) != 0) {
+    // a windmill's sails over its cap: four lattice blades on a hub
+    let R = min(hs.x, hs.y) * 0.98;
+    for (var i = 0; i < 2; i++) {
+      let qs = rot2(q, 0.5 + seed * 1.4 + f32(i) * 1.5708);
+      let ax = abs(qs.x);
+      let m = clamp(0.5 - (abs(qs.y) - 0.3) / AA, 0.0, 1.0) * step(0.45, ax) * clamp(0.5 - (ax - R) / AA, 0.0, 1.0);
+      let lat = step(0.5, fract(ax * 2.3)) * step(0.06, abs(qs.y));
+      lit = mix(lit, mix(vec3f(0.26, 0.20, 0.15), vec3f(0.62, 0.58, 0.49), lat), m * 0.95);
+    }
+    lit = mix(lit, vec3f(0.15, 0.12, 0.10), clamp(0.5 - (length(q) - 0.55) / AA, 0.0, 1.0));
   }
   if (prm.x > 0.5) {
     // shell damage: holes open to a dark interior with the rafters showing, charring round them

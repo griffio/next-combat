@@ -30,9 +30,19 @@ const EAVE = 0.5;             // roof overhang beyond the footprint (m)
 const ROOF_FADE = 0.3;        // roof alpha over a building whose men the viewer may see
 const XRAY = 0.3;             // alpha of the copy of each unit drawn over the tree crowns
 const NO_TINT = [1, 1, 1];    // the atlas has each side's own uniforms
-const ROOF = {   // material layer (8 roof_tile, 9 roof_slate), pitch (rise over half span), extra: 1 chimney, 2 tower
-  house: [8, 0.75, 1], church: [8, 1.2, 2], mill: [8, 0.95, 0], barn: [9, 0.62, 0], shed: [9, 0.42, 0],
+// How a building is roofed: [material, pitch (rise over half span), form, features]. Forms: 0 gable, 1 hip, 2 lean-to,
+// 3 pyramid, 4 church. Features, as bits: 1 chimney, 2 a second chimney, 4 dormers, 8 moss, 16 windmill sails,
+// 32 thatch (shaders.js roof()). A building takes one of its kind's styles by its id, or its own if it is named here.
+const THATCH = 32;
+const ROOFS = {
+  house: [['roof_tile', 0.75, 0, 1 | 8], ['roof_tile', 0.70, 1, 1 | 2], ['roof_slate', 0.80, 0, 1 | 4 | 8], ['roof_thatch', 0.95, 1, 1 | THATCH], ['roof_tile', 0.80, 0, 1 | 2 | 4],
+    ['roof_slate', 0.72, 1, 1 | 8], ['roof_thatch', 0.90, 0, 1 | 8 | THATCH], ['roof_tile', 0.78, 1, 1 | 4 | 8]],
+  church: [['roof_slate', 1.15, 4, 8]],
+  mill: [['roof_slate', 1.10, 3, 16]],
+  barn: [['roof_tin', 0.55, 0, 0], ['roof_tile', 0.60, 0, 8], ['roof_thatch', 0.85, 1, 8 | THATCH]],
+  shed: [['roof_tin', 0.45, 2, 0], ['roof_slate', 0.42, 2, 8], ['roof_tin', 0.40, 0, 0]],
 };
+const NAMED = { Farmhouse: ['roof_thatch', 0.95, 1, 1 | 2 | 8 | THATCH], Cottage: ['roof_thatch', 0.92, 0, 1 | THATCH], Barn: ['roof_tin', 0.55, 0, 0], 'South Barn': ['roof_tile', 0.60, 0, 8] };
 const frac = (v) => v - Math.floor(v);
 const hash = (a, b) => frac(Math.sin(a * 12.9898 + b * 78.233) * 43758.5453);
 const rnd = Math.random, sym = () => Math.random() - 0.5;
@@ -73,6 +83,13 @@ export class Scene {
   setMap(map) {
     this.map = map; this.treesRev = null;
     this.roofA = map.buildings.map(() => 1);
+    // each building's roof, settled once: [material layer, pitch, form + 8 * features]
+    const layer = (name) => { const i = (this.r.materials || []).indexOf(name); return i < 0 ? 8 : i; };
+    this.roofs = map.buildings.map((b) => {
+      const kind = ROOFS[b.kind] || ROOFS.house, st = NAMED[b.name] || kind[Math.floor(hash(b.id, 2.7) * kind.length) % kind.length];
+      const feats = Math.min(b.w, b.h) >= 8 ? st[3] : st[3] & ~4;      // dormers need a roof with room for them
+      return [layer(st[0]), st[1], st[2] + 8 * feats];
+    });
     this.em = new WeakMap();
     this.fx.clear();
   }
@@ -210,7 +227,7 @@ export class Scene {
       const target = occupied[b.id] ? ROOF_FADE : 1;
       const a = this.roofA[b.id] += (target - this.roofA[b.id]) * Math.min(1, real * 7);
       if (!inView(b.x, b.y, b.r + 2)) continue;
-      const R = ROOF[b.kind] || ROOF.house, h1 = hash(b.id, 1.3), h2 = hash(b.id, 5.9), v = 0.9 + h1 * 0.2;
+      const R = this.roofs[b.id], h1 = hash(b.id, 1.3), h2 = hash(b.id, 5.9), v = 0.9 + h1 * 0.2;
       A.push(b.x, b.y, b.w / 2 + EAVE, b.h / 2 + EAVE, b.rot, K.ROOF, b.state, h2, v * (0.97 + h2 * 0.08), v, v * (1.03 - h2 * 0.08), a,
         R[0], R[1] * (Math.min(b.w, b.h) / 2 + EAVE), 0, R[2]);
     }
