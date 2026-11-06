@@ -8,7 +8,7 @@
 // names, the roster above a unit's card, the order preview, deployment.
 // 16. What a battle against the LLM showed (the gateway's log of 6 November 2026): a defend order at a flag keeps a
 // garrison in its building, the report and the briefing say what they must, the launchers start out of sight.
-// 17. What the next battle showed: a halted tank turns its hull to its order's facing or to the enemy's tank, the
+// 17. What the next battle showed: a tank halts to fight an enemy tank and turns its hull to him or to its order's facing, the
 // defender's launchers start in ambush, a contact carries how long it has stood, the report says whether our tank has
 // a line to his and where it could get one, and a tank is not fired at a place it cannot see.
 import { Game } from '../src/sim/game.js';
@@ -694,6 +694,22 @@ const ok = (cond, what) => { if (!cond) { failed++; console.log('FAIL', what); }
   t.immob = true; e.x = e.px = 700; const d1 = t.dir; run(g, 5);
   ok(t.dir === d1, 'a tank that has lost a track cannot turn');
 
+  // on its way somewhere a tank halts to fight an enemy tank it has in its sights, and goes on when he is gone
+  const duel = (type) => { const gg = fixed(5, 'defend'); noRed(gg); const a = gg.unit(0, 'T1'), b = gg.unit(1, 'T1');
+    a.x = a.px = 500; a.y = a.py = 700; b.alive = true; b.hp = 1e9; b.cdMain = 1e9; b.x = b.px = 500; b.y = b.py = 900;      // both on the South Road, his 200 m down it and unable to fire
+    const keep = (secs) => { for (let i = 0; i < Math.round(secs / RULES.dt); i++) { if (b.alive) b.visT = 1e9; gg.step(); gg.events.length = 0; } };
+    const given = gg.order(0, 'T1', { type, x: 500, y: 560, fx: 640, fy: 636 }).ok; keep(10);
+    return { gg, a, b, keep, given, moved: Math.hypot(a.x - 500, a.y - 700), halts: gg.log.filter(l => l.type === 'tankhalt').length }; };
+  const dm = duel('move');
+  ok(dm.given && dm.moved < 6 && dm.a.speed < 0.3 && dm.a.path && dm.a.target && dm.a.target.tank === dm.b && off(dm.a.dir, Math.atan2(dm.b.y - dm.a.y, dm.b.x - dm.a.x)) < 0.1 && dm.halts === 1,
+    `told to move away up the road with his tank in its sights, it halts and turns its front to him (moved ${dm.moved.toFixed(1)} m, said so ${dm.halts} time)`);
+  dm.b.alive = false; dm.keep(70);
+  ok(!dm.a.path && Math.hypot(dm.a.x - 500, dm.a.y - 560) < 8, 'with him destroyed it drives on to where it was sent');
+  const dd = duel('defend'); dd.b.alive = false; dd.keep(70);
+  ok(dd.moved < 6 && !dd.a.path && off(dd.a.dir, Math.atan2(636 - dd.a.y, 640 - dd.a.x)) < 0.05, 'a defend order likewise, and on arriving it faces as ordered');
+  const dr = duel('rush');
+  ok(dr.given && dr.moved > 25 && dr.halts === 0, `on a rush it presses on (${dr.moved.toFixed(0)} m in 10 s)`);
+
   // the defender's rocket teams start in ambush
   const gd = fixed(5, 'defend'), mine = gd.units.filter(u => u.side === 0), k = gd.unit(0, 'K1');
   ok(mine.filter(u => u.kind === 'rocket').length === 2 && mine.every(u => u.kind === 'rocket' ? u.order.type === 'defend' && u.order.ambush : u.order.type === 'hold' && !u.order.ambush)
@@ -742,7 +758,7 @@ const ok = (cond, what) => { if (!cond) { failed++; console.log('FAIL', what); }
   // the briefing says these things
   for (const role of ['attack', 'defend']) {
     const b = briefing(role);
-    ok(/engage it with your own tank at once/.test(b) && /"ourTankSeesIt"/.test(b) && /"lineFrom"/.test(b) && /turns its hull to the facing you give/.test(b) && /the order is refused/.test(b), `${role} briefing: engaging his tank`);
+    ok(/engage it with your own tank at once/.test(b) && /"ourTankSeesIt"/.test(b) && /"lineFrom"/.test(b) && /turns its hull to the facing you give/.test(b) && /the order is refused/.test(b) && /halts of itself to fight an enemy tank/.test(b), `${role} briefing: engaging his tank`);
     ok(/"still" 40 or more/.test(b) && /a mission unused at the end was wasted/.test(b) && /carries "still"/.test(b), `${role} briefing: infantry that has not moved is the target`);
     ok(/In ambush a team holds all its fire/.test(b) && (role === 'defend') === /Yours start the battle in ambush/.test(b), `${role} briefing: launchers in ambush`);
   }

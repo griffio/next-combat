@@ -92,7 +92,7 @@ export class Game {
       he: spec.he || 0, smk: spec.smk || 0, mission: null, readyAt: 0, reg: [],      // the mortar: rounds, its fire mission, when it is set up, the spots it has ranged
     };
     if (kind === 'tank') u.cmdr = `${spec.ranks[0]} ${this.roster[this.rosterI++].last}`;
-    if (kind === 'tank') Object.assign(u, { dir: facing, pdir: facing, tdir: facing, ptdir: facing, speed: 0, hp: TANK.hp, immob: false, cdMain: 2, cdCoax: 1, target: null, aimT: 0, shockT: -99, firedT: -99, wreck: false, recoil: 0 });
+    if (kind === 'tank') Object.assign(u, { dir: facing, pdir: facing, tdir: facing, ptdir: facing, speed: 0, hp: TANK.hp, immob: false, cdMain: 2, cdCoax: 1, target: null, aimT: 0, shockT: -99, duelT: -99, firedT: -99, wreck: false, recoil: 0 });
     this.units.push(u);
     spec.men.forEach((w, i) => {
       const a = i * GOLD, r = i ? 2.5 : 0;

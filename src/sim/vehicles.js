@@ -1,11 +1,13 @@
-// The tank: one per side. It follows a path on the tracked nav grid, flattens hedges, walls and small trees, turns its
-// hull to its enemy or its order's facing when it halts, lays its turret on the best target it can see, and fires the gun (armour-piercing effect on the other tank, high explosive on
+// The tank: one per side. It follows a path on the tracked nav grid, flattens hedges, walls and small trees, halts
+// on its way to fight an enemy tank it can see, turns its hull to its enemy or its order's facing when it halts, lays its turret on the best target it can see, and fires the gun (armour-piercing effect on the other tank, high explosive on
 // everything else) and the coaxial machine gun.
 import { clamp, dist, normAngle, turnToward } from '../util.js';
 import { F } from '../world/terrain.js';
 import { MC } from './nav.js';
 import { W, TANK, OK, STANCE_H } from './data.js';
 import { rangeFactor, tankCoax, tankCannon } from './combat.js';
+
+const DUEL_GRACE = 3;      // seconds a tank halted to fight an enemy tank waits after losing sight of him before it drives on
 
 export function tankOrder(g, u, ord, refuse) {
   const goes = (ord.type === 'move' || ord.type === 'sneak' || ord.type === 'rush' || ord.type === 'defend') && dist(u.x, u.y, ord.x, ord.y) > 8;   // told to go where it already is: it stays
@@ -63,9 +65,17 @@ function pickTarget(g, u) {
 export function stepTank(g, u, dt) {
   const T = g.T, o = u.order;
   if (o.type === 'fire' && g.t > o.until) { o.type = 'hold'; o.fx = o.fy = null; }
+  // On the way somewhere, a tank that has an enemy tank in its sights halts to fight him: standing it shoots twice
+  // as well, and it can turn its front to him (below). Driving on, it showed him its side. It goes on when he is
+  // destroyed or out of its sight for a few seconds. Not on a rush: that order means get there.
+  if (u.target && u.target.tank && u.target.tank.alive && o.type !== 'rush') {
+    if (u.path && !u.immob && g.t - u.duelT > 30) g.say(u.side, 'tankhalt', `${u.cmdr}'s tank has halted to fight the enemy tank`, u.x, u.y);
+    u.duelT = g.t;
+  }
+  const duel = g.t - u.duelT < DUEL_GRACE;
   // drive
   let want = 0;
-  if (u.path && !u.immob) {
+  if (u.path && !u.immob && !duel) {
     const p = u.path[u.pathI], d = dist(u.x, u.y, p[0], p[1]), last = u.pathI === u.path.length - 1;
     if (d < (last ? 1.5 : 3)) {
       if (++u.pathI >= u.path.length) { u.path = null; if (o.type === 'move' || o.type === 'rush' || o.type === 'sneak') { o.type = 'hold'; o.done = true; } }
@@ -81,11 +91,12 @@ export function stepTank(g, u, dt) {
   if (u.speed > 0.02) { u.x += Math.cos(u.dir) * u.speed * dt; u.y += Math.sin(u.dir) * u.speed * dt; crush(g, u); }
   u.moving = u.speed > 0.3;
   if (u.recoil > 0) u.recoil = Math.max(0, u.recoil - dt * 3);
-  // Halted, the hull turns to put its thick front where it is needed: toward an enemy tank its side can see; else the
-  // way its order faces (a defend order's facing, the place a fire order shells). Left as it stopped, it stood as
+  // Halted (at the end of its way, or stopped on it to fight), the hull turns to put its thick front where it is
+  // needed: toward an enemy tank its side can see; else the way its order faces (a defend order's facing, the place
+  // a fire order shells). Left as it stopped, it stood as
   // its last few metres of road pointed it, and took the enemy's shells in the side and rear. A tank that has lost
   // a track cannot turn.
-  if (!u.path && !u.immob && u.speed < 0.3) {
+  if ((!u.path || duel) && !u.immob && u.speed < 0.3) {
     const tk = g.units.find(e => e.side !== u.side && e.kind === 'tank' && e.alive && e.visT > g.t);
     const to = tk || (o.fx !== null && o.fx !== undefined ? { x: o.fx, y: o.fy } : null);
     if (to && dist(u.x, u.y, to.x, to.y) > 5) u.dir = turnToward(u.dir, Math.atan2(to.y - u.y, to.x - u.x), TANK.turn * dt);

@@ -252,7 +252,9 @@ allows: a team at half strength tops out at 70, so a mauled squad stays brittle 
   enter woods or buildings.
 - **Facing:** halted, the tank turns its hull toward an enemy tank its side can see, and otherwise the way its
   order faces (a Defend order's facing, or the place a Fire order shells), so that its thick front is where it is
-  needed. A tank that has lost a track cannot turn.
+  needed. A tank that has lost a track cannot turn. On its way somewhere on Move, Sneak or Defend it also halts to
+  fight an enemy tank it has in its sights, front toward him, and drives on when he is destroyed or out of its sight
+  for a few seconds; on Rush it presses on.
 - **Armour:** front 110 mm, side 45, rear 25; a shell landing on it meets the thin top. A round defeats its own
   figure give or take a fifth:
 
