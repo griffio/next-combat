@@ -250,6 +250,9 @@ allows: a team at half strength tops out at 70, so a mauled squad stays brittle 
   are often not seen.
 - **Movement:** 7 m a second on a road, 4.5 across country (full speed on Rush, three quarters on Move). It cannot
   enter woods or buildings.
+- **Facing:** halted, the tank turns its hull toward an enemy tank its side can see, and otherwise the way its
+  order faces (a Defend order's facing, or the place a Fire order shells), so that its thick front is where it is
+  needed. A tank that has lost a track cannot turn.
 - **Armour:** front 110 mm, side 45, rear 25; a shell landing on it meets the thin top. A round defeats its own
   figure give or take a fifth:
 
@@ -265,7 +268,8 @@ allows: a team at half strength tops out at 70, so a mauled squad stays brittle 
   can break a track. A hit of any kind shakes the crew for 5 seconds.
 - **Rocket teams** carry 6 rockets, effective to 120 m. They fire at the enemy tank whenever they can see it, at a
   place they are ordered to fire on, or at a garrison in sight (keeping the last two rockets for the tank). A moving tank is harder to hit. With the loader
-  gone the launcher fires half as often; with the rockets gone the man fights with a rifle.
+  gone the launcher fires half as often; with the rockets gone the man fights with a rifle. A defender's rocket
+  teams start the battle in ambush: on a plain Hold the loader's rifle gives the launcher away at long range.
 - **The wreck** burns for the rest of the battle and stays as an obstacle.
 
 ## Grenades and smoke
@@ -331,13 +335,16 @@ Shells whistle on the way down, and men in the open near where one will land go 
 - About every 20 seconds of the battle, and at once on first contact, a flag changing hands, a team breaking or
   being wiped out, a building coming down or a tank being destroyed, the game sends the model a situation report:
   the clock, the flags, its own units (men, morale, suppression, position, order, anything they refused and why),
-  the enemy units **its own men can see or saw in the last minute** and nothing else, its artillery, the latest
-  events, its last few plans and its own notes. Its standing briefing gives the rules with their numbers, among
+  the enemy units **its own men can see or saw in the last minute** and nothing else (with how long each has stood
+  still and, for the enemy's tank, whether its own tank has a line to it and which landmarks have one), its
+  artillery, the latest events, its last few plans and its own notes. Its standing briefing gives the rules with their numbers, among
   them what can and cannot hurt a tank, that a tank kept out of sight does nothing, and that fire missions are few.
 - It answers with its intent, an order for each unit it wants to move (the same orders and formations the player
   has), at most one fire mission, a radio line to its troops, notes to itself, and when it wants to be asked again
   (10 to 45 s). The orders are checked before they are carried out: units that do not exist are dropped, places are
   brought onto passable ground, and what a pinned or broken team will not do comes back to the model as a refusal.
+  So does an order for its tank to fire at a place the tank cannot see, since the shells would only hit whatever
+  stands in the way.
 - Told to defend or ambush "at" a flag it holds, or at a part of the village, a unit takes that to mean the buildings
   there, not the spot the name stands on: a garrison already there stays in its building and turns to face, any
   other unit mans a building with windows free. (Taken at its word, the order used to walk a garrison out to lie

@@ -8,12 +8,16 @@
 // names, the roster above a unit's card, the order preview, deployment.
 // 16. What a battle against the LLM showed (the gateway's log of 6 November 2026): a defend order at a flag keeps a
 // garrison in its building, the report and the briefing say what they must, the launchers start out of sight.
+// 17. What the next battle showed: a halted tank turns its hull to its order's facing or to the enemy's tank, the
+// defender's launchers start in ambush, a contact carries how long it has stood, the report says whether our tank has
+// a line to his and where it could get one, and a tank is not fired at a place it cannot see.
 import { Game } from '../src/sim/game.js';
 import { ScriptedCommander } from '../src/sim/scripted.js';
 import { RULES, UNITS, W, BUDGET, MAX_UNITS, DEFAULT_FORCE, PRESETS, OK, checkForce, forceCost, forceUnits } from '../src/sim/data.js';
 import { buildSitrep, briefing, landmarks } from '../src/ai/sitrep.js';
 import { validateOrders, applyOrders, ORDERS_SCHEMA } from '../src/ai/orders.js';
 import { RemoteCommander } from '../src/ai/remote.js';
+import { MC } from '../src/sim/nav.js';
 
 // The first test runs the standard forces. The rest name units, so they use one fixed force: six rifle squads, a
 // sniper team, two rocket teams, a mortar and a tank attacking; the same with four rifle squads defending.
@@ -651,7 +655,7 @@ const ok = (cond, what) => { if (!cond) { failed++; console.log('FAIL', what); }
     ok(/front about 70% of the time/.test(b) && /front about 50% of the time/.test(b) && /cannot get through its armour/.test(b) && /sees nothing does nothing/.test(b) && new RegExp(`reaches only ${W.rocket.range} m`).test(b) && !/front armour stops rockets/i.test(b),
       `${role} briefing: what hurts a tank, and that an idle one is wasted`);
     ok(new RegExp(`You have only ${RULES.arty[role]} missions`).test(b) && /Name a target in "artillery" only in the review where you want a new mission/.test(b) && /Not for a tank/.test(b) && /Do not hoard them either/.test(b), `${role} briefing: artillery is scarce, and is to be used`);
-    ok(!/undefined|NaN/.test(b) && b.length < 16000, `${role} briefing: complete, ${b.length} characters`);
+    ok(!/undefined|NaN/.test(b) && b.length < 18000, `${role} briefing: complete, ${b.length} characters`);
   }
   ok(/at most reviews/.test(ORDERS_SCHEMA.properties.artillery.description), 'the answer\'s artillery field says "" is the usual answer');
 
@@ -665,6 +669,84 @@ const ok = (cond, what) => { if (!cond) { failed++; console.log('FAIL', what); }
   const road = [500, 600], rb = T.groundAt(road[0], road[1]), k = ks[0];
   ok(k.bld >= 0 && Math.hypot(k.x - road[0], k.y - road[1]) <= W.rocket.eff && k.men.some(m => T.los(m.x, m.y, T.groundAt(m.x, m.y) + 1.5, road[0], road[1], rb, rb + 2.5, RULES.building.ignore, 3).frac > 0.5), 'the first of them covers the road into the village from a house');
   console.log('the commander at named places, its briefing, the launchers\' start: ok');
+}
+
+// 17
+{
+  const run = (g, secs) => { for (let i = 0; i < Math.round(secs / RULES.dt); i++) { g.step(); g.events.length = 0; } };
+  const off = (a, b) => Math.abs(((a - b + Math.PI * 3) % (Math.PI * 2)) - Math.PI);      // the angle between two directions
+  const noRed = (g) => { g.checkEnd = () => {}; for (const u of g.units) if (u.side === 1) { u.alive = false; for (const m of u.men) m.state = 1; } };
+  const cmd = (g, side, unit, order, at, face = '') => applyOrders(g, side, validateOrders({ orders: [{ unit, order, at, face, formation: '' }], artillery: '' }, { units: [unit], landmarks: g.map.landmarks, contacts: [] }))[0];
+
+  // the hull of a halted tank
+  const g = fixed(5, 'defend'); noRed(g);
+  const t = g.unit(0, 'T1'), e = g.unit(1, 'T1');
+  g.order(0, 'T1', { type: 'defend', x: t.x, y: t.y, fx: t.x + 300, fy: t.y }); run(g, 5);
+  ok(off(t.dir, 0) < 0.05, 'a halted tank turns its hull to the facing of its defend order');
+  g.order(0, 'T1', { type: 'defend', x: 500, y: 400, fx: 640, fy: 636 }); run(g, 40);
+  ok(!t.path && Math.hypot(t.x - 500, t.y - 400) < 8 && off(t.dir, Math.atan2(636 - t.y, 640 - t.x)) < 0.05, 'sent somewhere to face a place, it turns to it on arriving');
+  g.order(0, 'T1', { type: 'fire', x: 300, y: 300 }); run(g, 5);
+  ok(off(t.dir, Math.atan2(300 - t.y, 300 - t.x)) < 0.05, 'it turns to the place a fire order shells');
+  g.order(0, 'T1', { type: 'hold' }); const d0 = t.dir; run(g, 4);
+  ok(t.dir === d0, 'on a plain hold it stays as it stands');
+  e.alive = true; e.hp = 1e9; e.cdMain = 1e9; e.x = e.px = 300; e.y = e.py = 420; e.visT = 1e9; run(g, 6);      // (his tank: in sight, unable to fire)
+  ok(off(t.dir, Math.atan2(e.y - t.y, e.x - t.x)) < 0.05, 'it turns to an enemy tank its side can see, whatever its order');
+  t.immob = true; e.x = e.px = 700; const d1 = t.dir; run(g, 5);
+  ok(t.dir === d1, 'a tank that has lost a track cannot turn');
+
+  // the defender's rocket teams start in ambush
+  const gd = fixed(5, 'defend'), mine = gd.units.filter(u => u.side === 0), k = gd.unit(0, 'K1');
+  ok(mine.filter(u => u.kind === 'rocket').length === 2 && mine.every(u => u.kind === 'rocket' ? u.order.type === 'defend' && u.order.ambush : u.order.type === 'hold' && !u.order.ambush)
+    && gd.units.filter(u => u.side === 1).every(u => u.order.type === 'hold'), 'the defender\'s rocket teams start in ambush; everyone else, and the attacker\'s, on hold');
+  ok(buildSitrep(gd, 0, {}).units.find(u => u.id === 'K1').order === 'ambush' && gd.deploy(0, 'K1', 470, 420).ok && k.order.ambush && k.order.type === 'defend', 'the report says so, and a team placed in the deployment phase is still in ambush');
+  // (why: with an enemy in plain view 115 m off, the team in ambush keeps silent; told to hold, its rifleman opens fire)
+  const quietFoe = (gq) => { gq.checkEnd = () => {}; const foe = gq.unit(1, 'R1'); for (const u of gq.units) if (u.side === 1 && u !== foe) { u.alive = false; for (const m of u.men) m.state = 1; }
+    foe.x = foe.px = 500; foe.y = foe.py = 600; foe.order = { type: 'hold', x: 500, y: 600, fx: null, fy: null, ambush: false, t: 0 };
+    foe.men.forEach((m, i) => { m.x = m.px = m.sx = 494 + i * 2; m.y = m.py = m.sy = 600; m.cd = 1e9; m.visT = 1e9; }); return gq.unit(0, 'K1'); };
+  const gq1 = fixed(5, 'defend'), ka = quietFoe(gq1); run(gq1, 20);
+  const gq2 = fixed(5, 'defend'), kh = quietFoe(gq2); gq2.order(0, 'K1', { type: 'hold' }); run(gq2, 20);
+  ok(ka.firedAt < 0 && kh.firedAt > 0, `in ambush the team holds its fire at 115 m (fired: ${ka.firedAt > 0}); on hold it does not (fired: ${kh.firedAt > 0})`);
+
+  // a contact carries how long it has stood where it is
+  const gs = fixed(5, 'attack'); noRed(gs);
+  const r1 = gs.unit(0, 'R1'); for (const m of r1.men) m.visT = 1e9;
+  const seen = () => { const c = gs.contacts(1).find(q => q.uid === r1.uid); return [c, buildSitrep(gs, 1, {}).contacts.find(q => q.id === c.id)]; };
+  run(gs, 31); let [c, sc] = seen();
+  ok(c.still >= 29 && c.still <= 32 && sc.still === c.still && !c.moving, `a unit seen standing in one place for 31 s: still ${c.still}`);
+  gs.order(0, 'R1', { type: 'rush', x: r1.x + 80, y: r1.y - 10 }); run(gs, 12); [c, sc] = seen();
+  ok(c.still < 5 && c.moving && !('still' in sc), 'on the move it starts again, and the report leaves it out');
+  run(gs, 40); [c, sc] = seen();
+  ok(c.still >= 20 && c.still <= 40 && !c.moving && sc.still === c.still, `halted again, it counts from the halt (${c.still} s)`);
+
+  // our tank against his: whether ours has a line to him, and where it could get one
+  const gt = fixed(5, 'attack'), bt = gt.unit(0, 'T1'), rt = gt.unit(1, 'T1');
+  const his = (x, y) => { bt.x = bt.px = x; bt.y = bt.py = y; bt.visT = 1e9; bt.lastSeen = { x, y, t: gt.t, men: 0 }; bt.stood = { x, y, t: gt.t }; return buildSitrep(gt, 1, {}).contacts.find(q => q.kind === 'tank'); };
+  const c1 = his(500, 700), rangeOf = (s) => +/ (\d+)m$/.exec(s)[1];
+  ok(c1.ourTankSeesIt === false && c1.lineFrom.length >= 2 && c1.lineFrom.length <= 4 && c1.lineFrom.every(s => gt.map.landmarks.some(l => s.startsWith(l.name + ' ')) && rangeOf(s) >= 120 && rangeOf(s) <= W.cannon.eff),
+    `from behind the village our tank does not see his; the report lists where it would (${(c1.lineFrom || []).join(', ')})`);
+  const lm = gt.map.landmarks.find(l => c1.lineFrom[0].startsWith(l.name + ' ')), at = gt.nav.nearestPassable(MC.TRACK, lm.x, lm.y, {}, 12);
+  rt.x = rt.px = at[0]; rt.y = rt.py = at[1]; const c2 = his(500, 700);
+  ok(c2.ourTankSeesIt === true && !c2.lineFrom, 'moved to the first place listed, it does');
+  rt.immob = true; rt.x = rt.px = 548; rt.y = rt.py = 410; const c3 = his(500, 700);
+  ok(c3.ourTankSeesIt === false && !c3.lineFrom, 'an immobilised tank is offered nowhere to go');
+
+  // a tank is not fired at a place it has no line to
+  const gb = fixed(5, 'attack'), red = gb.unit(1, 'T1');
+  const blind = cmd(gb, 1, 'T1', 'fire', '500,700');
+  ok(!blind.ok && /no line of fire/.test(blind.why) && red.order.type === 'hold' && /no line of fire/.test(buildSitrep(gb, 1, {}).units.find(u => u.id === 'T1').refused), 'the commander\'s fire order from behind the village is refused, and the report says why');
+  ok(cmd(gb, 0, 'T1', 'fire', '500,900').ok && gb.unit(0, 'T1').order.type === 'fire', 'with a clear line it is carried out');
+  const bl = gb.unit(0, 'T1'); bl.x = bl.px = 500; bl.y = bl.py = 660; const house = gb.buildings.find(b => Math.hypot(b.x - 476, b.y - 584) < 3);
+  ok(house && cmd(gb, 0, 'T1', 'fire', `${house.x},${house.y}`).ok, 'a house in view is a fair target, though its own wall hides its middle');
+  ok(gb.order(1, 'T1', { type: 'fire', x: 500, y: 700 }).ok, '(the player and the script may still fire a tank at anything)');
+
+  // the briefing says these things
+  for (const role of ['attack', 'defend']) {
+    const b = briefing(role);
+    ok(/engage it with your own tank at once/.test(b) && /"ourTankSeesIt"/.test(b) && /"lineFrom"/.test(b) && /turns its hull to the facing you give/.test(b) && /the order is refused/.test(b), `${role} briefing: engaging his tank`);
+    ok(/"still" 40 or more/.test(b) && /a mission unused at the end was wasted/.test(b) && /carries "still"/.test(b), `${role} briefing: infantry that has not moved is the target`);
+    ok(/In ambush a team holds all its fire/.test(b) && (role === 'defend') === /Yours start the battle in ambush/.test(b), `${role} briefing: launchers in ambush`);
+  }
+  console.log('tank facing, ambush start, standing contacts, tank against tank: ok');
 }
 
 console.log(failed ? `${failed} FAILED` : 'PASS');

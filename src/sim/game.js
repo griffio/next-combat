@@ -14,6 +14,7 @@ import { mortarMission, stepMortar, stepRounds } from './mortar.js';
 
 const GOLD = 2.39996;
 const num = (v) => typeof v === 'number' && Number.isFinite(v);      // null, '' and undefined are not coordinates (+null is 0)
+const STOOD = 12;      // a unit seen within this many metres of where it was first seen standing has not moved (contacts' still)
 const SPOT_EVERY = Math.round(RULES.spot.interval / RULES.dt), MORALE_EVERY = 5;      // in ticks: an accumulated float drifts a tick late
 let EXPOSURE = null;    // per nav cell, the share of the flags' defensive positions that can see a man there (static; built once)
 export const ORDER_TYPES = ['move', 'sneak', 'rush', 'defend', 'fire', 'hold'];
@@ -60,11 +61,20 @@ export class Game {
       const places = this.map.spawns[s.role], used = {};
       for (const [id, kind] of forceUnits(s.force)) {
         const group = kind === 'rifle' || kind === 'commando' ? 'inf' : kind, list = places[group], i = used[group] = (used[group] || 0) + 1, lap = Math.floor((i - 1) / list.length), p = list[(i - 1) % list.length];
-        this.spawn(s.id, id, kind, p[0] + lap * 9, p[1] + lap * 7, places.face);      // more of a kind than it has places: beside the first ones
+        const u = this.spawn(s.id, id, kind, p[0] + lap * 9, p[1] + lap * 7, places.face);      // more of a kind than it has places: beside the first ones
+        u.order = this.startOrder(u);
       }
     }
     // everyone starts in place: in their windows or behind their cover, not walking to it in plain view
     for (const u of this.units) if (u.kind !== 'tank') { this.settle(u); for (const m of u.men) { m.x = m.px = m.sx; m.y = m.py = m.sy; m.inB = u.bld >= 0 && this.T.bldAt(m.x, m.y) === u.bld; } }
+  }
+
+  // The order a unit starts the battle with: it holds where it stands, except a defender's rocket team, which lies
+  // in ambush. On a plain hold its rifleman opened fire at 300 m and gave the launcher away to the tank it was
+  // waiting for, which shelled it from beyond a rocket's reach.
+  startOrder(u) {
+    const ambush = u.kind === 'rocket' && this.sides[u.side].role === 'defend';
+    return { type: ambush ? 'defend' : 'hold', x: u.x, y: u.y, fx: null, fy: null, ambush, t: 0 };
   }
 
   spawn(side, id, kind, x, y, facing) {
@@ -128,6 +138,18 @@ export class Game {
     const id = this.T.bldAt(x, y); if (id >= 0 && this.buildings[id].state < 2) return this.buildings[id];
     if (pad > 0) for (let k = 0; k < 8; k++) { const a = k * Math.PI / 4, i = this.T.bldAt(x + Math.cos(a) * pad, y + Math.sin(a) * pad); if (i >= 0 && this.buildings[i].state < 2) return this.buildings[i]; }
     return null;
+  }
+  // Why a tank cannot usefully shell a place from where it stands, or null if it can: a direct-fire round stops at
+  // the first thing in its way (a house, a wall, a crest), so without a line to the place, or to the wall in front
+  // of it, the tank only knocks down what stands between. The refusal is remembered on the unit, for the commander.
+  noLineOfFire(side, id, x, y) {
+    const u = this.unit(side, id);
+    if (!u || !u.alive || u.kind !== 'tank' || !num(x) || !num(y)) return null;
+    const T = this.T, d = dist(u.x, u.y, x, y), b = T.groundAt(x, y), L = T.los(u.x, u.y, T.groundAt(u.x, u.y) + 2.1, x, y, b + 0.1, b + 2.5, 3.2, 1);
+    if (L.frac > 0 || (L.blockD >= 0 && L.blockD >= d - 14)) return null;
+    const why = 'no line of fire from where it stands: its shells would hit what is in the way. Move it to a place that sees the target';
+    u.refused = { why, t: this.t, type: 'fire' };
+    return why;
   }
   // whether a standing building has windows free for a team, as settle() counts them: a window each while they
   // last, the rest of a big squad behind them
@@ -235,7 +257,7 @@ export class Game {
     if (!c.ok) return c;
     const u = this.unit(side, id);
     u.x = u.px = x; u.y = u.py = y; u.home = { x, y }; u.path = null; u.facing = c.facing;
-    u.order = { type: 'hold', x, y, fx: null, fy: null, ambush: false, t: 0 };
+    u.order = this.startOrder(u);
     if (u.kind === 'tank') { u.dir = u.pdir = u.tdir = u.ptdir = c.facing; return { ok: true }; }
     u.bld = -1; for (const m of u.men) m.inB = false;
     this.settle(u);
@@ -505,6 +527,7 @@ export class Game {
         }
         if (seen) {
           if (!u.lastSeen || t - u.lastSeen.t > 20) this.ev({ type: 'spotted', side: 1 - side, x: u.x, y: u.y, kind: u.kind });
+          if (!u.stood || dist(u.stood.x, u.stood.y, u.x, u.y) > STOOD) u.stood = { x: u.x, y: u.y, t };      // where, and since when, the enemy has seen it standing where it stands
           u.lastSeen = { x: u.x, y: u.y, t, men: u.kind === 'tank' ? 0 : u.men.filter(m => m.state === OK && m.visT > t).length };
         }
       }
@@ -512,14 +535,15 @@ export class Game {
       for (const m of this.men) if (m.side === side && m.state !== OK && !m.bodySeen) for (const e of eyes) if (dist(e.x, e.y, m.x, m.y) < 45) { m.bodySeen = true; break; }
     }
   }
-  // what a side knows of the enemy: units in sight now (age 0) and those seen within the last minute
+  // what a side knows of the enemy: units in sight now (age 0) and those seen within the last minute. still: the
+  // seconds the unit had stood within a few metres of that place when it was last seen
   contacts(side) {
     const out = [], t = this.t;
     for (const u of this.units) {
       if (u.side === side || !u.lastSeen || !u.alive) continue;
       const vis = u.visT > t, age = vis ? 0 : Math.round(t - u.lastSeen.t);
       if (age > RULES.spot.lastSeen) continue;
-      out.push({ id: 'c' + u.uid, uid: u.uid, kind: u.kind, x: vis ? u.x : u.lastSeen.x, y: vis ? u.y : u.lastSeen.y, age, men: u.lastSeen.men, moving: vis && u.moving, firing: vis && t - u.firedAt < 3, inBuilding: vis && u.bld >= 0 });
+      out.push({ id: 'c' + u.uid, uid: u.uid, kind: u.kind, x: vis ? u.x : u.lastSeen.x, y: vis ? u.y : u.lastSeen.y, age, men: u.lastSeen.men, moving: vis && u.moving, firing: vis && t - u.firedAt < 3, inBuilding: vis && u.bld >= 0, still: u.stood ? Math.round(u.lastSeen.t - u.stood.t) : 0 });
     }
     return out;
   }

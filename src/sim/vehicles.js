@@ -1,5 +1,5 @@
-// The tank: one per side. It follows a path on the tracked nav grid, flattens hedges, walls and small trees, lays its
-// turret on the best target it can see, and fires the gun (armour-piercing effect on the other tank, high explosive on
+// The tank: one per side. It follows a path on the tracked nav grid, flattens hedges, walls and small trees, turns its
+// hull to its enemy or its order's facing when it halts, lays its turret on the best target it can see, and fires the gun (armour-piercing effect on the other tank, high explosive on
 // everything else) and the coaxial machine gun.
 import { clamp, dist, normAngle, turnToward } from '../util.js';
 import { F } from '../world/terrain.js';
@@ -81,6 +81,15 @@ export function stepTank(g, u, dt) {
   if (u.speed > 0.02) { u.x += Math.cos(u.dir) * u.speed * dt; u.y += Math.sin(u.dir) * u.speed * dt; crush(g, u); }
   u.moving = u.speed > 0.3;
   if (u.recoil > 0) u.recoil = Math.max(0, u.recoil - dt * 3);
+  // Halted, the hull turns to put its thick front where it is needed: toward an enemy tank its side can see; else the
+  // way its order faces (a defend order's facing, the place a fire order shells). Left as it stopped, it stood as
+  // its last few metres of road pointed it, and took the enemy's shells in the side and rear. A tank that has lost
+  // a track cannot turn.
+  if (!u.path && !u.immob && u.speed < 0.3) {
+    const tk = g.units.find(e => e.side !== u.side && e.kind === 'tank' && e.alive && e.visT > g.t);
+    const to = tk || (o.fx !== null && o.fx !== undefined ? { x: o.fx, y: o.fy } : null);
+    if (to && dist(u.x, u.y, to.x, to.y) > 5) u.dir = turnToward(u.dir, Math.atan2(to.y - u.y, to.x - u.x), TANK.turn * dt);
+  }
 
   // lay and fire
   u.cdMain -= dt; u.cdCoax -= dt;

@@ -91,7 +91,9 @@ export function applyOrders(game, side, plan) {
   for (const o of plan.orders) {
     const type = o.order === 'ambush' ? 'defend' : o.order, hold = type === 'defend' ? holdPlace(game, side, o) : null;
     const x = hold ? hold.x : o.x, y = hold ? hold.y : o.y;
-    const r = type === 'smoke' ? game.throwSmoke(side, o.unit, o.x, o.y) : game.order(side, o.unit, { type, x, y, fx: o.fx, fy: o.fy, ambush: o.order === 'ambush', form: o.form || undefined });
+    // a tank told to fire on a place it has no line to would only shell what stands in the way, its own houses among it
+    const blind = type === 'fire' ? game.noLineOfFire(side, o.unit, o.x, o.y) : null;
+    const r = blind ? { ok: false, why: blind } : type === 'smoke' ? game.throwSmoke(side, o.unit, o.x, o.y) : game.order(side, o.unit, { type, x, y, fx: o.fx, fy: o.fy, ambush: o.order === 'ambush', form: o.form || undefined });
     out.push({ unit: o.unit, order: o.order, at: o.at, form: type !== 'smoke' && o.form ? o.form : undefined, ok: r.ok, why: r.ok ? undefined : r.why, note: hold && r.ok ? (hold.stays ? 'stays in its building' : 'into a building there') : undefined });
   }
   if (plan.artillery) { const r = game.callArtillery(side, plan.artillery.x, plan.artillery.y); out.push({ unit: 'ARTY', order: 'fire mission', at: plan.artillery.at, ok: r.ok, why: r.ok ? undefined : r.why }); }
