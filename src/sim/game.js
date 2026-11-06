@@ -306,10 +306,14 @@ export class Game {
     let cx = 0, cy = 0;
     for (const m of fit) {
       const d = dist(m.x, m.y, m.sx, m.sy), held = m.supp >= RULES.supp.pinned && !u.fleeing && !low;      // a man with his head down can still crawl
-      m.moving = d > 0.4 && !held;
+      // A man out of his place walks to it and stops when he is within a pace of it. A man in his place in a team
+      // on the move keeps step with the team: his place moves a little every tick and he goes with it. (Left to
+      // stop a pace short and start again he did so ten times a second, and was up and down as often.)
+      m.moving = (d > 0.4 || (u.moving && d > 1e-4)) && !held;
       if (m.moving) {
         const s = Math.min(d, run * (m.supp >= RULES.supp.suppressed && !u.fleeing ? 0.75 : 1) * dt);
-        m.dir = Math.atan2(m.sy - m.y, m.sx - m.x); m.x += (m.sx - m.x) / d * s; m.y += (m.sy - m.y) / d * s; m.anim += s * 1.4;
+        if (d > 0.02) m.dir = Math.atan2(m.sy - m.y, m.sx - m.x);      // closer than that the bearing is noise
+        m.x += (m.sx - m.x) / d * s; m.y += (m.sy - m.y) / d * s; m.anim += s * 1.4;
       }
       m.inB = u.bld >= 0 && this.T.bldAt(m.x, m.y) === u.bld;
       // stance: up to move, down when the bullets come close, kneeling otherwise; firing lifts him as far as he must (combat.js)

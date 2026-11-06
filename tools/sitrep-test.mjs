@@ -430,8 +430,17 @@ const ok = (cond, what) => { if (!cond) { failed++; console.log('FAIL', what); }
   ok([W7, L7, F7].every(q => q.head < R.reach + 2.5), `the foremost man ends at the place ordered, in any formation (${[W7, L7, F7].map(q => q.head.toFixed(1)).join(', ')} m from it)`);
   ok(L7.near && F7.near && W7.near, `halted in the open, each man is within ${R.reach} m of his place`);
   ok(L7.halt.across > 12 && L7.halt.across > L7.halt.along * 1.5 && F7.halt.along > 12 && F7.halt.along > F7.halt.across * 1.5, `halted, abreast is still wide (${fmt(L7.halt)}) and a file still long (${fmt(F7.halt)})`);
+  // on the march the men keep step: nobody stops and starts, or bobs up and down
+  for (const [kind, form] of [['move', 'wedge'], ['rush', 'line'], ['sneak', 'file']]) {
+    place(u, 500, 940); g.setFormation(0, 'R1', form); g.order(0, 'R1', { type: 'hold' }); run(g, 8);
+    g.order(0, 'R1', { type: kind, x: 520, y: 700 }); run(g, 6);
+    let flips = 0, lo = 1e9, hi = 0, ticks = 0; const was = u.men.map(m => [m.moving, m.stance]);
+    for (let i = 0; i < 160 && u.path; i++) { g.step(); g.events.length = 0; ticks++; u.men.forEach((m, k) => { if (m.moving !== was[k][0] || m.stance !== was[k][1]) flips++; was[k] = [m.moving, m.stance]; const v = Math.hypot(m.x - m.px, m.y - m.py) * 20; lo = Math.min(lo, v); hi = Math.max(hi, v); }); }
+    // (a man's speed does vary as the formation wheels on a bend: the inside of the turn slows, the outside hurries)
+    ok(ticks > 100 && flips === 0 && lo > 0.3, `a ${form} on the ${kind}: every man keeps moving (${flips} stops, starts or changes of stance in ${ticks} ticks; ${lo.toFixed(2)} to ${hi.toFixed(2)} m/s)`);
+  }
   // a file follows its path round a corner: no man is ever far off the path
-  place(u, 500, 940); g.setFormation(0, 'R1', 'file'); run(g, 8);
+  place(u, 500, 940); g.setFormation(0, 'R1', 'file'); g.order(0, 'R1', { type: 'hold' }); run(g, 8);      // hold: on its feet again after the crawl above
   u.path = [[u.x, u.y], [u.x, u.y - 40], [u.x + 60, u.y - 40]]; u.pathI = 1; u.order = { type: 'move', x: u.x + 60, y: u.y - 40, fx: null, fy: null, ambush: false, t: g.t }; u.settled = false;
   const P = u.path.map(q => [q[0], q[1]]), off = (m) => Math.min(...[0, 1].map(k => { const a = P[k], b = P[k + 1], L = Math.hypot(b[0] - a[0], b[1] - a[1]), t = Math.max(-0.3, Math.min(1.3, ((m.x - a[0]) * (b[0] - a[0]) + (m.y - a[1]) * (b[1] - a[1])) / (L * L))); return Math.hypot(m.x - a[0] - (b[0] - a[0]) * t, m.y - a[1] - (b[1] - a[1]) * t); }));
   let worst = 0, turned = false; for (let i = 0; i < 20 * 45 && u.path; i++) { g.step(); g.events.length = 0; if (i > 100) for (const m of u.men) worst = Math.max(worst, off(m)); if (u.pathI === 2) turned = true; }
