@@ -18,3 +18,4 @@ package-lock.json
 .wrangler
 dev
 assets/atlas/repaint
+docs
