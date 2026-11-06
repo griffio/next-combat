@@ -407,7 +407,7 @@ SOL_UNIT = 0.48         # m of real figure per unit of the game's soldier size (
 SOL_UNIT_PRONE = 0.78   # prone and fallen figures, drawn about 1.3x life size (2x would make them 5 m long)
 SOL_SIZE = {'stand': (2.8, 1.0), 'crouch': (2.8, 1.0), 'prone': (3.6, 1.1), 'down': (2.6, 1.7)}
 SOL_STANCES = ('stand', 'crouch', 'prone')
-SOL_WEAPONS = ('rifle', 'sniper', 'rocket')
+SOL_WEAPONS = ('rifle', 'sniper', 'rocket', 'lmg')      # lmg: the commandos' machine gun, and the commandos' own kit with it
 
 
 def _sol_colours(side, seed, dim=1.0):
@@ -433,6 +433,13 @@ def _helmet(S, c, x, y, z):
     S.ellipsoid(x + 0.005, y, 0.152, 0.136, z + 0.03, 0.19, c['helm'])
 
 
+def _beret(S, c, x, y, z):
+    """A commando's beret from above: a flat cloth cap pulled down to one side, a badge at the front."""
+    S.ellipsoid(x, y, 0.158, 0.15, z, 0.1, SKIN)                                   # the head under it
+    S.ellipsoid(x - 0.01, y + 0.03, 0.175, 0.19, z + 0.07, 0.075, c['rim'], rot=0.35)
+    S.disk(x + 0.11, y - 0.07, 0.03, z + 0.1, z + 0.13, 0.01, (0.72, 0.62, 0.3), n=10)
+
+
 def _arm(S, c, sh, el, hand, z_sh, z_el, z_hand):
     S.tube(sh, el, 0.074, 0.063, z_sh, z_el, c['uni'])
     S.tube(el, hand, 0.063, 0.05, z_el, z_hand, c['uni'])
@@ -454,6 +461,19 @@ def _gun(S, kind, butt, ang, z, prone):
             if prone: S.tube(P(0.92), P(1.0, o * 0.17), 0.013, 0.013, z - 0.03, 0.02, GUN)
             else: S.tube(P(0.7, o * 0.03), P(0.95, o * 0.03), 0.011, 0.011, z - 0.03, z - 0.03, GUN)
         return P(0.36, 0.045), P(0.78, -0.04)
+    if kind == 'lmg':
+        S.tube(P(0), P(0.27), 0.047, 0.038, z, z, GUN2)                               # stock
+        S.tube(P(0.25), P(0.64), 0.046, 0.043, z + 0.008, z + 0.008, GUN)             # long receiver, its feed cover on top
+        S.box(*P(0.44), 0.11, 0.03, 0, z + 0.085, 0.012, GUN2, rot=ang)
+        S.box(*P(0.46, -0.085), 0.085, 0.05, 0, z + 0.03, 0.02, (0.21, 0.24, 0.18), rot=ang)   # the ammunition box hung on its left
+        S.tube(P(0.62), P(0.92), 0.036, 0.034, z, z, GUN2)                            # barrel jacket
+        S.tube(P(0.9), P(1.1), 0.026, 0.023, z, z, GUN)                               # heavy barrel
+        S.tube(P(1.08), P(1.15), 0.033, 0.03, z, z, GUN2)                             # flash hider
+        S.tube(P(0.56), P(0.8), 0.013, 0.013, z + 0.1, z + 0.1, GUN2)                 # carrying handle
+        for o in (-1, 1):                                                              # bipod: down when prone, folded back otherwise
+            if prone: S.tube(P(0.98), P(1.07, o * 0.2), 0.014, 0.014, z - 0.03, 0.02, GUN)
+            else: S.tube(P(0.74, o * 0.04), P(1.0, o * 0.04), 0.012, 0.012, z - 0.04, z - 0.04, GUN)
+        return P(0.3, 0.045), P(0.72, -0.045)
     S.tube(P(0), P(0.25), 0.042, 0.034, z, z, GUN2)                                   # stock
     S.tube(P(0.23), P(0.53), 0.037, 0.035, z + 0.008, z + 0.008, GUN)                 # receiver
     S.tube(P(0.51), P(0.75), 0.034, 0.03, z, z, GUN2)                                 # handguard
@@ -488,13 +508,18 @@ def _scrim(S, c, cx, cy, rx, ry, z, seed):
 def soldier_body(name, side, stance, weapon, seed):
     """Upper body seen from above, facing +x: back and shoulders, pack, arms, weapon, helmet. The legs are a
     separate sprite (soldier_legs) drawn underneath, so they can be animated under any weapon."""
-    c = _sol_colours(side, seed); uni, kit = c['uni'], c['kit']
+    commando = weapon == 'lmg'                                       # dark kit, a beret, webbing and no pack
+    c = _sol_colours(side, seed, 0.72 if commando else 1.0); uni, kit = c['uni'], c['kit']
+    hat = _beret if commando else _helmet
     S = _sol_sprite(name, stance)
     if stance == 'prone':
         S.ellipsoid(-0.05, 0, 0.43, 0.215, 0.05, 0.21, uni)                                             # back
         for sy in (-1, 1): S.ellipsoid(0.2, sy * 0.2, 0.105, 0.09, 0.08, 0.17, uni)                     # shoulders
-        S.box(-0.12, 0, 0.17, 0.15, 0, 0.36, 0.05, kit)                                                 # pack
-        S.box(-0.12, 0, 0.012, 0.15, 0, 0.365, 0, scale(kit, 1.5))
+        if commando:
+            for sy in (-1, 1): S.box(-0.16, sy * 0.13, 0.07, 0.05, 0, 0.31, 0.03, scale(kit, 0.8))      # pouches on his belt
+        else:
+            S.box(-0.12, 0, 0.17, 0.15, 0, 0.36, 0.05, kit)                                             # pack
+            S.box(-0.12, 0, 0.012, 0.15, 0, 0.365, 0, scale(kit, 1.5))
         if weapon == 'sniper': _scrim(S, c, -0.02, 0, 0.42, 0.27, 0.4, seed)
         if weapon == 'rocket':
             _launcher(S, (-0.3, 0.25), (0.82, 0.215), 0.36)
@@ -504,7 +529,7 @@ def soldier_body(name, side, stance, weapon, seed):
             grip, fore = _gun(S, weapon, (0.3, 0.14), -0.075, 0.2, True)
             _arm(S, c, (0.2, 0.22), (0.4, 0.38), grip, 0.2, 0.1, 0.16)
             _arm(S, c, (0.2, -0.22), (0.56, -0.33), fore, 0.2, 0.1, 0.16)
-        _helmet(S, c, 0.47, 0.0, 0.1)
+        hat(S, c, 0.47, 0.0, 0.1)
         return _sol_done(S, stance)
     crouch = stance == 'crouch'
     top = 1.02 if crouch else 1.42                       # shoulder height
@@ -512,8 +537,11 @@ def soldier_body(name, side, stance, weapon, seed):
     S.ellipsoid(ln - 0.03 - (0.05 if crouch else 0), 0, 0.2 if crouch else 0.155, 0.262, top - 0.2, 0.2, uni)      # back and chest
     for sy in (-1, 1): S.ellipsoid(ln, sy * 0.225, 0.1, 0.092, top - 0.15, 0.16, uni)                              # shoulders
     px = ln - (0.27 if crouch else 0.2)
-    S.box(px, 0, 0.13 if crouch else 0.1, 0.15, 0, top - 0.03, 0.05, kit)                                           # pack
-    S.box(px, 0, 0.012, 0.15, 0, top - 0.025, 0, scale(kit, 1.5))
+    if commando:
+        for sy in (-1, 1): S.box(px + 0.04, sy * 0.13, 0.06, 0.05, 0, top - 0.09, 0.03, scale(kit, 0.8))            # pouches on his belt
+    else:
+        S.box(px, 0, 0.13 if crouch else 0.1, 0.15, 0, top - 0.03, 0.05, kit)                                       # pack
+        S.box(px, 0, 0.012, 0.15, 0, top - 0.025, 0, scale(kit, 1.5))
     for sy in (-1, 1): S.tube((px + 0.08, sy * 0.115), (ln + 0.1, sy * 0.125), 0.027, 0.027, top - 0.01, top - 0.035, kit)   # straps
     if weapon == 'sniper': _scrim(S, c, ln - 0.1, 0, 0.24, 0.3, top + 0.04, seed)
     if weapon == 'rocket':
@@ -525,7 +553,7 @@ def soldier_body(name, side, stance, weapon, seed):
         grip, fore = _gun(S, weapon, (ln + 0.06, 0.17), -0.09, wz, False)
         _arm(S, c, (ln, 0.25), (ln + 0.17, 0.34), grip, top - 0.06, top - 0.24, wz - 0.045)
         _arm(S, c, (ln, -0.25), (ln + 0.31, -0.2), fore, top - 0.06, top - 0.24, wz - 0.045)
-    _helmet(S, c, ln + 0.075, 0.0, top + 0.09)
+    hat(S, c, ln + 0.075, 0.0, top + 0.09)
     return _sol_done(S, stance)
 
 
@@ -610,13 +638,47 @@ def soldiers():
     sp, seed = [], 800
     for side in ('blue', 'red'):
         for stance in SOL_STANCES:
-            for w in SOL_WEAPONS:
+            for w in SOL_WEAPONS[:3]:
                 seed += 1; sp.append(soldier_body(f'sol_{side}_{stance}_{w}', side, stance, w, seed))
+            # (weapons added since take seeds of their own: the running one also shapes the snipers' veils, which
+            # must stay as they were when they were repainted)
+            for k, w in enumerate(SOL_WEAPONS[3:]):
+                sp.append(soldier_body(f'sol_{side}_{stance}_{w}', side, stance, w, 900 + seed * 7 + k))
             for f in range(3):
                 seed += 1; sp.append(soldier_legs(f'legs_{side}_{stance}_{f}', side, stance, f, seed))
         for v in range(2):
             seed += 1; sp.append(soldier_down(f'sol_{side}_down_{v}', side, v, seed))
     return sp
+
+
+# --------------------------------------------------------------------------------------------- props
+def mortar_prop(name='prop_mortar'):
+    """A mortar set up to fire, facing +x: baseplate, tube raised on its bipod, a sight, and bombs laid out beside an
+    open ammunition box. Drawn at the soldiers' scale."""
+    S = Sprite(name, 1.9, 1.5, 64, pad=0.15)
+    steel, olive, box = (0.2, 0.21, 0.19), (0.27, 0.3, 0.2), (0.32, 0.3, 0.19)
+    S.disk(-0.42, 0, 0.27, 0, 0.06, 0.02, steel, n=28)                                  # baseplate, and the ribs across it
+    for a in (0.0, 1.05, 2.1): S.box(-0.42, 0, 0.25, 0.022, 0, 0.085, 0.01, scale(steel, 1.35), rot=a)
+    S.tube((-0.42, 0), (0.42, 0), 0.062, 0.058, 0.1, 0.95, olive)                       # the tube, rising to its muzzle
+    S.tube((0.38, 0), (0.46, 0), 0.07, 0.07, 0.93, 1.0, scale(olive, 0.7))             # muzzle ring
+    S.disk(0.44, 0, 0.045, 0.98, 1.0, 0.0, (0.03, 0.03, 0.03), n=14)                   # the bore
+    for o in (-1, 1): S.tube((0.2, 0), (0.46, o * 0.4), 0.02, 0.018, 0.62, 0.02, steel)  # bipod legs, and the feet they stand on
+    for o in (-1, 1): S.disk(0.46, o * 0.4, 0.045, 0, 0.03, 0.01, steel, n=10)
+    S.tube((0.2, -0.16), (0.2, 0.16), 0.016, 0.016, 0.6, 0.6, scale(steel, 1.3))        # the cross bar, with the sight on its left
+    S.box(0.14, 0.13, 0.04, 0.03, 0, 0.72, 0.01, (0.08, 0.08, 0.09))
+    S.box(-0.2, -0.52, 0.2, 0.12, 0, 0.16, 0.02, box, rot=0.12)                         # an open ammunition box
+    S.box(-0.2, -0.52, 0.17, 0.09, 0, 0.165, 0.0, scale(box, 0.45), rot=0.12)
+    for i in range(3):                                                                  # bombs laid ready: body, tail fins
+        bx, by = 0.1 + i * 0.01, -0.44 - i * 0.1
+        S.tube((bx - 0.06, by), (bx + 0.08, by), 0.038, 0.02, 0.06, 0.06, (0.33, 0.36, 0.26))
+        S.tube((bx - 0.15, by), (bx - 0.06, by), 0.014, 0.014, 0.05, 0.05, steel)
+        S.box(bx - 0.16, by, 0.02, 0.035, 0, 0.07, 0.0, steel)
+    S.meta = {'kind': 'prop', 'unit': SOL_UNIT}
+    return S.finish(0.0, 0)
+
+
+def props():
+    return [mortar_prop()]
 
 
 # --------------------------------------------------------------------------------------------- trees
@@ -768,12 +830,13 @@ def expected_names():
     n += [f'sol_{s}_down_{v}' for s in ('blue', 'red') for v in range(2)]
     n += [f'tank_{s}_{p}' for s in ('blue', 'red') for p in ('hull', 'turret')]
     n += [f'tree_{i}' for i in range(6)] + [f'tree_torn_{i}' for i in range(3)] + [f'tree_stump_{i}' for i in range(2)]
+    n += ['prop_mortar']
     return n
 
 
 def models():
     """Every sprite, freshly modelled (tools/repaint_sprites.py renders these too, so a repaint never feeds on a repaint)."""
-    return trees() + tanks() + soldiers()
+    return trees() + tanks() + soldiers() + props()
 
 
 def _shelves(sprites, width, G=6):
@@ -811,6 +874,7 @@ def main():
     sp = trees(); print('trees', len(sp))
     sp += tanks(); print('tanks done')
     sp += soldiers(); print('soldiers done')
+    sp += props(); print('props done')
     A, N, man = pack(sp)
     missing = [n for n in expected_names() if n not in man['sprites']]
     if missing: sys.exit('missing sprites: ' + ' '.join(missing))

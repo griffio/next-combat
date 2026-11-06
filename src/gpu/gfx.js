@@ -3,8 +3,20 @@ import { Renderer, MAX_LIGHTS } from './renderer.js';
 import { Scene, spriteNames } from './scene.js';
 
 const ASSETS = new URL('../../assets/', import.meta.url).href;
-const SUN = [-0.5, -0.6, 0.58];      // toward the sun: north-west and fairly low, for long shadows
-const TINT = [1, 1, 1];
+// The light. Each sky: where the sun stands (the compass bearing it shines from, and how high, in degrees), the
+// colour and strength of the light, how dark cast shadows are, cloud (cover, how dark a cloud's shadow is, how big
+// the clouds are in metres), mist in the low ground, and the wind that carries the clouds (m/s, x east, y south).
+// It changes how a battle looks, not how it is fought. The sun stays in the north or west half of the sky: lit from
+// the top or left, hills read as hills; lit from below they read as hollows.
+export const SKIES = {
+  dawn:      { name: 'Dawn',      az: 40,  el: 21, tint: [1.07, 0.98, 0.90], ambient: 0.97, shadow: 0.90, cloud: 0.26, shade: 0.20, size: 170, mist: 0.6,  wind: [3.0, -1.0] },
+  midday:    { name: 'Midday',    az: 335, el: 60, tint: [1.02, 1.02, 1.00], ambient: 1.05, shadow: 1.00, cloud: 0.36, shade: 0.24, size: 190, mist: 0,    wind: [4.5, -1.5] },
+  afternoon: { name: 'Afternoon', az: 320, el: 37, tint: [1.00, 1.00, 1.00], ambient: 1.00, shadow: 1.00, cloud: 0.30, shade: 0.22, size: 180, mist: 0,    wind: [4.0, -1.4] },
+  dusk:      { name: 'Dusk',      az: 285, el: 18, tint: [1.13, 0.94, 0.76], ambient: 0.98, shadow: 1.00, cloud: 0.24, shade: 0.18, size: 200, mist: 0.18, wind: [2.5, -0.8] },
+  overcast:  { name: 'Overcast',  az: 320, el: 45, tint: [0.90, 0.93, 0.97], ambient: 0.94, shadow: 0.28, cloud: 0.85, shade: 0.10, size: 240, mist: 0.12, wind: [6.0, -2.0] },
+};
+export const SKY_NAMES = Object.keys(SKIES);
+const sunOf = (s) => { const a = s.az * Math.PI / 180, e = s.el * Math.PI / 180; return [Math.sin(a) * Math.cos(e), -Math.cos(a) * Math.cos(e), Math.sin(e)]; };
 
 export class Gfx {
   // Device, pipelines, the game's map, materials and the sprite atlas (assets/atlas). Throws an Error with a
@@ -26,7 +38,10 @@ export class Gfx {
     this.shake = { x: 0, y: 0 };                // current camera shake in metres (frame() applies it itself)
     this.amp = 0;                               // its amplitude in device px
     this.cam = null; this.vw = 1000; this.lastT = 0;
+    this.setSky('afternoon');
   }
+  // the light for the battle: a name from SKIES
+  setSky(name) { const s = SKIES[name] || SKIES.afternoon; this.sky = { ...s, sun: sunOf(s) }; this.skyName = SKIES[name] ? name : 'afternoon'; }
   get lost() { return this.r.lost; }
   get spriteNames() { return spriteNames(); }
 
@@ -64,7 +79,8 @@ export class Gfx {
     r.syncTerrain(g.T);
     r.setVis(view.vis || null);
     this.scene.build(g, view, rect);
-    const env = { time: view.time || 0, tint: TINT, ambient: 1, sun: SUN, shadow: 1, contours: view.contours ? 1 : 0, lights: this.scene.lights(g, rect, MAX_LIGHTS) };
+    const sky = this.sky;
+    const env = { time: view.time || 0, tint: sky.tint, ambient: sky.ambient, sun: sky.sun, shadow: sky.shadow, sky, contours: view.contours ? 1 : 0, lights: this.scene.lights(g, rect, MAX_LIGHTS) };
     r.render({ x: cx, y: cy, zoom: cam.zoom }, env, this.scene.alpha, this.scene.add, this.scene.shadows);
   }
 }

@@ -6,9 +6,9 @@ import { K, DK } from '../kinds.js';
 import { TANK, W, STANCE_H, RULES } from '../sim/data.js';
 import { normAngle, clamp } from '../util.js';
 
-const STANCES = ['stand', 'crouch', 'prone'], WEAPONS = ['rifle', 'sniper', 'rocket'], SIDES = ['blue', 'red'];
-const WI = { rifle: 0, lmg: 0, sniper: 1, rocket: 2 };
-const COMMANDO_TINT = [0.6, 0.62, 0.66];      // commandos wear dark kit: the side's colour, darkened
+const STANCES = ['stand', 'crouch', 'prone'], WEAPONS = ['rifle', 'sniper', 'rocket', 'lmg'], SIDES = ['blue', 'red'];
+const WI = { rifle: 0, sniper: 1, rocket: 2, lmg: 3 };      // lmg: the commandos' own sprite, beret and machine gun
+const COMMANDO_TINT = [0.72, 0.74, 0.78];     // commandos wear dark kit: their legs (shared with everyone) are darkened to match
 // every sprite name this renderer asks the atlas for
 export function spriteNames() {
   const out = [];
@@ -19,6 +19,7 @@ export function spriteNames() {
   for (let i = 0; i < 6; i++) out.push('tree_' + i);
   for (let i = 0; i < 3; i++) out.push('tree_torn_' + i);
   for (let i = 0; i < 2; i++) out.push('tree_stump_' + i);
+  out.push('prop_mortar');
   return out;
 }
 
@@ -73,6 +74,7 @@ export class Scene {
       body: SIDES.map(s => STANCES.map(st => WEAPONS.map(w => get(`sol_${s}_${st}_${w}`)))),
       legs: SIDES.map(s => STANCES.map(st => [0, 1, 2].map(f => get(`legs_${s}_${st}_${f}`)))),
       down: SIDES.map(s => [get(`sol_${s}_down_0`), get(`sol_${s}_down_1`)]),
+      mortar: get('prop_mortar'),
       hull: SIDES.map(s => get(`tank_${s}_hull`)), turret: SIDES.map(s => get(`tank_${s}_turret`)),
       tree: [0, 1, 2, 3, 4, 5].map(i => get('tree_' + i)), torn: [0, 1, 2].map(i => get('tree_torn_' + i)), stump: [0, 1].map(i => get('tree_stump_' + i)),
     };
@@ -82,7 +84,7 @@ export class Scene {
   // a new match: forget everything remembered about the last one
   setMap(map) {
     this.map = map; this.treesRev = null;
-    this.roofA = map.buildings.map(() => 1);
+    this.roofA = map.buildings.map(() => 1); this.bstate = []; this.bsmoke = [];      // bstate, bsmoke: each building's state as last seen, and until when it smokes
     // each building's roof, settled once: [material layer, pitch, form + 8 * features]
     const layer = (name) => { const i = (this.r.materials || []).indexOf(name); return i < 0 ? 8 : i; };
     this.roofs = map.buildings.map((b) => {
@@ -152,6 +154,22 @@ export class Scene {
     // ---- on the ground: stumps, the floors of buildings whose roof is fading
     culled(this.low, A, 2);
     for (const b of map.buildings) if (b.state < 2 && this.roofA[b.id] < 0.99 && inView(b.x, b.y, b.r + 2)) A.push(b.x, b.y, b.w / 2, b.h / 2, b.rot, K.ROOF, 0, hash(b.id, 7.7), 1, 1, 1, 1, 0, 0, 1, 0);
+    // a building that has come down: the stumps of its walls round the heap, and for a while smoke and dust rising
+    // from it; one that has been holed smokes for a while too
+    for (const b of map.buildings) {
+      if (this.bstate[b.id] !== b.state) { if (b.state > (this.bstate[b.id] || 0) && this.bstate[b.id] !== undefined) this.bsmoke[b.id] = t + (b.state >= 2 ? 160 : 70); this.bstate[b.id] = b.state; }
+      if (b.state >= 2 && inView(b.x, b.y, b.r + 2)) A.push(b.x, b.y, b.w / 2, b.h / 2, b.rot, K.ROOF, 0, hash(b.id, 7.7), 1, 1, 1, 1, 0, 0, 2, 0);
+      const left = (this.bsmoke[b.id] || 0) - t;
+      if (left > 0 && dt > 0) {
+        const st = this.st(b); st.a = (st.a || 0) + dt;
+        const every = b.state >= 2 ? 0.3 : 0.55, fade = Math.min(1, left / 40);
+        while (st.a > every) {
+          st.a -= every;
+          const g1 = b.state >= 2 ? 0.34 + rnd() * 0.2 : 0.16 + rnd() * 0.1;      // pale dust off a heap, dark smoke out of a holed roof
+          fx.P(K.SMOKE, b.x + sym() * b.w * 0.6, b.y + sym() * b.h * 0.6, 1.6 + rnd(), -0.9 + rnd() * 0.6, 7 + rnd() * 5, 1.4, 0.7, [g1 * 1.05, g1, g1 * 0.94, 0.3 * fade + 0.05], false, 0, 0, 0);
+        }
+      }
+    }
 
     // ---- casualties: own side, or where the enemy has been seen to fall
     const size = Math.max(SOL_SIZE, SOL_MIN_PX * pxm);
@@ -208,14 +226,23 @@ export class Scene {
     occupied.length = 0;
     const kS = size / SOL_SIZE, shadowsOn = zoom / this.px > 0.7;
     const xs0 = A.n;
+    // a mortar set up: the tube on its baseplate where the team has halted, laid on what it is shooting at
+    if (sp.mortar) for (const u of g.units) {
+      if (u.kind !== 'mortar' || !u.alive || u.moving || u.path || u.bld >= 0 || !(u.side === side || reveal || u.visT > t)) continue;
+      const x = lerp(u.px, u.x), y = lerp(u.py, u.y);
+      if (!inView(x, y, 4)) continue;
+      const rot = u.mission ? Math.atan2(u.mission.y - u.y, u.mission.x - u.x) : u.facing, k = sp.mortar.unit ? size / sp.mortar.unit : size * SOL_LIFE;
+      A.push(x + Math.cos(rot) * 0.9, y + Math.sin(rot) * 0.9, sp.mortar.hx * k, sp.mortar.hy * k, rot, K.ATLAS, 2, 0, 1, 1, 1, 1, sp.mortar.uv[0], sp.mortar.uv[1], sp.mortar.uv[2], sp.mortar.uv[3]);
+      if (shadowsOn) SW.push(x + Math.cos(rot) * 0.9, y + Math.sin(rot) * 0.9, 0.35 * kS, 0.35 * kS, 0, 0, 0.7 * kS, 1, 0, 0, 1, 0);
+    }
     for (const m of g.men) {
       if (m.state !== 0 || !(m.side === side || reveal || m.visT > t)) continue;
       if (m.inB && m.unit.bld >= 0) occupied[m.unit.bld] = true;
       const x = lerp(m.px, m.x), y = lerp(m.py, m.y);
       if (!inView(x, y, 4)) continue;
-      const st = m.stance, body = sp.body[m.side][st][WI[m.w] ?? 0], c = m.unit.kind === 'commando' ? COMMANDO_TINT : soldierTint[m.side];
+      const st = m.stance, body = sp.body[m.side][st][WI[m.w] ?? 0] || sp.body[m.side][st][0], c = soldierTint[m.side], lc = m.w === 'lmg' ? COMMANDO_TINT : c;
       const ph = m.moving ? Math.sin(m.anim * 3.0) : 0, legs = sp.legs[m.side][st][Math.abs(ph) < 0.35 ? 0 : ph > 0 ? 1 : 2];
-      if (legs) { const k = legs.unit ? size * (st === 2 ? 1.25 : 1) / legs.unit : size * SOL_LIFE; A.push(x, y, legs.hx * k, legs.hy * k, m.dir, K.ATLAS, 2, 0, c[0], c[1], c[2], 1, legs.uv[0], legs.uv[1], legs.uv[2], legs.uv[3]); }
+      if (legs) { const k = legs.unit ? size * (st === 2 ? 1.25 : 1) / legs.unit : size * SOL_LIFE; A.push(x, y, legs.hx * k, legs.hy * k, m.dir, K.ATLAS, 2, 0, lc[0], lc[1], lc[2], 1, legs.uv[0], legs.uv[1], legs.uv[2], legs.uv[3]); }
       if (body) { const k = body.unit ? size * (st === 2 ? 1.25 : 1) / body.unit : size * SOL_LIFE; A.push(x, y, body.hx * k, body.hy * k, m.dir, K.ATLAS, 2, 0, c[0], c[1], c[2], 1, body.uv[0], body.uv[1], body.uv[2], body.uv[3]); }
       if (shadowsOn && !m.inB) SW.push(x, y, 0.3 * kS, 0.3 * kS, 0, 0, STANCE_H[st] * kS, 1, 0, 0, 1, 0);
     }

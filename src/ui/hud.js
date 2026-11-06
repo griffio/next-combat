@@ -26,8 +26,13 @@ export class Hud {
     $('btn-los').onclick = () => app.toggle('losTool');
     $('btn-sound').onclick = () => app.toggle('muted');
     $('btn-quit').onclick = () => app.quit();
-    for (const id of ['pick-role', 'pick-tier']) for (const b of $(id).querySelectorAll('button')) b.onclick = () => { for (const o of $(id).querySelectorAll('button')) o.classList.toggle('on', o === b); if (id === 'pick-role') this.drawForce(); };
-    $('start').onclick = () => { const role = this.role(); if (checkForce(this.forces[role], role) === null) app.begin({ role, tier: $('pick-tier').querySelector('.on').dataset.tier, force: { ...this.forces[role] } }); };
+    for (const id of ['pick-role', 'pick-tier', 'pick-sky']) for (const b of $(id).querySelectorAll('button')) b.onclick = () => {
+      for (const o of $(id).querySelectorAll('button')) o.classList.toggle('on', o === b);
+      if (id === 'pick-role') this.drawForce();
+      if (id === 'pick-sky') { try { localStorage.setItem('nc.sky', b.dataset.sky); } catch { /* no storage: it lasts the visit */ } }
+    };
+    try { const sky = localStorage.getItem('nc.sky'), b = sky && $('pick-sky').querySelector(`[data-sky="${sky.replace(/[^a-z]/g, '')}"]`); if (b) b.onclick(); } catch { /* no storage */ }
+    $('start').onclick = () => { const role = this.role(); if (checkForce(this.forces[role], role) === null) app.begin({ role, tier: $('pick-tier').querySelector('.on').dataset.tier, force: { ...this.forces[role] }, sky: $('pick-sky').querySelector('.on').dataset.sky }); };
     this.initForce();
     $('again').onclick = () => app.toLobby();
     // a flag's chip takes the view to that flag

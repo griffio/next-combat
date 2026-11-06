@@ -24,6 +24,8 @@ key). Without the server, or with the Recruit commander, the game plays against 
 
 - Pick Attack or Defend and the enemy commander: Recruit (scripted), Regular (Claude Haiku 5.5), Veteran (Sonnet 5.5)
   or Elite (Opus 5.5).
+- Pick the light: dawn (a low sun and mist in the low ground), midday, afternoon, dusk or overcast, or leave it to
+  the battle. Cloud shadows drift over the map. It changes how the battle looks, not how it is fought.
 - Build your force: 1300 points to attack, 950 to defend, at most 12 units. The lobby keeps a force for each mission
   between visits; Standard puts it back. The enemy brings one of the computer's forces for its role and you learn
   what is in it when your men see it.
@@ -110,7 +112,7 @@ node dev/shot.mjs "http://localhost:8080/?autoplay=1&speed=30&reveal=1" out.png 
 ```
 
 URL parameters: `autoplay=1` (both sides scripted), `role=attack|defend`, `tier=recruit|regular|veteran|elite`,
-`seed=N`, `speed=N`, `reveal=1`, `force=4,2,1,2,1,1` (your rifle squads, commandos, snipers, rocket teams, mortars,
+`seed=N`, `speed=N`, `reveal=1`, `sky=dawn|midday|afternoon|dusk|overcast`, `force=4,2,1,2,1,1` (your rifle squads, commandos, snipers, rocket teams, mortars,
 tanks; needs `role` or `autoplay`), `names=0` (with `role`: the built-in names, no call to the model).
 
 ## Regenerate the assets

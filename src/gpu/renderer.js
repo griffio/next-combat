@@ -13,7 +13,8 @@ const MAT_FALLBACK = [[0.36, 0.42, 0.22], [0.66, 0.60, 0.42], [0.42, 0.33, 0.24]
   [0.28, 0.26, 0.17], [0.56, 0.53, 0.48], [0.20, 0.18, 0.16], [0.62, 0.36, 0.26], [0.34, 0.36, 0.40], [0.57, 0.49, 0.32], [0.45, 0.47, 0.47]];
 const MAX_ROADS = 16;             // road segments the terrain shader is told of (ruts, crowns, kerbs, verges)
 const ROADS_AT = 24 + MAT_LAYERS + MAX_LIGHTS * 8;
-const UFLOATS = ROADS_AT + MAX_ROADS * 4 + MAX_ROADS;
+const SKY_AT = ROADS_AT + MAX_ROADS * 4 + MAX_ROADS;      // then the sky: cloud cover, cloud shade, mist, unused; wind x, y (m/s), cloud size (m), unused
+const UFLOATS = SKY_AT + 8;
 
 export class InstanceList {
   constructor(cap = 4096) { this.data = new Float32Array(cap * IFLOATS); this.n = 0; }
@@ -138,7 +139,7 @@ export class Renderer {
       primitive: { topology: 'triangle-list' },
     });
     // decals
-    this.decalBgl = device.createBindGroupLayout({ entries: [{ binding: 0, visibility: GPUShaderStage.VERTEX, buffer: { type: 'uniform' } }] });
+    this.decalBgl = device.createBindGroupLayout({ entries: [{ binding: 0, visibility: GPUShaderStage.VERTEX | GPUShaderStage.FRAGMENT, buffer: { type: 'uniform' } }] });
     this.decalPipe = device.createRenderPipeline({
       layout: device.createPipelineLayout({ bindGroupLayouts: [this.decalBgl] }), label: 'decal',
       vertex: { module: dmod, entryPoint: 'vs', buffers: [{ arrayStride: 32, stepMode: 'instance', attributes: [
@@ -240,7 +241,7 @@ export class Renderer {
     this.decalTex = d.createTexture({ size: [dw, dh], format: 'rgba8unorm', mipLevelCount: mipLevels(dw, dh), usage: GPUTextureUsage.TEXTURE_BINDING | GPUTextureUsage.RENDER_ATTACHMENT, label: 'decals' });
     this.decalView = this.decalTex.createView({ baseMipLevel: 0, mipLevelCount: 1 });
     this.decalMips = this.mipChain(this.decalTex, 'rgba8unorm');
-    d.queue.writeBuffer(this.decalUbuf, 0, new Float32Array([2 / (dw * dm), 2 / (dh * dm), 0, 0]));
+    this.decalScale = [2 / (dw * dm), 2 / (dh * dm)]; this.decalSun = null;      // (the sun's place is written with the first decals: flushDecals)
     const enc = d.createCommandEncoder();
     enc.beginRenderPass({ colorAttachments: [{ view: this.decalView, loadOp: 'clear', storeOp: 'store', clearValue: { r: 0, g: 0, b: 0, a: 0 } }] }).end();
     this.runMips(enc, this.mipChain(this.splatTex, 'rgba8unorm'));
@@ -369,8 +370,14 @@ export class Renderer {
   }
   addDecal(k, x, y, hw, hh, rot = 0, p0 = Math.random(), alpha = 1) { this.pendingDecals.push({ k, x, y, hw, hh, rot, p0, alpha }); }
 
-  flushDecals(enc) {
+  // sun: the way to the sun (env.sun), so that a crater's lip and bowl are lit from where the light comes
+  flushDecals(enc, sun) {
     const list = this.pendingDecals;
+    if (!this.decalSun || (sun && (sun[0] !== this.decalSun[0] || sun[1] !== this.decalSun[1]))) {
+      this.decalSun = sun ? [sun[0], sun[1]] : [-0.64, -0.77];
+      const l = Math.hypot(this.decalSun[0], this.decalSun[1]) || 1;
+      this.device.queue.writeBuffer(this.decalUbuf, 0, new Float32Array([this.decalScale[0], this.decalScale[1], this.decalSun[0] / l, this.decalSun[1] / l]));
+    }
     if (!list.length) return;
     const n = list.length;
     const data = new Float32Array(n * 8);
@@ -421,6 +428,9 @@ export class Renderer {
     U[20] = env.sun[0]; U[21] = env.sun[1]; U[22] = env.sun[2]; U[23] = env.shadow ?? 1;
     U.set(this.tiles, 24);
     if (this.roadData) U.set(this.roadData, ROADS_AT);
+    const sky = env.sky || {};
+    U[SKY_AT] = sky.cloud || 0; U[SKY_AT + 1] = sky.shade || 0; U[SKY_AT + 2] = sky.mist || 0; U[SKY_AT + 3] = 0;
+    U[SKY_AT + 4] = sky.wind ? sky.wind[0] : 0; U[SKY_AT + 5] = sky.wind ? sky.wind[1] : 0; U[SKY_AT + 6] = sky.size || 160; U[SKY_AT + 7] = 0;
     for (let i = 0; i < nl; i++) {
       const l = env.lights[i], o = 24 + MAT_LAYERS + i * 8;
       U[o] = l.x; U[o + 1] = l.y; U[o + 2] = l.r; U[o + 3] = l.i;
@@ -432,7 +442,7 @@ export class Renderer {
     const nShadow = shadows && (env.shadow ?? 1) > 0.02 ? shadows.n : 0;
     if (nShadow) d.queue.writeBuffer(this.ensureBuf('shadow', nShadow * IFLOATS * 4), 0, shadows.data, 0, nShadow * IFLOATS);
     const enc = d.createCommandEncoder();
-    this.flushDecals(enc);
+    this.flushDecals(enc, env.sun);
     // Mip chains only matter when zoomed out; rebuild them at most every 0.4 s.
     const nowMs = performance.now();
     if ((this.terrMipsDirty || this.decalMipsDirty) && (nowMs - (this.lastMips || 0) > 400 || this.mapJustSet)) {

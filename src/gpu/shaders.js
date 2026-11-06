@@ -13,6 +13,8 @@ struct U {
   lights: array<vec4f, 12>,  // 6 lights: (x, y, radius, intensity), (r, g, b, unused)
   roads: array<vec4f, 16>,   // road centre lines, a segment each: (ax, ay, bx, by)
   roadW: array<vec4f, 4>,    // each segment's half width (m)
+  sky: vec4f,    // cloud cover 0..1, how dark a cloud's shadow is 0..1, ground mist 0..1, unused
+  wind: vec4f,   // the clouds' drift x, y (m/s), their size (m), unused
 };
 @group(0) @binding(0) var<uniform> u: U;
 @group(0) @binding(3) var samp: sampler;               // clamp, trilinear
@@ -49,8 +51,17 @@ fn fbm2(p: vec2f) -> f32 { return textureSampleLevel(noiseTex, nsamp, p * NS, 0.
 // detail of freq features per metre fades out when a feature is smaller than about 2 px
 fn detailFade(freq: f32) -> f32 { return clamp(1.5 - freq / u.cam.z * 3.0, 0.0, 1.0); }
 
+// How far a point on the map is under a cloud, 0..1. The clouds are three sizes of noise drifting with the wind.
+fn cloudAt(p: vec2f) -> f32 {
+  if (u.sky.x <= 0.0) { return 0.0; }
+  let q = (p - u.wind.xy * u.cam.w) / max(u.wind.z, 1.0);
+  let n = textureSampleLevel(noiseTex, nsamp, q * NS, 0.0).r * 0.58 + textureSampleLevel(noiseTex, nsamp, (q * 2.3 + vec2f(5.1, 2.7)) * NS, 0.0).g * 0.30
+    + textureSampleLevel(noiseTex, nsamp, (q * 5.3 + vec2f(1.3, 8.9)) * NS, 0.0).b * 0.12;
+  let edge = mix(0.74, 0.30, u.sky.x);
+  return smoothstep(edge - 0.09, edge + 0.09, n);
+}
 fn lighting(p: vec2f, base: vec3f, emissive: f32) -> vec3f {
-  var l = u.amb.rgb * u.amb.w;
+  var l = u.amb.rgb * u.amb.w * mix(vec3f(1.0), vec3f(0.96, 0.985, 1.05) * (1.0 - u.sky.y), cloudAt(p));      // a cloud's shadow is dimmer and a little cooler
   let n = i32(u.misc.y);
   for (var i = 0; i < n; i++) {
     let a = u.lights[i * 2]; let c = u.lights[i * 2 + 1];
@@ -361,8 +372,14 @@ fn contour(h: f32, iv: f32, hw: f32, wpx: f32) -> f32 {
   // (buildings and wrecks, marked by negative vegetation, cast theirs through the mask)
   let lowSh = max(smoothstep(0.5, 1.05, oS) * smoothstep(-0.05, -0.01, tS.z), 0.55 * smoothstep(0.6, 1.1, tS2.y) * smoothstep(-0.05, -0.01, tS2.z));
   // (under the trees the crowns hide most of the ground: their massed shadow there is lighter)
-  let sh = max(shadowAt(in.pos.xy) * (1.0 - 0.45 * forW), lowSh * (1.0 - max(hedgeM, wallM)) * 0.8 * u.sun.w);
+  let sh = max(shadowAt(in.pos.xy) * (1.0 - 0.45 * forW), lowSh * (1.0 - max(hedgeM, wallM)) * 0.8 * u.sun.w) * (1.0 - 0.55 * cloudAt(p));      // under a cloud the light is flat
   col *= shadowTint(sh);
+  if (u.sky.z > 0.0) {
+    // ground mist: it lies in the low ground and thins up the slopes, in slow drifting banks
+    let bank = textureSampleLevel(noiseTex, nsamp, (p * 0.014 + u.wind.xy * u.cam.w * 0.004) * NS, 0.0).a * 0.6 + textureSampleLevel(noiseTex, nsamp, (p * 0.05 + vec2f(3.0, 7.0) - u.wind.xy * u.cam.w * 0.006) * NS, 0.0).r * 0.4;
+    let low = smoothstep(RELIEF_HIGH * 0.55, RELIEF_LOW - 1.0, h);
+    col = mix(col, vec3f(0.80, 0.82, 0.83), u.sky.z * (0.25 + 0.75 * low) * smoothstep(0.25, 0.75, bank) * 0.5 * step(outside, 0.0));
+  }
   col = visDim(col, p);
   col = mix(col, vec3f(0.085, 0.10, 0.07), 0.82 * smoothstep(0.0, 14.0, outside));   // beyond the map edge
   return vec4f(lighting(p, col, 0.0), 1.0);
@@ -439,16 +456,31 @@ fn roofLight(nl: vec2f, alongX: bool, rot: f32) -> f32 {
 }
 
 // A building seen from above. hs: half footprint with its eaves; prm: state (1 damaged), seed, material layer, rise
-// (m) of the ridge above the eaves; extra: x = 1 draws the floor and walls under the roof instead; y = form + 8 * features.
+// (m) of the ridge above the eaves; extra: x = 1 draws the floor and walls under the roof instead, 2 the stumps of
+// the walls of a building that has come down; y = form + 8 * features.
 // Forms: 0 gable, 1 hip (the ends slope in too), 2 lean-to (one slope), 3 pyramid, 4 church (a gabled nave with a
 // square, parapeted tower at one end).
 // Features, as bits: 1 a chimney, 2 a second chimney, 4 dormer windows, 8 moss on the faces away from the sun,
 // 16 windmill sails, 32 thatch (a thick block ridge, rounded creases).
-fn roof(q: vec2f, hs: vec2f, prm: vec4f, col: vec4f, extra: vec2f, rot: f32, wp: vec2f, dqx: vec2f, dqy: vec2f) -> vec4f {
+fn roof(q: vec2f, hs: vec2f, prm: vec4f, col: vec4f, extra: vec2f, rot: f32, wp: vec2f, dqx: vec2f, dqy: vec2f, fp: vec2f) -> vec4f {
   let d = sdBox(q, hs);
   let cov = clamp(0.5 - d / AA, 0.0, 1.0);
   if (cov <= 0.0) { return vec4f(0.0); }
   let seed = prm.y;
+  if (extra.x > 1.5) {
+    // a ruin: lengths of the walls left standing in stumps round the heap, the rest fallen (the heap is the ground's)
+    let side = abs(q.x) / hs.x > abs(q.y) / hs.y;
+    let per = select(q.x, q.y, side) + select(0.0, 17.0, side) + select(0.0, 9.0, select(q.y, q.x, side) > 0.0);      // along the wall, each wall its own stretch
+    let stands = smoothstep(0.40, 0.56, vnoise(vec2f(per * 0.45 + seed * 23.0, seed * 7.0)) + (vnoise(vec2f(per * 2.1, seed * 3.0)) - 0.5) * 0.25);
+    let ring = smoothstep(-0.82, -0.68, d) * stands;
+    if (ring * cov <= 0.01) { return vec4f(0.0); }
+    let course = 0.74 + 0.26 * step(0.5, fract(per * 1.5 + 0.3 * floor(-d * 3.3)));
+    var wl = vec3f(0.64, 0.61, 0.55) * (0.74 + 0.4 * vnoise(q * 2.6 + seed * 13.0)) * course;
+    wl = mix(wl, vec3f(0.16, 0.14, 0.12), 0.55 * smoothstep(0.5, 0.75, vnoise(q * 0.9 + seed * 5.0)));                  // smoke-blackened lengths
+    wl *= 1.0 - 0.35 * smoothstep(-0.2, 0.0, d);
+    let al = ring * cov;
+    return vec4f(lighting(wp, visDim(wl * shadowTint(shadowAt(fp) * 0.6), wp), 0.0) * al, al);
+  }
   if (extra.x > 0.5) {
     // the inside, exact to the footprint: stone walls round a dark boarded floor
     let wall = smoothstep(-0.7, -0.56, d);
@@ -621,7 +653,7 @@ fn roof(q: vec2f, hs: vec2f, prm: vec4f, col: vec4f, extra: vec2f, rot: f32, wp:
       let a = A.a * col.a;
       return vec4f(lighting(in.wp, c, 0.0) * a, a);
     }
-    case 2: { return roof(q, hs, prm, col, in.extra, in.rot, in.wp, dqx, dqy); }
+    case 2: { return roof(q, hs, prm, col, in.extra, in.rot, in.wp, dqx, dqy, in.pos.xy); }
     case 3, 4: { // smoke / dust puff
       let r = length(q / hs);
       let n = fbm2(q / hs.x * 1.6 + vec2f(prm.y * 10.0, u.cam.w * 0.05));
@@ -734,10 +766,10 @@ struct VOS {
 `;
 
 export const DECAL_WGSL = /* wgsl */`
-struct DU { scale: vec4f };  // x, y: metres -> clip
+struct DU { scale: vec4f };  // x, y: metres -> clip; z, w: the way to the sun on the map (unit)
 @group(0) @binding(0) var<uniform> du: DU;
 struct VI { @location(0) a: vec4f, @location(1) b: vec4f };  // x, y, hw, hh | rot, kind, p0, alpha
-struct VO { @builtin(position) pos: vec4f, @location(0) q: vec2f, @location(1) @interpolate(flat) k: i32, @location(2) p: vec2f, @location(3) hs: vec2f };
+struct VO { @builtin(position) pos: vec4f, @location(0) q: vec2f, @location(1) @interpolate(flat) k: i32, @location(2) p: vec2f, @location(3) hs: vec2f, @location(4) @interpolate(flat) cs: vec2f };
 @vertex fn vs(@builtin(vertex_index) vi: u32, inst: VI) -> VO {
   var corners = array<vec2f, 6>(vec2f(-1.0, -1.0), vec2f(1.0, -1.0), vec2f(1.0, 1.0), vec2f(-1.0, -1.0), vec2f(1.0, 1.0), vec2f(-1.0, 1.0));
   let c = corners[vi];
@@ -746,7 +778,7 @@ struct VO { @builtin(position) pos: vec4f, @location(0) q: vec2f, @location(1) @
   let w = inst.a.xy + vec2f(q.x * cs - q.y * sn, q.x * sn + q.y * cs);
   var o: VO;
   o.pos = vec4f(w.x * du.scale.x - 1.0, 1.0 - w.y * du.scale.y, 0.0, 1.0);
-  o.q = c; o.k = i32(inst.b.y + 0.5); o.p = inst.b.zw; o.hs = inst.a.zw;
+  o.q = c; o.k = i32(inst.b.y + 0.5); o.p = inst.b.zw; o.hs = inst.a.zw; o.cs = vec2f(cs, sn);
   return o;
 }
 // drawn once per decal, so a float hash is affordable here
@@ -761,13 +793,23 @@ fn vn(p: vec2f) -> f32 {
   let n2 = vn(in.q * 9.0 + in.p.x * 31.0);
   var c = vec3f(0.0); var a = 0.0;
   switch in.k {
-    case 0: { // crater: dark pit, thrown earth round it in rays
+    case 0: { // crater: a dark bowl, a raised lip of pale subsoil round it, and earth thrown out beyond in rays
+      // that break up into clods. The lip is half way out of the quad: the rest is for what was thrown.
       let ang = atan2(in.q.y, in.q.x);
-      let rays = vn(vec2f(ang * 2.6, in.p.x * 9.0)) * 0.22;
-      let rr = r + (n - 0.5) * 0.22 - rays * smoothstep(0.5, 1.0, r);
-      a = smoothstep(1.0, 0.72, rr) * 0.9;
-      c = mix(vec3f(0.27, 0.22, 0.16), vec3f(0.50, 0.43, 0.32) * (0.85 + 0.3 * n2), smoothstep(0.42, 0.72, rr));
-      c = mix(vec3f(0.07, 0.06, 0.05), c, smoothstep(0.08, 0.5, rr));
+      let rr = r / (0.5 + (vn(vec2f(ang * 1.9 + 3.0, in.p.x * 9.0)) - 0.5) * 0.13);      // 1 at the lip, which is no true circle
+      let reach = 1.2 + 0.8 * vn(vec2f(ang * 3.3 + in.p.x * 5.0, 1.7));                 // how far each ray was thrown, in lip radii
+      let clod = smoothstep(0.35, 0.7, vn(in.q * 13.0 + in.p.x * 41.0));
+      let thrown = smoothstep(reach, 1.0, rr) * step(0.98, rr) * mix(clod, 1.0, smoothstep(1.5, 1.05, rr));
+      let lip = smoothstep(0.72, 0.97, rr) * smoothstep(1.28, 1.02, rr);
+      let bowl = smoothstep(1.0, 0.82, rr);
+      // the sun: the bowl's far wall catches it and its near wall is in shade; the lip the other way about
+      let qw = vec2f(in.q.x * in.cs.x - in.q.y * in.cs.y, in.q.x * in.cs.y + in.q.y * in.cs.x) / max(r, 0.001);
+      let toSun = dot(qw, du.scale.zw);
+      let subsoil = vec3f(0.56, 0.48, 0.35) * (0.82 + 0.36 * n2);
+      c = mix(subsoil * 0.86, vec3f(0.30, 0.25, 0.18), smoothstep(1.05, 1.9, rr));                              // thrown earth: paler near the lip
+      c = mix(c, subsoil * (1.0 + 0.3 * toSun), lip);
+      c = mix(c, mix(vec3f(0.085, 0.072, 0.06), vec3f(0.27, 0.22, 0.16), smoothstep(0.15, 0.95, rr)) * (1.0 - 0.38 * toSun * smoothstep(0.3, 0.9, rr)), bowl);
+      a = max(max(bowl, lip) * 0.94, thrown * 0.72);
     }
     case 1: { // scorch
       let rr = r + (n - 0.5) * 0.45 + (n2 - 0.5) * 0.15;

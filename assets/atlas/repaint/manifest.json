@@ -1,4 +1,11 @@
 {
+ "sol_blue_crouch_lmg": {
+  "alpha": "abbb5c26fe80ab1b",
+  "kept": true,
+  "match": 0.988,
+  "model": "gemini-3.1-flash-image",
+  "variant": 0
+ },
  "sol_blue_crouch_rifle": {
   "alpha": "a6b66169eb0927a7",
   "kept": true,
@@ -36,6 +43,13 @@
   "variant": 0,
   "why": "outline match under 0.95 on the one take the budget allowed: the model fills the limbs out beyond the modelled outline"
  },
+ "sol_blue_prone_lmg": {
+  "alpha": "065b418e541a25a9",
+  "kept": true,
+  "match": 1.0,
+  "model": "gemini-3.1-flash-image",
+  "variant": 0
+ },
  "sol_blue_prone_rifle": {
   "alpha": "9da6ef7c5de486cd",
   "kept": true,
@@ -57,6 +71,13 @@
   "model": "gemini-3.1-flash-image",
   "variant": 0
  },
+ "sol_blue_stand_lmg": {
+  "alpha": "9030bb59add6cf7d",
+  "kept": true,
+  "match": 0.998,
+  "model": "gemini-3.1-flash-image",
+  "variant": 0
+ },
  "sol_blue_stand_rifle": {
   "alpha": "4e3fb9440805c34e",
   "kept": true,
@@ -75,6 +96,13 @@
   "alpha": "aaeaa23dd4c78b70",
   "kept": true,
   "match": 0.997,
+  "model": "gemini-3.1-flash-image",
+  "variant": 0
+ },
+ "sol_red_crouch_lmg": {
+  "alpha": "abbb5c26fe80ab1b",
+  "kept": true,
+  "match": 1.0,
   "model": "gemini-3.1-flash-image",
   "variant": 0
  },
@@ -115,6 +143,13 @@
   "variant": 0,
   "why": "outline match under 0.95 on the one take the budget allowed: the model fills the limbs out beyond the modelled outline"
  },
+ "sol_red_prone_lmg": {
+  "alpha": "065b418e541a25a9",
+  "kept": true,
+  "match": 1.0,
+  "model": "gemini-3.1-flash-image",
+  "variant": 0
+ },
  "sol_red_prone_rifle": {
   "alpha": "9da6ef7c5de486cd",
   "kept": true,
@@ -133,6 +168,13 @@
   "alpha": "1eb8e0e57a526107",
   "kept": true,
   "match": 0.998,
+  "model": "gemini-3.1-flash-image",
+  "variant": 0
+ },
+ "sol_red_stand_lmg": {
+  "alpha": "9030bb59add6cf7d",
+  "kept": true,
+  "match": 0.991,
   "model": "gemini-3.1-flash-image",
   "variant": 0
  },

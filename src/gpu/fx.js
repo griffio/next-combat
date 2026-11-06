@@ -168,7 +168,7 @@ export class FX {
     else {
       this.debris(x, y, Math.round(2 + R), 4 + R * 1.6, 0.3, [0.3, 0.25, 0.18]);
       this.r.addDecal(DK.SCORCH, x, y, r * 0.5 + 0.8, r * 0.5 + 0.8, rnd() * 6.283, rnd(), 1);
-      if (p >= 1.3 && !noCrater) this.r.addDecal(DK.CRATER, x, y, r * 0.3 * 1.55, r * 0.3 * 1.55, rnd() * 6.283, rnd(), 1);
+      if (p >= 1.3 && !noCrater) this.r.addDecal(DK.CRATER, x, y, r * 0.58, r * 0.58, rnd() * 6.283, rnd(), 1);      // the lip is half way out: the rest is thrown earth
     }
     this.jolt(x, y, 3 + R * 1.6, cam, vw);
   }

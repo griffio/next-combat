@@ -85,7 +85,11 @@ UNIFORM = {'blue': 'blue-grey combat fatigues, a blue steel helmet, dark slate w
 POSE = {'stand': 'standing', 'crouch': 'kneeling on one knee', 'prone': 'lying prone on his stomach'}
 ARMS = {'rifle': 'aiming a short black assault rifle to the right',
         'sniper': 'aiming a long scoped sniper rifle to the right, with a camouflage veil over his shoulders',
-        'rocket': 'carrying a rocket launcher tube on his right shoulder, pointing to the right'}
+        'rocket': 'carrying a rocket launcher tube on his right shoulder, pointing to the right',
+        'lmg': 'aiming a black light machine gun to the right, with its ammunition box hung on the side and its bipod under the barrel'}
+# the commandos (the machine gunners): darker kit, a beret, pouches and no pack
+COMMANDO = {'blue': 'dark navy-blue special-forces fatigues, a dark blue cloth beret with a small brass badge, black webbing and belt pouches',
+            'red': 'dark brown special-forces fatigues, a dark maroon cloth beret with a small brass badge, dark brown webbing and belt pouches'}
 
 
 def prompt_for(name):
@@ -112,6 +116,10 @@ def prompt_for(name):
     side, stance, weapon = p[1], p[2], p[3]
     if stance == 'down':
         return CASUALTY.format(key='green', pose=DOWN[int(weapon)], detail=f'{UNIFORM[side]}, with cloth folds, straps, pouches and a worn, dark weapon.')
+    if weapon == 'lmg':
+        return SOLDIER.format(key='green', pose=f'{POSE[stance]} and {ARMS[weapon]}',
+                              detail=f'{COMMANDO[side]}, with cloth folds, straps, gloved hands and a worn, dark weapon.').replace(
+                                  'the top of his helmet, his shoulders and his pack', 'the top of his beret and his shoulders')
     return SOLDIER.format(key='green', pose=f'{POSE[stance]} and {ARMS[weapon]}',
                           detail=f'{UNIFORM[side]}, with cloth folds, straps, pouches, gloved hands and a worn, dark weapon.')
 

@@ -36,7 +36,7 @@ class App {
     this.resize();
     try { const { Sound } = await import('./audio/audio.js'); this.sound = await Sound.create(); } catch (e) { console.warn('sound unavailable:', e); }
     this.game = new Game({ seed: 1, blueRole: 'attack' });
-    try { const { Gfx } = await import('./gpu/gfx.js'); this.gfx = await Gfx.create(this.gl, this.game); }
+    try { const { Gfx, SKY_NAMES } = await import('./gpu/gfx.js'); this.gfx = await Gfx.create(this.gl, this.game); this.skies = SKY_NAMES; }
     catch (e) { console.error(e); return this.hud.fatal(`${e && e.message ? e.message : e} This game needs WebGPU: Chrome or Edge on a desktop, or Safari 26 or later on an iPad (over HTTPS).`); }
     this.resize();
     this.bindInput();
@@ -44,8 +44,8 @@ class App {
     // force=4,2,1,2,1,1: how many of each kind (rifle, commando, sniper, rocket, mortar, tank) to start with
     const force = Q.has('force') ? Object.fromEntries(KINDS.map((k, i) => [k, Math.floor(+Q.get('force').split(',')[i]) || 0])) : null;
     // straight into a battle: both sides on the script (autoplay) with the built-in names, or the player's with a roster asked for now (names=0: the built-in names)
-    if (Q.has('autoplay')) this.start({ role: Q.get('role') || 'attack', tier: Q.get('tier') || 'recruit', force });
-    else if (Q.has('role')) { if (Q.get('names') !== '0') this.muster(); this.begin({ role: Q.get('role'), tier: Q.get('tier') || 'recruit', force }); }
+    if (Q.has('autoplay')) this.start({ role: Q.get('role') || 'attack', tier: Q.get('tier') || 'recruit', force, sky: Q.get('sky') });
+    else if (Q.has('role')) { if (Q.get('names') !== '0') this.muster(); this.begin({ role: Q.get('role'), tier: Q.get('tier') || 'recruit', force, sky: Q.get('sky') }); }
     else this.toLobby();
     requestAnimationFrame((t) => { this.last = t; this.frame(t); });
   }
@@ -76,6 +76,7 @@ class App {
     const pick = (role) => PRESETS[role][Math.floor(Math.random() * PRESETS[role].length)], blueRole = Math.random() < 0.5 ? 'attack' : 'defend';
     this.game = new Game({ seed: 1 + Math.floor(Math.random() * 9999), blueRole, forces: [pick(blueRole), pick(blueRole === 'attack' ? 'defend' : 'attack')] });
     this.scripted = [new ScriptedCommander(this.game, 0), new ScriptedCommander(this.game, 1)]; this.remote = null;
+    this.gfx.setSky(this.skies[Math.floor(Math.random() * this.skies.length)]);
     this.gfx.setGame(this.game); this.selected.clear(); this.armed = null; this.vis = null; this.acc = 0; this.ended = false;
     this.screen = 'lobby'; this.hud.screen('lobby'); this.overlay.clear();
     if (this.sound) this.sound.setVolume(this.muted ? 0 : 0.25);
@@ -83,8 +84,8 @@ class App {
   }
   // force: the player's, from the lobby ({ rifle: 4, ... }); the standard one if it is missing or not allowed. The
   // enemy brings one of the computer's forces for its role, which one depending on the seed. names: the roster
-  // (muster), or null for the game's own names.
-  start({ role, tier, force = null, names = null }) {
+  // (muster), or null for the game's own names. sky: the light (a name from gfx.js SKIES); any other value, one by the seed.
+  start({ role, tier, force = null, names = null, sky = null }) {
     if (this.remote) this.remote.stop();
     const seed = Q.has('seed') ? +Q.get('seed') : 1 + Math.floor(Math.random() * 99999), theirs = PRESETS[role === 'attack' ? 'defend' : 'attack'];
     const g = this.game = new Game({ seed, blueRole: role, forces: [force && checkForce(force, role) === null ? force : DEFAULT_FORCE[role], theirs[Math.abs(Math.floor(seed)) % theirs.length]], names });
@@ -96,6 +97,7 @@ class App {
       this.remote.onDown = (why) => { this.downLog.push({ t: g.t, text: `The enemy commander stopped answering (${why}); the scripted commander took over.` }); this.hud.feed('Enemy HQ has gone quiet: their scripted commander is in charge', 'warn'); };
       this.remote.onUp = () => { this.downLog.push({ t: g.t, text: 'The enemy commander is answering again.' }); };
     }
+    this.gfx.setSky(this.skies.includes(sky) ? sky : this.skies[Math.abs(Math.floor(seed)) % this.skies.length]);
     this.gfx.setGame(g); this.hud.newGame(g);
     this.selected.clear(); this.armed = null; this.vis = null; this.visAt = null; this.acc = 0; this.paused = false; this.ended = false; this.fly = null;
     const mine = g.units.filter(u => u.side === this.side);

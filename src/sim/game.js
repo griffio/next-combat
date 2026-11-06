@@ -360,6 +360,9 @@ export class Game {
         const s = Math.min(d, run * (m.supp >= RULES.supp.suppressed && !u.fleeing ? 0.75 : 1) * dt);
         if (d > 0.02) m.dir = Math.atan2(m.sy - m.y, m.sx - m.x);      // closer than that the bearing is noise
         m.x += (m.sx - m.x) / d * s; m.y += (m.sy - m.y) / d * s; m.anim += s * 1.4;
+      } else if (!m.target && this.t - m.firedT > 2 && u.bld < 0) {      // halted with nothing to shoot at, he turns to face the way his team faces
+        const turn = Math.atan2(Math.sin(u.facing - m.dir), Math.cos(u.facing - m.dir));
+        m.dir += clamp(turn, -3 * dt, 3 * dt);
       }
       m.inB = u.bld >= 0 && this.T.bldAt(m.x, m.y) === u.bld;
       // stance: up to move, down when the bullets come close, kneeling otherwise; firing lifts him as far as he must (combat.js)
