@@ -16,6 +16,9 @@ import { Minimap } from './ui/minimap.js';
 
 const Q = new URLSearchParams(location.search);
 const $ = (id) => document.getElementById(id);
+// the sim events that are cues for the player's own side (the radio net, the squelch of a team in trouble, the battery, the
+// stings), sounded only in the battle the player is in: the lobby's backdrop match is heard as a battle, no more
+const NET = new Set(['mortar', 'spotted', 'state', 'wiped', 'artycall', 'flag', 'end']);
 const PREVIEWED = new Set(['move', 'sneak', 'rush', 'defend', 'ambush']);      // orders whose route and places are shown before they are given
 const FORM_KEYS = { KeyV: 'wedge', KeyB: 'line', KeyI: 'file' };      // V an arrowhead, B abreast, I a file
 const ORDER_KEYS = { KeyM: 'move', KeyN: 'sneak', KeyR: 'rush', KeyD: 'defend', KeyA: 'ambush', KeyF: 'fire', KeyH: 'hold', KeyS: 'smoke', KeyG: 'arty' };
@@ -404,7 +407,7 @@ class App {
     const battle = this.screen === 'battle';
     for (const e of g.events) {
       this.gfx.event(e);
-      if (this.sound) this.sound.event(e, g);
+      if (this.sound && (battle || !NET.has(e.type))) this.sound.event(e, g);      // the lobby's backdrop battle is heard, not spoken for
       if (battle && e.type === 'flag') this.ui(e.side === this.side ? 'flag_won' : 'flag_lost');
       if (battle && e.type === 'end') this.ui(e.winner === this.side ? 'win' : 'lose');
     }
