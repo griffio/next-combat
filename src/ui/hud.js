@@ -137,7 +137,7 @@ export class Hud {
       const ord = (o.type === 'defend' && o.ambush ? 'ambush' : o.type) + where;
       const men = u.kind === 'tank' ? (u.alive ? `HULL ${Math.round(100 * u.hp / TANK.hp)}%${u.immob ? ' · TRACK' : ''}` : '') : u.men.map(m => m.state === OK ? '●' : '<s>●</s>').join('');
       const ms = u.mission, MS = { ranging: 'ranging', blind: 'unobserved', ffe: 'fire for effect' };
-      const task = ms ? `${MS[ms.state]} ±${Math.round(ms.sigma)} m → ${g.nearestLandmark(ms.x, ms.y).name}` : u.kind === 'mortar' && g.t < u.readyAt && !u.path ? 'setting up' : ord;
+      const task = ms ? `${MS[ms.state]} ${ms.fired}/${ms.fired + ms.left} ±${Math.round(ms.sigma)} m → ${g.nearestLandmark(ms.x, ms.y).name}` : u.kind === 'mortar' && g.t < u.readyAt && !u.path ? 'setting up' : ord;
       const st = !u.alive ? 'lost' : u.kind === 'tank' ? ord : u.state === 'steady' ? task : `${u.state} · ${task}`;
       c.order = !u.alive ? 'lost' : u.kind === 'tank' ? ord : task;      // what it is doing, for its roster
       const key = [u.alive, app.selected.has(u.uid), men, Math.round(u.morale / 4), Math.round((u.suppAvg || 0) / 5), st, u.rockets, u.frags, u.smokes, u.he, u.smk, u.form].join('|');

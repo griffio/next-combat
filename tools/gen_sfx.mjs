@@ -1,5 +1,6 @@
 #!/usr/bin/env node
-// Generates Next Combat's sound clips with ElevenLabs (text-to-sound) and masters every one with ffmpeg, then
+// Generates Next Combat's sound clips with ElevenLabs (text to sound effects) and the mortar team's spoken radio lines
+// (text to speech; the lines are VOICE in src/audio/audio.js), masters every one with ffmpeg, then
 // writes assets/sfx/manifest.json (what src/audio/audio.js loads) and assets/sfx/CREDITS.md.
 // Node 22, no dependencies; ffmpeg on the PATH. The key is read from ELEVEN_LABS_API in the project's .env (or
 // the environment) and is never printed.
@@ -27,11 +28,14 @@
 // the tail crossfaded into the head (equal power) so the wrap is continuous whatever came back, levelled to
 // -24 dBFS mean RMS, stored as WAV (MP3 padding would click at every repeat). A clip that comes back silent, far
 // too short or long, clipped, or with the wrong number of shots in a burst is generated once more; if that fails too the CC0 recording carried over from
-// Tarawa is mastered in its place (and said so in the table and the credits).
+// Tarawa is mastered in its place (and said so in the table and the credits). Voice lines pass a field radio's band
+// (300 to 3400 Hz) and a compressor before the cut, and are levelled to -17 dBFS; a line costs its characters, known
+// before it is made, so the budget needs no price measured for them.
 import fs from 'node:fs';
 import path from 'node:path';
 import { spawnSync } from 'node:child_process';
 import { fileURLToPath } from 'node:url';
+import { VOICE } from '../src/audio/audio.js';
 
 const ROOT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..');
 const OUT = path.join(ROOT, 'assets', 'sfx');
@@ -44,6 +48,10 @@ const SHARE = 0.6;        // never take the account past this share of its credi
 const TOOL_CAP = 6000;    // nor spend more than this through this tool, all runs together
 const RESERVE = 1.1;      // the projection keeps a tenth back for retries
 const CEIL = -1.5;        // sample-peak ceiling of a mastered one-shot, dBFS (MP3 overshoot stays under 0)
+const TTS_MODEL = 'eleven_multilingual_v2', TTS_PRICE = 1;      // text to speech: the model, and its credits per character
+const TTS_VOICES = ['Daniel', 'Adam', 'Brian', 'George', 'Harry', 'Charlie'];     // the stock voice that speaks: the first of these the account has (by the name before the " - description")
+const TTS_SETTINGS = { stability: 0.5, similarity_boost: 0.8, style: 0.3, use_speaker_boost: true };
+const TWICE = new Set(['v_shot', 'v_hit', 'v_short', 'v_long', 'v_left', 'v_right', 'v_on_target']);     // the lines said most often get two takes
 
 // level: peak-RMS target (loops: mean RMS), dBFS; onset / tail: where the clip is cut, dB below its peak; fades in seconds
 const CAT = {
@@ -51,6 +59,7 @@ const CAT = {
   explosion: { level: -8,  onset: -24, tail: -50, fadeIn: 0.002, fadeOut: 0.35 },
   impact:    { level: -22, onset: -32, tail: -46, fadeIn: 0.002, fadeOut: 0.08 },
   ui:        { level: -20, onset: -40, tail: -46, fadeIn: 0.003, fadeOut: 0.05 },
+  voice:     { level: -17, onset: -40, tail: -50, fadeIn: 0.004, fadeOut: 0.06 },
   loop:      { level: -24 },
 };
 
@@ -131,6 +140,8 @@ const SOUNDS = [
     'A short triumphant victory sting for a military strategy game: a brief brass fanfare over a snare drum roll, ending on a bright major chord. Three seconds, ends cleanly. No voices.'] },
   { id: 'ui_lose', cat: 'ui', dur: 3.0, inf: 0.6, fadeOut: 0.25, texts: [
     'A short sombre defeat sting for a military strategy game: slow low brass and one deep drum, descending to a dark minor chord that fades out. Three seconds. No voices.'] },
+  // the mortar team's radio lines, spoken (tts: the words): one take each, two for the commonest
+  ...Object.entries(VOICE).map(([id, text]) => ({ id, cat: 'voice', tts: text, takes: TWICE.has(id) ? 2 : 1 })),
 ];
 
 // the CC0 recordings carried over from Tarawa that this tool may use (attributions from Tarawa's CREDITS.md)
@@ -172,8 +183,8 @@ for (const d of [OUT, RAW, CC0, TMP]) fs.mkdirSync(d, { recursive: true });
 function takes() {
   const out = [];
   for (const s of SOUNDS) {
-    const n = s.keep ? s.keep.length : s.texts.length, ext = s.cat === 'loop' ? 'wav' : 'mp3';
-    for (let i = 0; i < n; i++) { const name = `${s.id}_${'abcdef'[i]}`; out.push({ name, s, i, file: `${name}.${ext}`, out: path.join(OUT, `${name}.${ext}`), raw: path.join(RAW, `${name}.mp3`), dur: s.dur || 0, text: s.texts ? s.texts[i] : null }); }
+    const n = s.keep ? s.keep.length : s.tts ? s.takes || 1 : s.texts.length, ext = s.cat === 'loop' ? 'wav' : 'mp3';
+    for (let i = 0; i < n; i++) { const name = `${s.id}_${'abcdef'[i]}`; out.push({ name, s, i, file: `${name}.${ext}`, out: path.join(OUT, `${name}.${ext}`), raw: path.join(RAW, `${name}.mp3`), dur: s.dur || 0, text: s.texts ? s.texts[i] : s.tts || null }); }
   }
   return out;
 }
@@ -186,6 +197,7 @@ function ff(args) {
   return { ok: r.status === 0, out: r.stdout, err: r.stderr.toString() };
 }
 const HEAD = `aresample=${SR},aformat=sample_fmts=flt:channel_layouts=mono`;
+const RADIO = ',highpass=f=300,lowpass=f=3400,acompressor=threshold=-24dB:ratio=4:attack=4:release=90';     // a field radio: its band, its squashed level
 // the file as mono 44.1 kHz float samples
 function decode(file) {
   const r = ff(['-v', 'error', '-i', file, '-af', HEAD, '-f', 'f32le', '-']);
@@ -268,7 +280,7 @@ function masterShot(src, out, s, asked) {
   const a = analyse(x);
   if (a.peak < -40 || a.prms < -52) return { ok: false, why: `silent (peak ${a.peak.toFixed(1)} dBFS)` };
   if (asked && a.dur > asked * 1.5 + 0.5) return { ok: false, why: `far too long (${a.dur.toFixed(2)} s for ${asked} s)` };
-  if (s.cat !== 'ui' && !s.tonal && a.flat > 0.4) return { ok: false, why: `clipped (${Math.round(a.flat * 100)}% of the loudest 50 ms squared off at its top)` };
+  if (s.cat !== 'ui' && s.cat !== 'voice' && !s.tonal && a.flat > 0.4) return { ok: false, why: `clipped (${Math.round(a.flat * 100)}% of the loudest 50 ms squared off at its top)` };
   if (s.rush) {
     const q = shape(x), spread = Math.max(...q.thirds) - Math.min(...q.thirds);
     if (q.tone < 0.45) return { ok: false, why: `a tone, not a rush of air (crossing spread ${q.tone.toFixed(2)})` };
@@ -280,7 +292,7 @@ function masterShot(src, out, s, asked) {
   const [st, en] = trimPoints(x, a.peakLin, s.onset ?? C.onset, s.rush ? -18 : C.tail), len = (en - st) / SR;
   if (len < Math.max(0.06, asked * 0.25)) return { ok: false, why: `far too short (${len.toFixed(2)} s of sound for ${asked} s)` };
   const fo = Math.min(s.fadeOut ?? C.fadeOut, len * 0.4);
-  const base = `${HEAD},highpass=f=30${s.lp ? `,lowpass=f=${s.lp}` : ''},atrim=start_sample=${st}:end_sample=${en},asetpts=PTS-STARTPTS,afade=t=in:st=0:d=${C.fadeIn}${s.rush ? `,volume=volume='pow(t/${len.toFixed(4)}\\,1.5)':eval=frame` : ''},afade=t=out:st=${(len - fo).toFixed(4)}:d=${fo.toFixed(4)}`;
+  const base = `${HEAD},highpass=f=30${s.lp ? `,lowpass=f=${s.lp}` : ''}${s.cat === 'voice' ? RADIO : ''},atrim=start_sample=${st}:end_sample=${en},asetpts=PTS-STARTPTS,afade=t=in:st=0:d=${C.fadeIn}${s.rush ? `,volume=volume='pow(t/${len.toFixed(4)}\\,1.5)':eval=frame` : ''},afade=t=out:st=${(len - fo).toFixed(4)}:d=${fo.toFixed(4)}`;
   const tmp = path.join(TMP, 'shot.wav');
   const pass = (chain) => { const r = ff(['-v', 'error', '-i', src, '-af', chain, '-c:a', 'pcm_f32le', tmp]); if (!r.ok) throw new Error('ffmpeg: ' + r.err.slice(0, 300)); return analyse(decode(tmp)); };
   const u = pass(base);
@@ -369,16 +381,35 @@ async function subscription() {
   if (typeof j.character_count !== 'number' || typeof j.character_limit !== 'number') throw new Error('subscription: no character_count / character_limit in the reply');
   return { used: j.character_count, limit: j.character_limit };
 }
-async function generate(t) {
-  const body = { text: t.text, duration_seconds: Math.max(0.5, t.dur), prompt_influence: t.s.inf ?? 0.6 };
-  if (t.s.cat === 'loop') body.loop = true;
+// a request that answers with audio; a rate limit is waited out (nothing was charged)
+async function post(url, body) {
   for (let tries = 0; ; tries++) {
-    const r = await fetch(API + '/sound-generation?output_format=mp3_44100_128', { method: 'POST', headers: { 'xi-api-key': KEY, 'Content-Type': 'application/json' }, body: JSON.stringify(body), signal: AbortSignal.timeout(180000) });
+    const r = await fetch(url, { method: 'POST', headers: { 'xi-api-key': KEY, 'Content-Type': 'application/json' }, body: JSON.stringify(body), signal: AbortSignal.timeout(180000) });
     if (r.ok) return Buffer.from(await r.arrayBuffer());
     const msg = scrub((await r.text()).slice(0, 240));
-    if (r.status === 429 && tries < 3) { await sleep(4000 * (tries + 1)); continue; }    // rate limit: nothing was charged
+    if (r.status === 429 && tries < 3) { await sleep(4000 * (tries + 1)); continue; }
     const e = new Error(`HTTP ${r.status} ${msg}`); e.fatal = r.status === 401 || r.status === 402 || r.status === 403; throw e;
   }
+}
+// the stock voice the lines are spoken with: looked up by name among the account's voices, once
+let SPEAKER = null;
+async function speaker() {
+  if (SPEAKER) return SPEAKER;
+  const r = await fetch(API + '/voices', { headers: { 'xi-api-key': KEY }, signal: AbortSignal.timeout(30000) });
+  if (!r.ok) throw new Error(`voices: HTTP ${r.status} ${scrub((await r.text()).slice(0, 200))}`);
+  const vs = (await r.json()).voices || [];
+  const first = (name) => String(name).split(/\s+-\s+/)[0].trim();      // "Daniel - Steady Broadcaster" -> Daniel
+  const v = TTS_VOICES.map(n => vs.find(x => first(x.name) === n)).find(Boolean) || vs.find(x => x.category === 'premade') || vs[0];
+  if (!v) throw new Error('voices: the account lists no voice to speak with');
+  console.log(`speaking with the stock voice "${v.name}" (${TTS_MODEL})`);
+  return SPEAKER = { id: v.voice_id, name: v.name };
+}
+const isVoice = (t) => t.s.cat === 'voice';
+async function generate(t) {
+  if (isVoice(t)) return post(`${API}/text-to-speech/${(await speaker()).id}?output_format=mp3_44100_128`, { text: t.text, model_id: TTS_MODEL, voice_settings: TTS_SETTINGS });
+  const body = { text: t.text, duration_seconds: Math.max(0.5, t.dur), prompt_influence: t.s.inf ?? 0.6 };
+  if (t.s.cat === 'loop') body.loop = true;
+  return post(API + '/sound-generation?output_format=mp3_44100_128', body);
 }
 const readJson = (f, d) => { try { return JSON.parse(fs.readFileSync(f, 'utf8')); } catch { return d; } };
 
@@ -389,7 +420,8 @@ const src = {};       // file -> 'elevenlabs' | 'cc0:<name>'
 const why = {};       // file -> why a CC0 recording stands in for it (kept in the manifest)
 for (const s of Object.values(prev.sounds || {})) for (const k of s.takes || []) if (k && k.file && k.src) { src[k.file] = k.src; if (k.note) why[k.file] = k.note; }
 const notes = {};     // take -> what went wrong in this run, for the table and the report
-const ledger = readJson(LEDGER, { spent: 0, seconds: 0, base: null, clips: {} });
+const ledger = readJson(LEDGER, { spent: 0, seconds: 0, chars: 0, base: null, clips: {} });
+ledger.chars ||= 0;      // (a ledger from before the voice lines)
 const saveLedger = () => fs.writeFileSync(LEDGER, JSON.stringify(ledger, null, 1));
 
 // keep the Tarawa originals this tool may need before anything is pruned (from this folder, or --cc0 <Tarawa's assets/sfx>)
@@ -414,7 +446,7 @@ async function run() {
     if (!KEY) { console.error('no ELEVEN_LABS_API in .env or the environment'); process.exitCode = 1; return; }
     const sub = await subscription();
     if (ledger.base !== null) { ledger.spent = Math.max(ledger.spent, sub.used - ledger.base); saveLedger(); }
-    console.log(`credits: ${sub.used} used of ${sub.limit} (${sub.limit - sub.used} left); spent by this tool in all: ${ledger.spent} for ${ledger.seconds.toFixed(1)} s asked in ${Object.values(ledger.clips).reduce((n, c) => n + c.length, 0)} generations`);
+    console.log(`credits: ${sub.used} used of ${sub.limit} (${sub.limit - sub.used} left); spent by this tool in all: ${ledger.spent} for ${ledger.seconds.toFixed(1)} s and ${ledger.chars} characters asked in ${Object.values(ledger.clips).reduce((n, c) => n + c.length, 0)} generations`);
     return;
   }
   if (has('--check')) return;
@@ -447,37 +479,38 @@ async function run() {
     if (!must && rate !== null && ++reads % 4) return;
     try { sub = await subscription(); } catch (e) { if (must) throw e; console.log('  (credits not read: ' + scrub(e.message).slice(0, 60) + ')'); return; }
     ledger.spent = Math.max(ledger.spent, sub.used - ledger.base);
-    if (ledger.spent > 0 && ledger.seconds > 0) rate = Math.max(rate || 0, ledger.spent / ledger.seconds);
+    const sfxSpent = ledger.spent - ledger.chars * TTS_PRICE;      // (the lines cost their characters: the rest is the sound effects)
+    if (sfxSpent > 0 && ledger.seconds > 0) rate = Math.max(rate || 0, sfxSpent / ledger.seconds);
     saveLedger();
   };
   await read(true);
-  const expected = () => Math.max(ledger.spent, rate ? Math.ceil(ledger.seconds * rate) : 0);
+  const expected = () => Math.max(ledger.spent, (rate ? Math.ceil(ledger.seconds * rate) : 0) + Math.ceil(ledger.chars * TTS_PRICE));
   const room = () => Math.min(ceiling - Math.max(sub.used, ledger.base + expected()), TOOL_CAP - expected());
   console.log(`credits before: ${sub.used} used of ${sub.limit} (${sub.limit - sub.used} left); spent by this tool so far: ${ledger.spent}`);
   console.log(`ceiling: ${ceiling} used (${SHARE * 100}% of the limit) and ${TOOL_CAP} through this tool -> room for ${room()}`);
-  const secs = (l) => l.reduce((n, t) => n + Math.max(0.5, t.dur), 0);
-  const project = (l) => Math.ceil(secs(l) * rate * RESERVE);
+  const secs = (l) => l.reduce((n, t) => n + (isVoice(t) ? 0 : Math.max(0.5, t.dur)), 0), chars = (l) => l.reduce((n, t) => n + (isVoice(t) ? t.text.length : 0), 0);
+  const project = (l) => Math.ceil((secs(l) * (rate || 0) + chars(l) * TTS_PRICE) * RESERVE);
 
   // one clip: generate, master; a reject is generated once more
   const make = async (t) => {
     const had = fs.existsSync(t.out), fresh = t.raw + '.new';
     for (let attempt = 1; attempt <= TRIES; attempt++) {
-      const est = rate === null ? 400 : Math.ceil(Math.max(0.5, t.dur) * rate);
+      const est = isVoice(t) ? Math.ceil(t.text.length * TTS_PRICE) : rate === null ? 400 : Math.ceil(Math.max(0.5, t.dur) * rate);
       if (est > room()) { notes[t.name] = `not generated: ${est} credits would pass the budget`; return false; }
       let buf;
       try { buf = await generate(t); } catch (e) { notes[t.name] = `generation failed: ${e.message}`; if (e.fatal) throw e; return false; }
       fs.writeFileSync(fresh, buf);
-      ledger.seconds += Math.max(0.5, t.dur);
-      (ledger.clips[t.name] ||= []).push({ dur: t.dur, at: new Date().toISOString() });
+      if (isVoice(t)) ledger.chars += t.text.length; else ledger.seconds += Math.max(0.5, t.dur);
+      (ledger.clips[t.name] ||= []).push({ ...(isVoice(t) ? { chars: t.text.length } : { dur: t.dur }), at: new Date().toISOString() });
       saveLedger();
       // with no price yet, wait for the count to move (up to a minute); afterwards one look is enough
       await read();
-      for (let k = 0; k < 15 && rate === null; k++) { await sleep(4000); await read(); }
+      for (let k = 0; k < 15 && rate === null && !isVoice(t); k++) { await sleep(4000); await read(); }
       const keepOld = had && path.join(TMP, 'old-' + t.file);
       if (keepOld) fs.copyFileSync(t.out, keepOld);
       const m = master(fresh, t);
       if (m.ok) fs.renameSync(fresh, t.raw); else { fs.renameSync(fresh, t.raw.replace(/\.mp3$/, `.rej${attempt}.mp3`)); if (keepOld) fs.copyFileSync(keepOld, t.out); }
-      console.log(`  ${t.name.padEnd(20)} ${String(t.dur).padStart(4)} s  ~${String(rate ? Math.ceil(Math.max(0.5, t.dur) * rate) : '?').padStart(3)} cr (account: ${sub.used})  ` + (m.ok ? `ok (raw peak ${f1(m.rawPeak)} dBFS, gain ${f1(m.gain)} dB${m.limited ? ', limited' : ''})` : `REJECTED: ${m.why}` + (attempt < TRIES ? ' -> once more' : '')));
+      console.log(`  ${t.name.padEnd(20)} ${isVoice(t) ? `${String(t.text.length).padStart(3)} ch` : `${String(t.dur).padStart(4)} s `}  ~${String(isVoice(t) || rate ? est : '?').padStart(3)} cr (account: ${sub.used})  ` + (m.ok ? `ok (raw peak ${f1(m.rawPeak)} dBFS, gain ${f1(m.gain)} dB${m.limited ? ', limited' : ''})` : `REJECTED: ${m.why}` + (attempt < TRIES ? ' -> once more' : '')));
       if (m.ok) { src[t.file] = 'elevenlabs'; delete why[t.file]; delete notes[t.name]; return true; }
       notes[t.name] = `rejected ${TRIES === 2 ? 'twice' : TRIES + ' times'} (${m.why})`;
     }
@@ -485,21 +518,22 @@ async function run() {
     return false;
   };
 
-  if (has('--dry') && rate === null) { console.log(`no price measured yet: the first run generates the cheapest clip (${todo[0].name}, ${todo[0].dur} s) to find it`); return; }
-  if (rate === null) {
-    const first = todo.shift();
+  const sfx = todo.filter(t => !isVoice(t));      // (a voice line costs its characters: no price to measure for those)
+  if (has('--dry') && rate === null && sfx.length) { console.log(`no price measured yet: the first run generates the cheapest clip (${sfx[0].name}, ${sfx[0].dur} s) to find it`); return; }
+  if (rate === null && sfx.length) {
+    const first = todo.splice(todo.indexOf(sfx[0]), 1)[0];
     console.log(`cheapest first, to measure the price: ${first.name}`);
     if (!await make(first)) fromCc0(first, notes[first.name]);
     if (!(rate > 0)) { console.error('could not measure what a clip costs: stopping before the rest'); process.exitCode = 1; return; }
   }
-  console.log(`price: ${rate.toFixed(1)} credits per second asked for (${ledger.spent} credits for ${ledger.seconds} s so far)`);
+  if (rate) console.log(`price: ${rate.toFixed(1)} credits per second asked for (${ledger.spent} credits for ${ledger.seconds} s and ${ledger.chars} characters so far)`);
   // the whole set against the budget: the last takes go first, longest first
   const dropped = [];
   while (todo.length && project(todo) > room()) {
     let k = 0; for (let i = 1; i < todo.length; i++) if (todo[i].i > todo[k].i || (todo[i].i === todo[k].i && todo[i].dur > todo[k].dur)) k = i;
     dropped.push(todo.splice(k, 1)[0]);
   }
-  console.log(`to generate: ${todo.length} clips, ${secs(todo).toFixed(1)} s, projected ${project(todo)} credits with the retry reserve -> ${sub.used + project(todo)} used of ${sub.limit}`);
+  console.log(`to generate: ${todo.length} clips, ${secs(todo).toFixed(1)} s and ${chars(todo)} characters, projected ${project(todo)} credits with the retry reserve -> ${sub.used + project(todo)} used of ${sub.limit}`);
   if (dropped.length) {
     console.log(`TRIMMED to stay inside the budget (${dropped.length}): ${dropped.map(t => t.name).join(', ')}`);
     for (const t of dropped) { notes[t.name] = 'trimmed from the set: over the budget'; if (t.i === 0) fromCc0(t, notes[t.name]); }
@@ -508,15 +542,16 @@ async function run() {
   for (const t of todo) if (!await make(t)) fromCc0(t, notes[t.name]);
   // let the count catch up with the last clips before reporting it
   for (let k = 0, same = 0, was = -1; k < 8 && same < 2; k++) { await sleep(6000); await read(true); same = sub.used === was ? same + 1 : 0; was = sub.used; }
-  console.log(`credits used this run: ${sub.used - before}; used now ${sub.used} of ${sub.limit} (${sub.limit - sub.used} left); spent by this tool in all: ${ledger.spent} for ${ledger.seconds.toFixed(1)} s asked`);
+  console.log(`credits used this run: ${sub.used - before}; used now ${sub.used} of ${sub.limit} (${sub.limit - sub.used} left); spent by this tool in all: ${ledger.spent} for ${ledger.seconds.toFixed(1)} s and ${ledger.chars} characters asked`);
 }
 
 function writeOut() {
   const manifest = {
-    _note: 'Written by tools/gen_sfx.mjs. sounds.<id>.takes are files in this folder (src: elevenlabs = generated, cc0:<name> = CC0 recording carried over from Tarawa); the engine never plays the same take twice running and synthesises a stand-in for a sound with no file. cat names the level the clip was mastered to (levels: peak-RMS over the loudest 50 ms, dBFS; loops: mean RMS). Loops are WAV and wrap seamlessly.',
+    _note: 'Written by tools/gen_sfx.mjs. sounds.<id>.takes are files in this folder (src: elevenlabs = generated, cc0:<name> = CC0 recording carried over from Tarawa); the engine never plays the same take twice running and synthesises a stand-in for a sound with no file. cat names the level the clip was mastered to (levels: peak-RMS over the loudest 50 ms, dBFS; loops: mean RMS). Loops are WAV and wrap seamlessly. The voice sounds (v_*) are the mortar team\'s radio lines, spoken, through a radio band.',
     levels: Object.fromEntries(Object.entries(CAT).map(([k, c]) => [k, c.level])),
     sounds: {},
   };
+  if (SPEAKER || prev.speech) manifest.speech = SPEAKER ? { voice: SPEAKER.name, model: TTS_MODEL } : prev.speech;      // who speaks the lines
   const rows = [];
   let bad = 0, missing = 0;
   for (const s of SOUNDS) {
@@ -544,13 +579,20 @@ function writeOut() {
   console.log('mean / max: ffmpeg volumedetect on the file as stored; level: the measure the clip was mastered to (! = more than 1.5 dB off)');
 
   // credits
-  const made = rows.filter(r => r[1] === 'ElevenLabs'), kept = rows.filter(r => r[1].startsWith('CC0'));
+  const voiced = (r) => isVoice(all.find(t => t.name === r[0]));
+  const made = rows.filter(r => r[1] === 'ElevenLabs' && !voiced(r)), spoken = rows.filter(r => r[1] === 'ElevenLabs' && voiced(r)), kept = rows.filter(r => r[1].startsWith('CC0'));
   const md = [];
   md.push('# Sound effect credits', '', 'Written by `tools/gen_sfx.mjs` with `manifest.json`; run the tool again rather than editing this by hand.', '');
   md.push('## Generated with ElevenLabs', '');
-  md.push(`${made.length} of the ${rows.filter(r => r[2]).length} clips in this folder were generated with the **ElevenLabs** Sound Effects API (text to sound effects, https://elevenlabs.io) on a **free-tier** account. The free tier requires attribution and allows **non-commercial use only**: credit "Sound effects generated with ElevenLabs (elevenlabs.io)" wherever the game is shown, and move to a paid plan (and generate again under it, or check its licence terms) before any commercial release. The prompts are in \`tools/gen_sfx.mjs\`.`, '');
+  md.push(`${made.length} of the ${rows.filter(r => r[2] && !voiced(r)).length} sound clips in this folder were generated with the **ElevenLabs** Sound Effects API (text to sound effects, https://elevenlabs.io) on a **free-tier** account. The free tier requires attribution and allows **non-commercial use only**: credit "Sound effects generated with ElevenLabs (elevenlabs.io)" wherever the game is shown, and move to a paid plan (and generate again under it, or check its licence terms) before any commercial release. The prompts are in \`tools/gen_sfx.mjs\`.`, '');
   md.push('| file | sound | seconds |', '|---|---|---|');
   for (const r of made) { const t = all.find(t => t.name === r[0]); md.push(`| ${t.file} | ${t.s.id} | ${r[2]} |`); }
+  if (spoken.length) {
+    md.push('', '## Spoken with ElevenLabs', '');
+    md.push(`${spoken.length} radio lines (the mortar team's reports) were made with the **ElevenLabs** Text to Speech API on the same free-tier account, under the same terms, in its stock voice${manifest.speech ? ` "${manifest.speech.voice}" (model ${manifest.speech.model})` : ''}. The words are \`VOICE\` in \`src/audio/audio.js\`.`, '');
+    md.push('| file | line | seconds |', '|---|---|---|');
+    for (const r of spoken) { const t = all.find(t => t.name === r[0]); md.push(`| ${t.file} | ${t.text.replace(/\|/g, '/')} | ${r[2]} |`); }
+  }
   md.push('', '## CC0 recordings carried over from Tarawa', '');
   md.push(kept.length ? 'Public-domain (CC0 1.0) recordings from the earlier game, mastered again by the same tool: used as an extra layer, or kept where every generation of a clip was rejected. No attribution is required; it is given with thanks.' : 'None in use.', '');
   if (kept.length) {
@@ -561,7 +603,8 @@ function writeOut() {
   md.push('## Processing', '');
   md.push('Every clip: mono, 44.1 kHz, 30 Hz high-pass, cut to the onset and the end of the tail, short fades, then levelled per category with ffmpeg and measured again. One-shots are levelled to a peak-RMS (loudest 50 ms window) of ' +
     `${CAT.gun.level} dBFS for guns, ${CAT.explosion.level} for explosions, ${CAT.impact.level} for impacts and foley, ${CAT.ui.level} for UI sounds (sample peak held to about -1 dBFS by a look-ahead limiter where needed), MP3 128 kbit/s. ` +
-    `Loops are generated as loops, the tail is crossfaded into the head, levelled to ${CAT.loop.level} dBFS mean RMS and stored as 16-bit WAV so that they repeat without a click.`, '');
+    `Loops are generated as loops, the tail is crossfaded into the head, levelled to ${CAT.loop.level} dBFS mean RMS and stored as 16-bit WAV so that they repeat without a click. ` +
+    `The spoken lines first pass a field radio's band (300 to 3400 Hz) and a compressor, and are levelled to ${CAT.voice.level} dBFS.`, '');
   md.push('Sounds with no file (the engine synthesises a stand-in): ' + (SOUNDS.filter(s => !manifest.sounds[s.id].takes.length).map(s => s.id).join(', ') || 'none') + '. The burning-wreck crackle and the sub-bass thump under explosions are always synthesised.', '');
   fs.writeFileSync(path.join(OUT, 'CREDITS.md'), md.join('\n'));
 

@@ -235,9 +235,10 @@ const ok = (cond, what) => { if (!cond) { failed++; console.log('FAIL', what); }
   const run = (g, secs, each) => { const n = Math.round(secs / RULES.dt); for (let i = 0; i < n; i++) { g.step(); if (each) each(); g.events.length = 0; } };
   // a place in the mortar's reach that the crew can see, and one that nobody on its side can
   const find = (g, u, want) => { for (let r = 150; r <= 600; r += 30) for (let a = 0; a < 6.28; a += 0.2) { const x = u.x + Math.cos(a) * r, y = u.y + Math.sin(a) * r; if (x > 20 && y > 20 && x < 980 && y < 980 && watch(g, u.side, x, y, u) === want) return [x, y]; } return null; };
-  const mission = (g, u, x, y) => { const hits = [], states = [], launches = [];
-    run(g, 200, () => { for (const e of g.events) { if (e.type === 'explosion' && e.w === 'mortar') { hits.push(Math.hypot(e.x - x, e.y - y)); states.push(u.mission ? u.mission.state : 'done'); } if (e.type === 'launch' && e.w === 'mortar') launches.push(g.t); } if (!u.mission && hits.length) return; });
-    return { hits, states, launches }; };
+  const mission = (g, u, x, y) => { const hits = [], states = [], launches = [], whats = [];
+    run(g, 200, () => { for (const e of g.events) { if (e.type === 'explosion' && e.w === 'mortar') { hits.push(Math.hypot(e.x - x, e.y - y)); states.push(u.mission ? u.mission.state : 'done'); } if (e.type === 'launch' && e.w === 'mortar') launches.push(g.t); if (e.type === 'mortar' && e.side === u.side) whats.push(e.what); } if (!u.mission && hits.length) return; });
+    return { hits, states, launches, whats }; };
+  const said = (g, type) => g.log.filter(e => e.side === 0 && e.type === type).map(e => e.text);
   // These are tests of how the mortar ranges in, not of whether it lives: the enemy is taken out of the fight, or
   // whether his tank happens to shell the crew, and whether a man stands up to shoot and so sees farther, decide them.
   const noEnemy = (g) => { g.checkEnd = () => {}; for (const e of g.units) if (e.side === 1) { e.alive = false; for (const m of e.men) m.state = 1; } };
@@ -254,6 +255,11 @@ const ok = (cond, what) => { if (!cond) { failed++; console.log('FAIL', what); }
   ok(a.states.includes('ffe') && u.reg.length === 1, `it ranged in and registered the spot (${a.states.join(' ')})`);
   ok(a.launches[1] - a.launches[0] >= M.flight[0] + d1 / M.flight[1] + M.adjust - 0.2, 'a ranging round is watched down before the next is fired');
   const last = a.launches.length - 1; ok(a.launches[last] - a.launches[last - 1] < M.gap + 0.3, 'firing for effect it keeps up its rate');
+  // the team's word on it: the mission as called, a shot and a splash for each ranging round, ranged in, the end with its score
+  ok(said(g, 'mortar').some(s => /^Mortar 1: fire mission on .+, 6 HE rounds, the crew sees the target: ranging; first round lands in \d+ s$/.test(s)), `the mission is announced (${said(g, 'mortar')[0]})`);
+  ok(a.whats[0] === 'mission_obs' && a.whats[1] === 'shot' && a.whats.some(w => ['short', 'long', 'left', 'right', 'on_target'].includes(w)) && a.whats.includes('ffe') && a.whats[a.whats.length - 1] === 'complete', `the net hears the mission through (${a.whats.join(' ')})`);
+  ok(said(g, 'round').some(s => /^Mortar 1: round (\d+ m [NESW]+ of .+(, correcting)?|on target at .+)$/.test(s)), `ranging rounds are reported (${said(g, 'round').join(' / ')})`);      // (one correction can range it in: then no "correcting")
+  ok(said(g, 'mortar').some(s => /^Mortar 1: mission on .+ complete: 6 rounds, no hits seen$/.test(s)), `the end of the mission is reported (${said(g, 'mortar').join(' / ')})`);
   // the same place again, seen or not: registered, so it fires for effect from the first round
   ok(g.order(0, 'M1', { type: 'fire', x: seenAt[0] + 10, y: seenAt[1] }).ok && u.mission.registered && u.mission.state === 'ffe' && u.mission.sigma < s0 && u.mission.sigma <= M.ranged, 'a registered spot: fire for effect at once');
   const b = mission(g, u, seenAt[0] + 10, seenAt[1]);
@@ -267,8 +273,9 @@ const ok = (cond, what) => { if (!cond) { failed++; console.log('FAIL', what); }
   g5.checkEnd = () => {};      // (a side with one team left has lost: keep the match running for the test)
   g5.smokes.push({ x: z.x, y: z.y, r: 40, R: 40, k: 1, t0: 0, until: 1e9 });
   ok(g5.order(0, 'M1', { type: 'fire', x: z.x + 60, y: z.y + 300 }).ok && z.mission.see === 'blind', 'no eyes: blind');
-  const mb = z.mission, sb = mb.sigma; run(g5, 80);
+  const mb = z.mission, sb = mb.sigma, wb = []; run(g5, 80, () => { for (const e of g5.events) if (e.type === 'mortar' && e.side === 0) wb.push(e.what); });
   ok(mb.fired === M.rounds && mb.sigma === sb && mb.state === 'blind' && z.reg.length === 0 && !z.mission, `unobserved rounds correct nothing (still ±${mb.sigma.toFixed(0)} m, ${mb.state}, ${mb.fired} fired)`);
+  ok(wb[0] === 'mission_blind' && wb.filter(w => w === 'shot').length === 1 && wb.includes('unobserved') && !wb.some(w => /short|long|left|right|on_target|hit|ffe/.test(w)) && wb[wb.length - 1] === 'complete' && /unobserved; first round/.test(said(g5, 'mortar')[0]), `a blind mission says little (${wb.join(' ')})`);
   // over many missions: registered fire lands far closer than blind fire (the dice are seeded, so this is exact)
   const mean = (v) => v.reduce((q, w) => q + w, 0) / v.length;
   ok(mean(b.hits) < 14, `registered rounds land ${mean(b.hits).toFixed(1)} m off on average`);
@@ -285,6 +292,19 @@ const ok = (cond, what) => { if (!cond) { failed++; console.log('FAIL', what); }
   const g3 = fixed(11, 'defend'), q = g3.unit(0, 'M1'), sp = find(g3, q, 'direct');
   ok(g3.throwSmoke(0, 'M1', sp[0], sp[1]).ok && q.mission.kind === 'smoke', 'smoke mission'); run(g3, 60);
   ok(q.smk === 6 - M.smokeRounds && g3.smokes.length >= 1 && g3.smokes.every(c => c.R === M.smokeR) && q.he === 18, `smoke rounds fired, ${g3.smokes.length} clouds of ${M.smokeR} m`);
+  // a mission that hits: a registered target with an enemy squad on it, nobody else on the field (the squad may not
+  // shoot back); the hits are reported round by round and summed up at the end, and the side under the fire is told
+  const g6 = fixed(11, 'defend'), u6 = g6.unit(0, 'M1'), foe = g6.units.find(q => q.side === 1 && q.kind === 'rifle'); g6.checkEnd = () => {};
+  for (const e of g6.units) if (e !== foe && e !== u6) { e.alive = false; for (const m of e.men) m.state = 1; }
+  const at6 = find(g6, u6, 'direct');
+  foe.x = at6[0]; foe.y = at6[1]; foe.men.forEach((m, i) => { m.x = m.sx = at6[0] + (i % 3) * 2.5; m.y = m.sy = at6[1] + Math.floor(i / 3) * 2.5; m.cd = 1e9; });
+  u6.reg.push({ x: at6[0], y: at6[1] });
+  const w6 = [];
+  ok(g6.order(0, 'M1', { type: 'fire', x: at6[0], y: at6[1] }).ok && u6.mission.state === 'ffe', 'a registered mission on the squad');
+  run(g6, 90, () => { for (const e of g6.events) if (e.type === 'mortar' && e.side === 0) w6.push(e.what); });
+  const hits6 = foe.men.filter(m => m.state !== OK).length, done6 = said(g6, 'mortar').find(s => /complete/.test(s));
+  ok(hits6 > 0 && w6[0] === 'mission_reg' && w6.includes('hit') && said(g6, 'round').some(s => /^Mortar 1: round on .+: \d+ enemy m(a|e)n hit$/.test(s)) && done6 && /\d+ enemy m(a|e)n hit$/.test(done6), `hits are reported round by round and summed up (${hits6} hit; ${w6.join(' ')}; ${done6})`);
+  ok(g6.log.some(e => e.side === 1 && e.type === 'shelling' && /^Mortar fire falling on /.test(e.text)) && !buildSitrep(g6, 0, {}).events.some(s => /: round /.test(s)), 'the side under the fire is told; the LLM report leaves the rounds out');
   // the commander: fire and smoke orders reach the mortar, and the sitrep says what it is doing
   const g4 = fixed(11, 'attack'), ctx = { units: ['M1'], landmarks: landmarks(), contacts: [], w: 1000, h: 1000 };
   const { applyOrders } = await import('../src/ai/orders.js');

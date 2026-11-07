@@ -1,5 +1,6 @@
 // WebAudio engine: positional SFX relative to the camera, an engine loop for each live tank, an ambience bed (wind
-// and birds, and a distant battle that swells with the firing), interface sounds, synthesised stand-ins.
+// and birds, and a distant battle that swells with the firing), interface sounds, the radio net (the player's mortar
+// team speaks its reports: VOICE), synthesised stand-ins.
 // Weapons and explosions get several takes, an outdoor reverb send that grows with distance, speed-of-sound
 // delay, a sub-bass thump, falling debris and, when close, a brief "shell-shock" muffle (see PROFILE).
 // The page uses one facade, Sound: create() -> unlock() inside a gesture -> event() per sim event, frame() per frame.
@@ -30,10 +31,33 @@ const PROFILE = {
   engine_tank: { cat: 'loop', gain: 1.1 }, ambience: { cat: 'loop', gain: 1 }, battle: { cat: 'loop', gain: 2.2 }, fire: { cat: 'loop', gain: 0.7 },
   ui_select: { cat: 'ui', gain: 0.45 }, ui_order: { cat: 'ui', gain: 0.45 }, ui_deny: { cat: 'ui', gain: 0.6 }, ui_radio: { cat: 'ui', gain: 0.6 },
   ui_flag_won: { cat: 'ui', gain: 1.2 }, ui_flag_lost: { cat: 'ui', gain: 1.2 }, ui_win: { cat: 'ui', gain: 1.4 }, ui_lose: { cat: 'ui', gain: 1.4 },
+  voice: { cat: 'voice', gain: 1 },      // every spoken line (v_*): over the interface bus, not positioned
 };
 // ui(name) -> clip; 'arty' is the radio squelch and the order beep together
 const UI = { select: 'ui_select', order: 'ui_order', deny: 'ui_deny', radio: 'ui_radio', flag_won: 'ui_flag_won', flag_lost: 'ui_flag_lost', win: 'ui_win', lose: 'ui_lose' };
-const LEVEL = { gun: 0.6, explosion: 0.9, impact: 0.25, ui: 0.25, loop: 0.16 };   // peak of a synthesised stand-in, by category
+// The lines the player's mortar team speaks over the net, by what happened (mortar.js reports it as a 'mortar' event
+// whose `what` is the key less its v_). The text is what the clip says (tools/gen_sfx.mjs makes the clips from it)
+// and what the browser's own speech says while the clip is missing.
+export const VOICE = {
+  v_mission_obs: 'Fire mission. We have eyes on the target. Ranging, over.',
+  v_mission_blind: 'Fire mission. Nobody has eyes on the target. Firing blind, over.',
+  v_mission_reg: 'Fire mission, registered target. Fire for effect, over.',
+  v_mission_smoke: 'Smoke mission. Three rounds, over.',
+  v_shot: 'Shot, over.',
+  v_short: 'Splash. Short. Correcting.',
+  v_long: 'Splash. Long. Correcting.',
+  v_left: 'Splash. Left. Correcting.',
+  v_right: 'Splash. Right. Correcting.',
+  v_on_target: 'Splash. On target.',
+  v_hit: 'Splash. Hit! Enemy men down.',
+  v_unobserved: 'Splash, unobserved. Nobody saw it land.',
+  v_ffe: 'Ranged in. Fire for effect, over.',
+  v_complete: 'Rounds complete, out.',
+  v_empty_he: 'We are out of high explosive, over.',
+  v_empty_smoke: 'We are out of smoke rounds, over.',
+  v_abandon: 'Mortar team broken. Mission abandoned.',
+};
+const LEVEL = { gun: 0.6, explosion: 0.9, impact: 0.25, ui: 0.25, loop: 0.16, voice: 0.3 };   // peak of a synthesised stand-in, by category
 const SPEED_OF_SOUND = 343;
 const REF = 70;            // metres at which a sound has lost half its level
 const MAX_VOICES = 40;     // one-shots at once, all sounds together
@@ -61,6 +85,7 @@ export class Sound {
     this.listener = { x: 500, y: 500, zoom: 4, viewW: 1600, h: 60, far: 0.3 };
     this.speed = 1; this.paused = false; this.heat = 0; this.loopT = 0; this.frameT = 0; this.unlockAt = -1e9;
     this.last = {};               // rate limits: name -> context time it last sounded
+    this.netUntil = 0;            // context time until which the radio net is busy (voice())
     this.onShock = null;          // (intensity 0..1) => camera shake, set by the page
     this.ready = new Promise((res) => { this._ready = res; });   // resolves when every clip is decoded (after unlock)
     if (!this.AC) this._ready();
@@ -155,7 +180,10 @@ export class Sound {
   setVolume(v) { this.volume = clamp(+v || 0, 0, 1); this.applyVolume(); }
   get muted() { return this._muted; }
   set muted(m) { this._muted = !!m; this.applyVolume(); }
-  applyVolume() { if (this.master) this.master.gain.setTargetAtTime(this._muted ? 0 : this.volume, this.ctx.currentTime, 0.03); }
+  applyVolume() {
+    if (this.master) this.master.gain.setTargetAtTime(this._muted ? 0 : this.volume, this.ctx.currentTime, 0.03);
+    if (this._muted && typeof speechSynthesis !== 'undefined') { try { speechSynthesis.cancel(); } catch { } }      // a stand-in line being spoken stops too
+  }
 
   // ------------------------------------------------ procedural stand-ins (a clip that is missing, or not decoded yet)
   synth(id) {
@@ -351,7 +379,8 @@ export class Sound {
   }
 
   // ------------------------------------------------ the sim's events
-  // One sim event -> its sound(s), positioned at e.x, e.y. casualty and spotted make no sound (no voices in this game).
+  // One sim event -> its sound(s), positioned at e.x, e.y. casualty and spotted make no sound; the one voice in the game
+  // is the player's mortar team on the net (mortar).
   event(e, game) {
     if (!e || !this.ctx) return;
     const now = this.ctx.currentTime;
@@ -405,8 +434,29 @@ export class Sound {
       case 'artycall': if (e.side === this.player) this.battery(); break;
       case 'state': if (e.side === this.player && (e.state === 'pinned' || e.state === 'broken')) this.radio(e.state === 'broken' ? 0.85 : 1); break;
       case 'wiped': if (e.side === this.player) this.radio(0.75); break;
+      case 'mortar': if (e.side === this.player) this.voice('v_' + e.what); break;
       case 'end': this.ui(e.winner === this.player ? 'win' : 'lose'); break;
     }
+  }
+
+  // ------------------------------------------------ the radio net
+  // A line from the player's mortar team: the key goes down (a squelch), the line, the key comes up. Lines wait their
+  // turn on the net, and one that would wait more than a few seconds is dropped, stale. While a line has no clip the
+  // browser's own speech says its words: a stand-in, as the synthesised clips are. Not positioned, not paused.
+  voice(id) {
+    const c = this.ctx, text = VOICE[id];
+    if (!c || this._muted || !text || c.state !== 'running') return;
+    const now = c.currentTime, s = this.snd[id], b = s && s.bufs.length ? this.take(id) : null;
+    const at = Math.max(now + 0.08, this.netUntil);
+    if (at - now > 4) return;
+    const len = b ? b.duration : 0.25 + text.length * 0.065;
+    this.blip('ui_radio', 0.7, 1.25, at - now);                                 // key down
+    if (b) { const src = c.createBufferSource(), g = c.createGain(); src.buffer = b; g.gain.value = PROFILE.voice.gain; src.connect(g).connect(this.uiBus); src.start(at + 0.2); }
+    else if (typeof speechSynthesis !== 'undefined') {
+      setTimeout(() => { if (this._muted) return; const u = new SpeechSynthesisUtterance(text); u.volume = this.volume; u.rate = 1.05; u.pitch = 0.85; try { speechSynthesis.speak(u); } catch { } }, Math.max(0, (at + 0.2 - c.currentTime) * 1000));
+    }
+    this.blip('ui_radio', 0.5, 1.4, at - now + 0.2 + len + 0.08);              // key up
+    this.netUntil = at + 0.2 + len + 0.6;
   }
 
   // ------------------------------------------------ loops

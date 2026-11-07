@@ -309,6 +309,13 @@ fall.
 
 Shells whistle on the way down, and men in the open near where one will land go flat before it does.
 
+**The mortar team reports.** When a mission is called the feed says what it is on, how many rounds, whether anyone
+sees the target and when the first round lands, and the team's card counts the rounds ("ranging 2/6 ±21 m → Church").
+Each ranging round is reported as it lands: how far off and which way, on target, or that nobody saw it fall; so is
+being ranged in, every round seen to hit, and the end of the mission with its score. Enemy mortar fire is reported
+once a mission as it falls near your men. The team also speaks each report over the radio (its short, long, left and
+right are along the line from the tube to the target); the words are `VOICE` in `src/audio/audio.js`.
+
 ## The men
 
 ![A unit's roster: each man's rank, name, job and state](docs/screenshots/roster.jpg)
@@ -398,7 +405,7 @@ key). Without the server, or with the Recruit commander, the game plays against 
 | `server/commander.js` | `POST /commander` (the enemy commander) and `POST /names` (the men's names): the Claude calls, shared by `serve.mjs` and the optional Worker |
 | `src/gpu` | WebGPU renderer (terrain pass, sprite atlas, effects) behind `gfx.js` |
 | `src/ui`, `src/main.js` | input, HUD, the unit roster, the minimap, overlay, lobby, debrief, the frame loop |
-| `src/audio` | WebAudio engine |
+| `src/audio` | WebAudio engine and the radio net |
 | `tools` | tests and the asset generators |
 | `dev` | renderer and audio harness pages, and `shot.mjs` (headless Chrome screenshots) |
 | `docs/screenshots` | the pictures on this page |
@@ -431,11 +438,11 @@ python3 tools/gen_textures.py       # terrain and roof materials (Gemini)
 python3 tools/render_sprites.py     # sprite atlas (procedural)
 python3 tools/repaint_sprites.py    # painted detail on tanks, trees, soldiers (Gemini)
 python3 tools/gen_title.py          # title art (Gemini)
-node tools/gen_sfx.mjs              # sound effects (ElevenLabs)
+node tools/gen_sfx.mjs              # sound effects and the mortar team's radio lines (ElevenLabs)
 ```
 
-Credits and licences: `assets/CREDITS.md`, `assets/sfx/CREDITS.md`. The sound effects were made on the ElevenLabs
-free tier, which requires attribution and allows non-commercial use only.
+Credits and licences: `assets/CREDITS.md`, `assets/sfx/CREDITS.md`. The sound effects and the spoken radio lines were made on
+the ElevenLabs free tier, which requires attribution and allows non-commercial use only.
 
 ## Deploy (optional)
 

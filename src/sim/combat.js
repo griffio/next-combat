@@ -2,7 +2,7 @@
 // what blasts do to buildings, hedges, trees and the tank. Hit maths is Tarawa's (range falloff x shooter x exposure).
 import { clamp, dist, normAngle } from '../util.js';
 import { F } from '../world/terrain.js';
-import { mortarMission, watch } from './mortar.js';
+import { mortarMission, watch, PLUME } from './mortar.js';
 import { W, RULES, UNITS, TANK, STANCE_H, STANCE_EYE, STANCE_EXPOSE, STANCE_AIM, STAND, CROUCH, PRONE, OK, DOWN, DEAD } from './data.js';
 
 const S = RULES.supp, B = RULES.building, G = RULES.grenade;
@@ -411,7 +411,7 @@ export function stepArtillery(g, dt) {
       // a ranging shell that one of ours saw fall is corrected onto the target; once the error is small the rest
       // follow together and the spot is registered. After a few ranging shells the rest go down as they are.
       ms.ranging++; ms.next = g.t + A.adjust;
-      if (watch(g, ms.side, sh.x, sh.y) !== 'blind') {
+      if (watch(g, ms.side, sh.x, sh.y, null, PLUME) !== 'blind') {      // (its plume: seen over a hedge, not past a house or a crest)
         const c = A.correct * g.rng.range(0.8, 1.2);
         ms.bx *= c; ms.by *= c; ms.sigma *= A.correct;
         if (ms.sigma <= A.ranged) {

@@ -1,10 +1,11 @@
 {
- "_note": "Written by tools/gen_sfx.mjs. sounds.<id>.takes are files in this folder (src: elevenlabs = generated, cc0:<name> = CC0 recording carried over from Tarawa); the engine never plays the same take twice running and synthesises a stand-in for a sound with no file. cat names the level the clip was mastered to (levels: peak-RMS over the loudest 50 ms, dBFS; loops: mean RMS). Loops are WAV and wrap seamlessly.",
+ "_note": "Written by tools/gen_sfx.mjs. sounds.<id>.takes are files in this folder (src: elevenlabs = generated, cc0:<name> = CC0 recording carried over from Tarawa); the engine never plays the same take twice running and synthesises a stand-in for a sound with no file. cat names the level the clip was mastered to (levels: peak-RMS over the loudest 50 ms, dBFS; loops: mean RMS). Loops are WAV and wrap seamlessly. The voice sounds (v_*) are the mortar team's radio lines, spoken, through a radio band.",
  "levels": {
   "gun": -14,
   "explosion": -8,
   "impact": -22,
   "ui": -20,
+  "voice": -17,
   "loop": -24
  },
  "sounds": {
@@ -345,6 +346,215 @@
      "src": "elevenlabs"
     }
    ]
+  },
+  "v_mission_obs": {
+   "cat": "voice",
+   "takes": [
+    {
+     "file": "v_mission_obs_a.mp3",
+     "dur": 3.98,
+     "src": "elevenlabs"
+    }
+   ]
+  },
+  "v_mission_blind": {
+   "cat": "voice",
+   "takes": [
+    {
+     "file": "v_mission_blind_a.mp3",
+     "dur": 4.74,
+     "src": "elevenlabs"
+    }
+   ]
+  },
+  "v_mission_reg": {
+   "cat": "voice",
+   "takes": [
+    {
+     "file": "v_mission_reg_a.mp3",
+     "dur": 3.96,
+     "src": "elevenlabs"
+    }
+   ]
+  },
+  "v_mission_smoke": {
+   "cat": "voice",
+   "takes": [
+    {
+     "file": "v_mission_smoke_a.mp3",
+     "dur": 2.56,
+     "src": "elevenlabs"
+    }
+   ]
+  },
+  "v_shot": {
+   "cat": "voice",
+   "takes": [
+    {
+     "file": "v_shot_a.mp3",
+     "dur": 0.95,
+     "src": "elevenlabs"
+    },
+    {
+     "file": "v_shot_b.mp3",
+     "dur": 0.99,
+     "src": "elevenlabs"
+    }
+   ]
+  },
+  "v_short": {
+   "cat": "voice",
+   "takes": [
+    {
+     "file": "v_short_a.mp3",
+     "dur": 2.25,
+     "src": "elevenlabs"
+    },
+    {
+     "file": "v_short_b.mp3",
+     "dur": 2,
+     "src": "elevenlabs"
+    }
+   ]
+  },
+  "v_long": {
+   "cat": "voice",
+   "takes": [
+    {
+     "file": "v_long_a.mp3",
+     "dur": 1.94,
+     "src": "elevenlabs"
+    },
+    {
+     "file": "v_long_b.mp3",
+     "dur": 2.31,
+     "src": "elevenlabs"
+    }
+   ]
+  },
+  "v_left": {
+   "cat": "voice",
+   "takes": [
+    {
+     "file": "v_left_a.mp3",
+     "dur": 2.09,
+     "src": "elevenlabs"
+    },
+    {
+     "file": "v_left_b.mp3",
+     "dur": 1.83,
+     "src": "elevenlabs"
+    }
+   ]
+  },
+  "v_right": {
+   "cat": "voice",
+   "takes": [
+    {
+     "file": "v_right_a.mp3",
+     "dur": 1.87,
+     "src": "elevenlabs"
+    },
+    {
+     "file": "v_right_b.mp3",
+     "dur": 1.95,
+     "src": "elevenlabs"
+    }
+   ]
+  },
+  "v_on_target": {
+   "cat": "voice",
+   "takes": [
+    {
+     "file": "v_on_target_a.mp3",
+     "dur": 1.49,
+     "src": "elevenlabs"
+    },
+    {
+     "file": "v_on_target_b.mp3",
+     "dur": 1.48,
+     "src": "elevenlabs"
+    }
+   ]
+  },
+  "v_hit": {
+   "cat": "voice",
+   "takes": [
+    {
+     "file": "v_hit_a.mp3",
+     "dur": 2.28,
+     "src": "elevenlabs"
+    },
+    {
+     "file": "v_hit_b.mp3",
+     "dur": 2.51,
+     "src": "elevenlabs"
+    }
+   ]
+  },
+  "v_unobserved": {
+   "cat": "voice",
+   "takes": [
+    {
+     "file": "v_unobserved_a.mp3",
+     "dur": 3.13,
+     "src": "elevenlabs"
+    }
+   ]
+  },
+  "v_ffe": {
+   "cat": "voice",
+   "takes": [
+    {
+     "file": "v_ffe_a.mp3",
+     "dur": 2.76,
+     "src": "elevenlabs"
+    }
+   ]
+  },
+  "v_complete": {
+   "cat": "voice",
+   "takes": [
+    {
+     "file": "v_complete_a.mp3",
+     "dur": 1.2,
+     "src": "elevenlabs"
+    }
+   ]
+  },
+  "v_empty_he": {
+   "cat": "voice",
+   "takes": [
+    {
+     "file": "v_empty_he_a.mp3",
+     "dur": 2.16,
+     "src": "elevenlabs"
+    }
+   ]
+  },
+  "v_empty_smoke": {
+   "cat": "voice",
+   "takes": [
+    {
+     "file": "v_empty_smoke_a.mp3",
+     "dur": 2,
+     "src": "elevenlabs"
+    }
+   ]
+  },
+  "v_abandon": {
+   "cat": "voice",
+   "takes": [
+    {
+     "file": "v_abandon_a.mp3",
+     "dur": 2.41,
+     "src": "elevenlabs"
+    }
+   ]
   }
+ },
+ "speech": {
+  "voice": "Daniel - Steady Broadcaster",
+  "model": "eleven_multilingual_v2"
  }
 }

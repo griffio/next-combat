@@ -43,11 +43,12 @@
     <fieldset><legend>events (at the red point)</legend><div id="events"></div></fieldset>
     <fieldset><legend>scenes</legend><div id="scenes"></div></fieldset>
     <fieldset><legend>ui(name)</legend><div id="ui"></div></fieldset>
+    <fieldset><legend>voice(id): the mortar team on the net</legend><div id="voice"></div></fieldset>
     <fieldset><legend>each clip, flat (no distance, no layers)</legend><div id="clips"></div></fieldset>
   </div>
 </div>
 <script type="module">
-import { Sound } from '../src/audio/audio.js';
+import { Sound, VOICE } from '../src/audio/audio.js';
 const $ = (id) => document.getElementById(id);
 const errors = [];
 const fail = (e) => { errors.push(String(e && e.stack || e)); $('errors').textContent = errors.join('\n'); };
@@ -102,6 +103,7 @@ const SCENES = {
 const buttons = (host, map) => { for (const k in map) { const b = document.createElement('button'); b.textContent = k; b.onclick = () => { sound.unlock(); try { map[k](); } catch (e) { fail(e); } }; $(host).appendChild(b); } };
 buttons('events', EVENTS); buttons('scenes', SCENES);
 buttons('ui', Object.fromEntries(['select', 'order', 'deny', 'arty', 'flag_won', 'flag_lost', 'win', 'lose', 'radio'].map(n => [n, () => sound.ui(n)])));
+buttons('voice', Object.fromEntries(Object.keys(VOICE).map(id => [id.slice(2), () => sound.voice(id)])));
 // one take of a clip straight to the output chain, at the level it was mastered to
 const flat = (id) => { const c = sound.ctx; if (!c) return; const s = c.createBufferSource(); s.buffer = sound.take(id); s.connect(sound.uiBus); s.start(); };
 buttons('clips', Object.fromEntries(Object.keys(sound.snd).map(id => [id + ' x' + sound.files.filter(f => f.id === id).length, () => flat(id)])));
@@ -180,6 +182,7 @@ if (location.search.includes('sweep')) {
   for (const k in EVENTS) { try { EVENTS[k](); n++; } catch (e) { fail(k + ': ' + e); } }
   for (const k in SCENES) { try { SCENES[k](); n++; } catch (e) { fail(k + ': ' + e); } }
   for (const k of ['select', 'order', 'deny', 'arty', 'flag_won', 'flag_lost', 'win', 'lose', 'radio']) { try { sound.ui(k); n++; } catch (e) { fail(k + ': ' + e); } }
+  for (const k of Object.keys(VOICE)) { try { sound.voice(k); n++; } catch (e) { fail(k + ': ' + e); } }      // (the net takes the first and drops the rest as stale)
   await new Promise(r => setTimeout(r, 1500));
   $('status').textContent += `; sweep: ${n} calls, ${errors.length} error(s), context ${sound.ctx.state}, voices ${sound.voices}, heat ${sound.heat.toFixed(2)}, loops ${Object.keys(sound.loops).join(' ')}`;
 }

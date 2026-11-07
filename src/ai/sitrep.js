@@ -134,7 +134,9 @@ export function buildSitrep(g, side, memory = {}) {
   };
   const contacts = g.contacts(side).map(c => ({ id: c.id, kind: c.kind, ...(c.kind === 'tank' ? {} : { men: c.men }), at: [Math.round(c.x), Math.round(c.y)], near: near(g, c.x, c.y), age: c.age,
     ...(c.moving ? { moving: true } : {}), ...(c.firing ? { firing: true } : {}), ...(c.inBuilding ? { inBuilding: true } : {}), ...(!c.moving && c.still >= STILL ? { still: c.still } : {}), ...versus(c) }));
-  const events = g.log.filter(e => e.side < 0 || e.side === side).slice(-10).map(e => `${Math.round(e.t)}s ${e.text}`);
+  // the last ten things that happened to this side; the mortar's word on each round (type round) is left out, the
+  // mission block above saying how it is doing
+  const events = g.log.filter(e => (e.side < 0 || e.side === side) && e.type !== 'round').slice(-10).map(e => `${Math.round(e.t)}s ${e.text}`);
   const men = g.men.filter(m => m.side === side && m.state === OK).length, held = g.held(side);
   const plans = (memory.plans || []).slice(-3).map((p, i, a) => {
     const nx = a[i + 1] || { t, men, flags: held };
