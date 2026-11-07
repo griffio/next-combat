@@ -82,7 +82,7 @@ const EVENTS = {
   'collapse': () => ev({ type: 'collapse', w: 14, h: 10 }), 'bdamage': () => ev({ type: 'bdamage' }),
   'penetration': () => ev({ type: 'penetration', side: 1 }), 'ricochet': () => ev({ type: 'ricochet', side: 1 }),
   'tankdead (+fire)': () => { ev({ type: 'tankdead', side: 1 }); game.fires.push({ x: at.x, y: at.y, r: 3, until: 1e9 }); },
-  'fires out': () => { game.fires.length = 0; }, 'crush': () => ev({ type: 'crush' }),
+  'fires out': () => { game.fires.length = 0; }, 'crush': () => ev({ type: 'crush' }), 'tank spotted': () => ev({ type: 'spotted', side: 0, kind: 'tank' }),
   'flag won': () => ev({ type: 'flag', side: 0, id: 0 }), 'flag lost': () => ev({ type: 'flag', side: 1, id: 0 }),
   'state pinned': () => ev({ type: 'state', side: 0, id: 'R1', state: 'pinned', was: 'shaken' }), 'state broken': () => ev({ type: 'state', side: 0, id: 'R1', state: 'broken', was: 'pinned' }),
   'wiped': () => ev({ type: 'wiped', side: 0, id: 'R1' }), 'artycall': () => ev({ type: 'artycall', side: 0 }),

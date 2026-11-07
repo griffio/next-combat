@@ -347,6 +347,16 @@
     }
    ]
   },
+  "v_tank_spotted": {
+   "cat": "voice",
+   "takes": [
+    {
+     "file": "v_tank_spotted_a.mp3",
+     "dur": 1.12,
+     "src": "elevenlabs"
+    }
+   ]
+  },
   "v_mission_obs": {
    "cat": "voice",
    "takes": [

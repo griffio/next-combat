@@ -50,10 +50,11 @@ Written by `tools/gen_sfx.mjs` with `manifest.json`; run the tool again rather t
 
 ## Spoken with ElevenLabs
 
-24 radio lines (the mortar team's reports) were made with the **ElevenLabs** Text to Speech API on the same free-tier account, under the same terms, in its stock voice "Daniel - Steady Broadcaster" (model eleven_multilingual_v2). The words are `VOICE` in `src/audio/audio.js`.
+25 radio lines (the mortar team's reports) were made with the **ElevenLabs** Text to Speech API on the same free-tier account, under the same terms, in its stock voice "Daniel - Steady Broadcaster" (model eleven_multilingual_v2). The words are `VOICE` in `src/audio/audio.js`.
 
 | file | line | seconds |
 |---|---|---|
+| v_tank_spotted_a.mp3 | Enemy tank spotted! | 1.12 |
 | v_mission_obs_a.mp3 | Fire mission. We have eyes on the target. Ranging, over. | 3.98 |
 | v_mission_blind_a.mp3 | Fire mission. Nobody has eyes on the target. Firing blind, over. | 4.74 |
 | v_mission_reg_a.mp3 | Fire mission, registered target. Fire for effect, over. | 3.96 |

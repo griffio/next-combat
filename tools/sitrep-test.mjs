@@ -57,6 +57,7 @@ const ok = (cond, what) => { if (!cond) { failed++; console.log('FAIL', what); }
   console.log(`largest sitrep ${maxLen} chars (about ${tokens} tokens); briefing ${briefing('attack').length} chars`);
   ok(tokens < 2500, `sitrep too large: about ${tokens} tokens`);
   ok(['rifle', 'lmg', 'sniper'].every(k => fired.has(W[k].name)), `the standard forces fire rifles, machine guns and sniper rifles (${[...fired].join(', ')})`);
+  ok([0, 1].every(side => g.log.some(e => e.side === side && e.type === 'spotted' && /^Enemy tank spotted at /.test(e.text))), 'each side calls the enemy tank when it is sighted');
 }
 
 // 3

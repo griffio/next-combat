@@ -147,6 +147,7 @@ leaves a marker where it was last seen for a minute (hollow on the minimap).
   only 1.15), standing (a kneeling man is seen 0.7 as easily, a prone one 0.45). A still, silent man is hard to pick
   out beyond 60 m. Within 25 m he is seen, unless smoke lies between.
 - **In a building** a garrison is very hard to see (about an eighth) until it fires.
+- **An enemy tank** coming into sight, or back into sight after 20 s, is called in the feed and over the radio.
 - **Observers differ:** snipers see half as well again as riflemen, commandos a fifth better, the tank about half as
   well and only to 600 m. A pinned man sees little; a broken team reports nothing.
 - **Sight aids:** selecting one unit shades the ground it cannot see; the Sight ruler (L) checks any line; Relief (C)

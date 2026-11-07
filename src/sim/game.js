@@ -526,7 +526,10 @@ export class Game {
           u.visT = vt; seen = vt > t;      // the team is in sight for as long as any of its men is
         }
         if (seen) {
-          if (!u.lastSeen || t - u.lastSeen.t > 20) this.ev({ type: 'spotted', side: 1 - side, x: u.x, y: u.y, kind: u.kind });
+          if (!u.lastSeen || t - u.lastSeen.t > 20) {      // first seen, or seen again after a while out of sight
+            this.ev({ type: 'spotted', side: 1 - side, x: u.x, y: u.y, kind: u.kind });
+            if (u.kind === 'tank') this.say(1 - side, 'spotted', `Enemy tank spotted at ${this.nearestLandmark(u.x, u.y).name}`, u.x, u.y);      // the one sighting called on the net
+          }
           if (!u.stood || dist(u.stood.x, u.stood.y, u.x, u.y) > STOOD) u.stood = { x: u.x, y: u.y, t };      // where, and since when, the enemy has seen it standing where it stands
           u.lastSeen = { x: u.x, y: u.y, t, men: u.kind === 'tank' ? 0 : u.men.filter(m => m.state === OK && m.visT > t).length };
         }

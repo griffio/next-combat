@@ -35,10 +35,11 @@ const PROFILE = {
 };
 // ui(name) -> clip; 'arty' is the radio squelch and the order beep together
 const UI = { select: 'ui_select', order: 'ui_order', deny: 'ui_deny', radio: 'ui_radio', flag_won: 'ui_flag_won', flag_lost: 'ui_flag_lost', win: 'ui_win', lose: 'ui_lose' };
-// The lines the player's mortar team speaks over the net, by what happened (mortar.js reports it as a 'mortar' event
-// whose `what` is the key less its v_). The text is what the clip says (tools/gen_sfx.mjs makes the clips from it)
-// and what the browser's own speech says while the clip is missing.
+// The lines spoken over the player's net: the mortar team's reports (mortar.js reports each as a 'mortar' event whose
+// `what` is the key less its v_) and the sighting of the enemy tank (game.js's 'spotted'). The text is what the clip
+// says (tools/gen_sfx.mjs makes the clips from it) and what the browser's own speech says while the clip is missing.
 export const VOICE = {
+  v_tank_spotted: 'Enemy tank spotted!',
   v_mission_obs: 'Fire mission. We have eyes on the target. Ranging, over.',
   v_mission_blind: 'Fire mission. Nobody has eyes on the target. Firing blind, over.',
   v_mission_reg: 'Fire mission, registered target. Fire for effect, over.',
@@ -379,8 +380,8 @@ export class Sound {
   }
 
   // ------------------------------------------------ the sim's events
-  // One sim event -> its sound(s), positioned at e.x, e.y. casualty and spotted make no sound; the one voice in the game
-  // is the player's mortar team on the net (mortar).
+  // One sim event -> its sound(s), positioned at e.x, e.y. casualty makes no sound; the voices in the game are the
+  // player's net: the mortar team's reports (mortar) and the enemy tank sighted (spotted).
   event(e, game) {
     if (!e || !this.ctx) return;
     const now = this.ctx.currentTime;
@@ -434,6 +435,7 @@ export class Sound {
       case 'artycall': if (e.side === this.player) this.battery(); break;
       case 'state': if (e.side === this.player && (e.state === 'pinned' || e.state === 'broken')) this.radio(e.state === 'broken' ? 0.85 : 1); break;
       case 'wiped': if (e.side === this.player) this.radio(0.75); break;
+      case 'spotted': if (e.side === this.player && e.kind === 'tank') this.voice('v_tank_spotted', 45); break;      // (not again within 45 s: a tank in and out of sight)
       case 'mortar': if (e.side === this.player) this.voice('v_' + e.what); break;
       case 'end': this.ui(e.winner === this.player ? 'win' : 'lose'); break;
     }
@@ -441,14 +443,16 @@ export class Sound {
 
   // ------------------------------------------------ the radio net
   // A line from the player's mortar team: the key goes down (a squelch), the line, the key comes up. Lines wait their
-  // turn on the net, and one that would wait more than a few seconds is dropped, stale. While a line has no clip the
-  // browser's own speech says its words: a stand-in, as the synthesised clips are. Not positioned, not paused.
-  voice(id) {
+  // turn on the net, and one that would wait more than a few seconds is dropped, stale; gap: seconds within which the
+  // same line is not said again. While a line has no clip the browser's own speech says its words: a stand-in, as the
+  // synthesised clips are. Not positioned, not paused.
+  voice(id, gap = 0) {
     const c = this.ctx, text = VOICE[id];
     if (!c || this._muted || !text || c.state !== 'running') return;
     const now = c.currentTime, s = this.snd[id], b = s && s.bufs.length ? this.take(id) : null;
     const at = Math.max(now + 0.08, this.netUntil);
-    if (at - now > 4) return;
+    if (at - now > 4 || (gap && now - (this.last[id] ?? -99) < gap)) return;
+    this.last[id] = now;
     const len = b ? b.duration : 0.25 + text.length * 0.065;
     this.blip('ui_radio', 0.7, 1.25, at - now);                                 // key down
     if (b) { const src = c.createBufferSource(), g = c.createGain(); src.buffer = b; g.gain.value = PROFILE.voice.gain; src.connect(g).connect(this.uiBus); src.start(at + 0.2); }
