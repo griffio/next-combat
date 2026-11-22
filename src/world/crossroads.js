@@ -46,7 +46,7 @@ const WALLS = [
   [[204, 386], [300, 386], [300, 424]], [[300, 438], [300, 462], [258, 462]], [[242, 462], [204, 462], [204, 386]],   // farmyard, gates east and south
   [[528, 428], [570, 428], [570, 464]],                                                                               // churchyard, north and east sides
 ];
-const HEDGES = [
+const HEDGE_LINES = [
   [[300, 640], [470, 640]], [[530, 640], [700, 640]], [[320, 740], [480, 740]], [[560, 740], [780, 740]],
   [[380, 560], [380, 740]], [[560, 620], [560, 820]], [[700, 540], [700, 740]],
   [[820, 440], [820, 700]], [[640, 560], [900, 560]], [[700, 700], [900, 700]],
@@ -55,6 +55,18 @@ const HEDGES = [
   // garden hedges behind the village houses
   [[404, 438], [456, 438]], [[580, 444], [636, 446]], [[452, 524], [452, 598]], [[550, 528], [550, 604]], [[558, 526], [614, 528]],
 ];
+// Wide field entrances make deliberate crossings: a fast gap, or a slower climb over cover.
+const crossings = [];
+const HEDGES = HEDGE_LINES.flatMap(pts => {
+  if (pts.length !== 2) return [pts];
+  const [a, b] = pts, length = Math.hypot(b[0] - a[0], b[1] - a[1]);
+  if (length < 100) return [pts];
+  const dx = (b[0] - a[0]) / length, dy = (b[1] - a[1]) / length;
+  const x = (a[0] + b[0]) / 2, y = (a[1] + b[1]) / 2;
+  crossings.push({ x, y });
+  // StampLine's radius extends each end by 1.1 m, leaving a 12 m clear entrance.
+  return [[a, [x - dx * 7.2, y - dy * 7.2]], [[x + dx * 7.2, y + dy * 7.2], b]];
+});
 // garden and roadside trees in the village and the farmyard: [x, y, crown radius]
 const GARDEN_TREES = [[428, 446, 3.6], [462, 436, 3.2], [396, 472, 4.2], [576, 438, 3.4], [612, 446, 3.8], [642, 472, 4.4], [458, 520, 3.4], [444, 562, 3.8],
   [462, 602, 3.2], [546, 566, 3.6], [584, 540, 3.2], [544, 618, 4.0], [486, 398, 3.6], [516, 428, 3.0], [222, 420, 3.8], [288, 450, 3.4], [262, 394, 3.0]];
@@ -179,6 +191,12 @@ function buildCrossroads(seed) {
       }
     }
   }
+  // A gate must also cut an intersecting hedge and clear trees from the entrance.
+  for (const c of crossings) T.stampCircle(c.x, c.y, 6, k => {
+    if (T.flags[k] & F.HEDGE) { T.flags[k] &= ~F.HEDGE; T.obj[k] = 0; }
+    T.veg[k] = 0;
+    T.splat[k * 4 + 2] = 150;
+  });
   for (const w of WALLS) line(w, (k) => { T.obj[k] = 1.15; T.flags[k] |= F.WALL; T.veg[k] = 0; });
 
   // roads: cut through whatever they cross; cobbled inside the village, a dirt track outside it
@@ -222,12 +240,12 @@ function buildCrossroads(seed) {
     for (let ly = -iny + 2.6; ly <= iny - 2.59; ly += 2.6) { put(-inx, ly, -1, 0); put(inx, ly, 1, 0); }
     return { id, x, y, w, h, rot, height, kind, name: name || null, hp, hp0: hp, state: 0, slots, r: Math.hypot(w, h) / 2 };
   });
-  for (let i = trees.length - 1; i >= 0; i--) { const t = trees[i]; if (clearTrees(t.x, t.y) || T.bldAt(t.x, t.y) >= 0 || buildings.some(b => Math.hypot(b.x - t.x, b.y - t.y) < b.r + t.r * 0.6)) trees.splice(i, 1); }
+  for (let i = trees.length - 1; i >= 0; i--) { const t = trees[i]; if (crossings.some(c => Math.hypot(t.x - c.x, t.y - c.y) < 6 + t.r) || clearTrees(t.x, t.y) || T.bldAt(t.x, t.y) >= 0 || buildings.some(b => Math.hypot(b.x - t.x, b.y - t.y) < b.r + t.r * 0.6)) trees.splice(i, 1); }
 
   T.dirty = null; T.navRect = null;
   return {
     name: 'Crossroads', seed, w: MAP_W, h: MAP_H, terrain: T, buildings, trees, decals: [],
-    roads: ROADS, hedges: HEDGES, walls: WALLS, landmarks: LANDMARKS.map(l => ({ ...l })), flags: FLAGS.map(f => ({ ...f })), spawns: SPAWNS, zones: ZONES,
+    roads: ROADS, crossings, hedges: HEDGES, walls: WALLS, landmarks: LANDMARKS.map(l => ({ ...l })), flags: FLAGS.map(f => ({ ...f })), spawns: SPAWNS, zones: ZONES,
   };
 }
 

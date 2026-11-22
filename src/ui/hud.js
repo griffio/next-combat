@@ -22,6 +22,8 @@ export class Hud {
     for (const b of $('forms').querySelectorAll('button')) b.onclick = () => app.setForm(b.dataset.form);
     document.addEventListener('pointerdown', (e) => { if (this.rosterPinned && !(e.target.closest && e.target.closest('.card'))) this.hideRoster(); }, true);      // a tap elsewhere puts a tapped-up roster away
     $('cards').addEventListener('scroll', () => { if (this.rosterUid != null) this.drawRoster(); }, { passive: true });
+    $('btn-tactics').onclick = () => app.toggle('tactics');
+    $('btn-advanced').onclick = () => { app.advanced = !app.advanced; this.update(); };
     $('btn-contours').onclick = () => app.toggle('contours');
     $('btn-los').onclick = () => app.toggle('losTool');
     $('btn-map').onclick = () => app.toggle('mapOn');
@@ -128,6 +130,13 @@ export class Hud {
 
   update() {
     const app = this.app, g = app.game; if (!g) return;
+    $('hud').classList.toggle('simple-orders', !app.advanced);
+    $('btn-advanced').textContent = app.advanced ? 'Fewer orders' : 'More orders';
+    $('btn-advanced').setAttribute('aria-expanded', String(app.advanced));
+    $('btn-tactics').classList.toggle('on', app.tactics);
+    $('btn-tactics').setAttribute('aria-pressed', String(app.tactics));
+    $('terrain-key').classList.toggle('hidden', !app.tactics);
+    $('field-guide').classList.toggle('hidden', app.deploying);
     const left = RULES.matchTime - g.t;
     $('clock').textContent = mmss(left); $('clock').classList.toggle('low', left < 180);
     for (const f of g.flags) { const el = $('flags').querySelector(`[data-f="${f.id}"]`); el.className = 'flag s' + f.owner; el.firstElementChild.style.width = (f.capBy >= 0 ? f.prog * 100 : 0) + '%'; el.firstElementChild.style.background = f.capBy === 0 ? 'var(--blue)' : 'var(--red)'; }

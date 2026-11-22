@@ -27,6 +27,22 @@ on its way (±55 m, 25 s); Blue's tank is burning at Mid Hedge.*
 
 Every number below is in one table in the code, `src/sim/data.js`.
 
+## Tactical polish
+
+The order bar starts with Move, Rush, Defend, Fire, Smoke and Hold. **More orders** reveals Sneak,
+Ambush and formations; every keyboard shortcut still works. Recruit is the default opponent.
+
+**Terrain (T)** highlights surviving hedges in green, walls in ivory, and field entrances in gold.
+Long hedgerows now have clear 12 m entrances, including at intersecting hedges: use them for a fast
+crossing, or climb elsewhere to avoid a predictable approach. Trees are cleared from the entrances.
+Move previews label the destination as building cover, nearby cover, concealment only, or open ground.
+These describe local terrain; firing direction, stance and line of sight still determine protection.
+
+Try a simple attack: establish a firing line at Mid Hedge, use the gully to move a second team up,
+then smoke the final crossing into the village. Hill 112 supports the Farm approach; the Knoll supports
+the Church and the eastern fields. Pin the defenders before exposing the assault team. Pause with Space
+to coordinate orders, and use 2× speed during quiet approaches.
+
 ## The battle
 
 - **The map** is "Crossroads", 1000 × 1000 m: a village round a crossroads with its church, a walled farm to the

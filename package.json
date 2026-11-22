@@ -6,7 +6,7 @@
   "scripts": {
     "start": "node serve.mjs",
     "https": "node serve.mjs --https",
-    "test": "node tools/sim-test.mjs --seeds 30 && node tools/sitrep-test.mjs"
+    "test": "node tools/sim-test.mjs --seeds 30 && node tools/sitrep-test.mjs && node tools/terrain-test.mjs"
   },
   "dependencies": {
     "@anthropic-ai/sdk": "^1.6.0"

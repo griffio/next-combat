@@ -28,7 +28,7 @@ const garble = (s) => s.split(' ').map(w => Math.random() < 0.3 ? '▒'.repeat(M
 class App {
   constructor() {
     this.side = 0; this.cam = { x: 500, y: 520, zoom: 2.4 }; this.selected = new Set();
-    this.speed = +Q.get('speed') || 1; this.paused = false; this.armed = null; this.contours = false; this.losTool = false; this.muted = false;
+    this.speed = +Q.get('speed') || 1; this.paused = false; this.armed = null; this.contours = false; this.tactics = true; this.advanced = false; this.losTool = false; this.muted = false;
     this.deploying = false; this.dragUnit = null; this.startOpts = null;
     this.reveal = Q.has('reveal'); this.k = 1; this.time = 0; this.acc = 0; this.last = 0; this.keys = new Set(); this.cursor = null; this.fly = null;
     this.game = null; this.gfx = null; this.sound = null; this.remote = null; this.scripted = [null, null]; this.tier = 'recruit';
@@ -278,7 +278,7 @@ class App {
     if (this.armed) return this.issue(this.armed, wx, wy, foe);
     const smoke = this.smokers().length ? ['smoke'] : [];
     this.radialAt = foe ? null : [wx, wy]; this.radialKind = null;      // the order menu's place, for the preview
-    this.hud.openRadial(sx, sy, foe ? ['fire', 'move', ...smoke] : ['move', 'sneak', 'rush', 'defend', 'ambush', 'fire', ...smoke], (k) => this.issue(k, wx, wy, foe));
+    this.hud.openRadial(sx, sy, foe ? ['fire', 'move', ...smoke] : (this.advanced ? ['move', 'sneak', 'rush', 'defend', 'ambush', 'fire', ...smoke] : ['move', 'defend', 'fire', 'rush', ...smoke]), (k) => this.issue(k, wx, wy, foe));
   }
   context(sx, sy) {      // right-click: the obvious order, at once
     if (this.screen !== 'battle' || !this.selected.size || this.game.over) return;
@@ -367,6 +367,7 @@ class App {
       else if (ORDER_KEYS[e.code] && !e.repeat && (this.selected.size || e.code === 'KeyG')) this.arm(ORDER_KEYS[e.code]);
       else if (FORM_KEYS[e.code] && !e.repeat && this.selected.size) this.setForm(FORM_KEYS[e.code]);
       else if (e.code === 'KeyZ') this.toggle('mapOn');
+      else if (e.code === 'KeyT') this.toggle('tactics');
       else if (e.code === 'KeyC') this.toggle('contours'); else if (e.code === 'KeyL') this.toggle('losTool');
       else if (e.code === 'Escape') { if (this.hud.radialOpen) this.hud.closeRadial(); else if (this.armed) { this.armed = null; this.hud.hint(''); } else this.selected.clear(); this.hud.update(); }
       else if (e.code === 'Tab') {

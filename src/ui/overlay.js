@@ -1,5 +1,7 @@
 // The tactical markings drawn over the world on a 2D canvas: flags and their capture rings, unit labels and far-zoom
 // counters, selection, order paths, last-known enemy markers, artillery reticles, the sight ruler, landmark names.
+import { groundInfo } from './terrain-info.js';
+import { F } from '../world/terrain.js';
 import { RULES, UNITS, OK, W } from '../sim/data.js';
 import { sightLine } from './viewshed.js';
 import { artilleryAim } from '../sim/combat.js';
@@ -22,6 +24,8 @@ export class Overlay {
     ctx.lineCap = 'round'; ctx.lineJoin = 'round'; ctx.textAlign = 'center'; ctx.textBaseline = 'middle';
     const far = z < 3.2, t = g.t;
     const ux = (u) => u.px + (u.x - u.px) * k, uy = (u) => u.py + (u.y - u.py) * k;
+
+    if (app.screen === 'battle' && app.tactics) this.drawTerrain(app, X, Y, z);
 
     // landmark names, while the view is wide enough for them to help
     if (z < 9) {
@@ -138,6 +142,33 @@ export class Overlay {
     }
   }
 
+  // Read the live terrain, so blasted gaps and flattened walls lose their highlight.
+  drawTerrain(app, X, Y, z) {
+    const ctx = this.ctx, { map, T } = app.game;
+    ctx.save();
+    for (const [lines, flag, colour] of [[map.hedges, F.HEDGE, '#a7d888'], [map.walls, F.WALL, '#e6d8aa']]) {
+      ctx.strokeStyle = colour; ctx.lineWidth = 2.5; ctx.globalAlpha = 0.62;
+      ctx.beginPath();
+      for (const pts of lines) for (let i = 1; i < pts.length; i++) {
+        const [ax, ay] = pts[i - 1], [bx, by] = pts[i], n = Math.ceil(Math.hypot(bx - ax, by - ay) / 3);
+        for (let j = 0; j < n; j++) {
+          const t = (j + 0.5) / n, x = ax + (bx - ax) * t, y = ay + (by - ay) * t;
+          if (!(T.flagsAt(x, y) & flag)) continue;
+          ctx.moveTo(X(ax + (bx - ax) * j / n), Y(ay + (by - ay) * j / n));
+          ctx.lineTo(X(ax + (bx - ax) * (j + 1) / n), Y(ay + (by - ay) * (j + 1) / n));
+        }
+      }
+      ctx.stroke();
+    }
+    ctx.globalAlpha = 0.9; ctx.strokeStyle = AMBER; ctx.lineWidth = 1.5;
+    if (z < 5) for (const c of map.crossings || []) {
+      const x = X(c.x), y = Y(c.y);
+      if (x < 0 || y < 0 || x > this.w || y > this.h) continue;
+      ctx.beginPath(); ctx.arc(x, y, Math.max(4, 3 * z), 0, Math.PI * 2); ctx.stroke();
+    }
+    ctx.restore();
+  }
+
   // Deployment: the ground outside the player's zone dimmed and the zone's edge marked; and for a unit being
   // dragged, where it would stand (a ring for each man, or the building's outline) or why it may not stand there.
   drawDeploy(app, X, Y, z) {
@@ -200,7 +231,8 @@ export class Overlay {
         ctx.beginPath(); ctx.arc(ex, ey, fl, it.facing - 0.55, it.facing + 0.55); ctx.stroke();
       } else { ctx.beginPath(); ctx.arc(ex, ey, Math.max(9, 3.6 * z), 0, 6.2832); ctx.stroke(); }      // a tank
       const eta = it.path.length > 1 ? (it.eta >= 100 ? ` · ${Math.round(it.eta / 60)} min` : ` · ${Math.max(5, Math.round(it.eta / 5) * 5)} s`) : '';
-      tag(it.u.id + eta + (it.bld >= 0 ? ` · into ${g.buildings[it.bld].name || 'the building'}` : ''), ex, ey - Math.max(16, 1.4 * z) - 6, col);
+      const ground = it.u.kind === 'tank' ? null : groundInfo(g.T, it.end[0], it.end[1], it.bld);
+      tag(it.u.id + eta + (it.bld >= 0 ? ` · into ${g.buildings[it.bld].name || 'the building'}` : ground ? ` · ${ground.label}` : ''), ex, ey - Math.max(16, 1.4 * z) - 6, col);
     }
     no.forEach((txt, i) => tag(txt, X(pv.x), Y(pv.y) + 16 + i * 18, '#e8705a'));
     if (pv.face) {      // the facing being dragged out

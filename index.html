@@ -16,7 +16,7 @@
 <canvas id="gl"></canvas>
 <canvas id="ov"></canvas>
 
-<div id="hud" class="hidden">
+<div id="hud" class="hidden simple-orders">
   <div id="topbar">
     <div id="clock" title="Time left">20:00</div>
     <div id="flags"></div>
@@ -28,6 +28,7 @@
       <button data-speed="2">2×</button>
       <button data-speed="4">4×</button>
     </div>
+    <button id="btn-tactics" title="Highlight cover, crossings and terrain (T)">Terrain</button>
     <button id="btn-contours" title="Elevation contours (C)">Relief</button>
     <button id="btn-los" title="Line-of-sight ruler from the selected unit (L)">Sight</button>
     <button id="btn-map" title="The minimap (Z)">Map</button>
@@ -38,8 +39,10 @@
   <div id="intercept" aria-live="polite"></div>
   <div id="bottom">
     <canvas id="minimap" title="The whole map: press or drag to move the view"></canvas>
+    <div id="terrain-key"><span>Terrain</span><span class="hedge-key">━ Hedge</span><span class="wall-key">━ Wall</span><span class="gap-key">○ Open crossing</span></div>
     <div id="cards"></div>
     <div id="orders">
+      <button id="btn-advanced" title="Show Sneak, Ambush and formations" aria-expanded="false">More orders</button>
       <button data-order="move" title="Advance by a covered route, returning fire (M)">Move</button>
       <button data-order="sneak" title="Crawl there flat on the ground: slow, hard to see and to hit, holds fire (N)">Sneak</button>
       <button data-order="rush" title="Run there, no firing (R)">Rush</button>
@@ -61,6 +64,7 @@
     <button id="deploy-reset" title="Put every unit back where it started">Standard positions</button>
     <button id="deploy-go" class="primary" title="Begin the battle (Enter)">Start the battle</button>
   </div>
+  <div id="field-guide"><b>PIN → FLANK → CAPTURE</b><span>Use Fire to pin defenders. Move another team through cover. Rush across short gaps.</span><small>Right-click: move / attack · Space: pause and plan · T: terrain</small></div>
   <div id="hint"></div>
   <div id="roster" role="tooltip"></div>
 </div>
@@ -70,7 +74,7 @@
 <section id="lobby" class="screen">
   <div class="panel">
     <h1>Next Combat</h1>
-    <p class="sub">Close-quarters tactics on one square kilometre. Blue against Red; the enemy commander is an LLM.</p>
+    <p class="sub">Close-quarters tactics on one square kilometre. Use cover. Pin the enemy. Take the crossroads.</p>
     <div class="row">
       <div class="col">
         <h2>Your mission</h2>
@@ -91,8 +95,8 @@
       <div class="col">
         <h2>Enemy commander</h2>
         <div class="choice" id="pick-tier">
-          <button data-tier="recruit"><b>Recruit</b><span>Scripted: no model in command. Works offline.</span></button>
-          <button data-tier="regular" class="on"><b>Regular</b><span>Claude Haiku 5.5. Thinks about 3 s; a few cents a battle.</span></button>
+          <button data-tier="recruit" class="on"><b>Recruit</b><span>Scripted: no model in command. Works offline.</span></button>
+          <button data-tier="regular"><b>Regular</b><span>Claude Haiku 5.5. Thinks about 3 s; a few cents a battle.</span></button>
           <button data-tier="veteran"><b>Veteran</b><span>Claude Sonnet 5.5. About 4 s; about 30 cents a battle.</span></button>
           <button data-tier="elite"><b>Elite</b><span>Claude Opus 5.5. About 11 s; about $1.50 a battle.</span></button>
         </div>
@@ -109,7 +113,7 @@
       <p id="force-note" class="note"></p>
     </div>
     <div class="how">
-      <b>How to play.</b> Tap a unit or its card, then tap the ground and pick an order. Drag to pan, pinch or scroll to zoom. Enemy units appear only while your men can see them. Fire pins teams down; pinned teams will not advance; broken teams run. Buildings and hedges are cover until they are blown apart. Rifle squads and commandos throw their frag grenades on their own at close range, and carry smoke grenades for the Smoke order.
+      <b>Pin → flank → capture.</b> Use Fire to keep defenders down while a second team advances through cover. Smoke screens the final crossing; infantry takes the flags. <b>Controls.</b> Tap a unit or its card, then tap the ground and pick an order. Drag to pan, pinch or scroll to zoom. Enemy units appear only while your men can see them. Fire pins teams down; pinned teams will not advance; broken teams run. Buildings and hedges are cover until they are blown apart. Rifle squads and commandos throw their frag grenades on their own at close range, and carry smoke grenades for the Smoke order.
     </div>
     <div class="actions"><button id="start" class="primary">Deploy your force</button></div>
     <p id="lobby-note" class="note"></p>
