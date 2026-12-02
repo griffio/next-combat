@@ -201,31 +201,35 @@
  },
  "tank_blue_hull": {
   "alpha": "60e97304a270d7f8",
-  "kept": true,
+  "kept": false,
   "match": 1.0,
   "model": "gemini-3.1-flash-image",
-  "variant": 2
+  "variant": 2,
+  "why": "Replaced by baked steel and track textures"
  },
  "tank_blue_turret": {
   "alpha": "9be3fa9ab1ee54a1",
-  "kept": true,
+  "kept": false,
   "match": 1.0,
   "model": "gemini-3.1-flash-image",
-  "variant": 0
+  "variant": 0,
+  "why": "Replaced by baked steel texture"
  },
  "tank_red_hull": {
   "alpha": "60e97304a270d7f8",
-  "kept": true,
+  "kept": false,
   "match": 1.0,
   "model": "gemini-3.1-flash-image",
-  "variant": 0
+  "variant": 0,
+  "why": "Replaced by baked steel and track textures"
  },
  "tank_red_turret": {
   "alpha": "88675754b787c678",
-  "kept": true,
+  "kept": false,
   "match": 1.0,
   "model": "gemini-3.1-flash-image",
-  "variant": 0
+  "variant": 0,
+  "why": "Replaced by baked steel texture"
  },
  "tree_0": {
   "alpha": "ee9b935e63443e80",

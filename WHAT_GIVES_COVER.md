@@ -13,6 +13,7 @@ they start and how much being still and far away hides them.
 | Woods (five) and the orchard | Never block the line, only conceal. About 10 m of thick wood roughly halves both the chance of being hit and of being seen; the orchard is much thinner. |
 | Rubble (collapsed building) | A heap 0.4–1.4 m high: low cover, no longer blocks sight. |
 | Tank wreck (1.7 m) | Cover for men behind it; nobody can stand in it. |
+| Prepared trenches and foxholes | Up to 0.65 m of excavated ground and a low forward bank. Fixed capacity: seven in a trench, two in foxholes. Low stances hide more of the body; fire along the excavation and direct bursts inside remain dangerous. Either side can occupy empty places. |
 | Shell craters | A hole 0.5–0.7 m deep, dug by anything bigger than a grenade. |
 | Hill crests and the gully | The ground itself blocks the line. |
 
@@ -23,6 +24,17 @@ conceals like a wood, but it is not a prop.
 
 When a team halts, each man takes the best spot within 4 m of his place, scored mostly by what stands between him
 and the threat (`settle()` in `src/sim/game.js`).
+
+On Defend or Ambush, the team also checks potential firing lanes in its ordered or known threat direction.
+A modest preference for clearer lanes applies to places with nearby physical cover or vegetation, so a low
+wall it can shoot over or a concealed wood edge can beat a taller blind wall or a deeper place in the wood.
+Garrisons prefer clearer windows among those facing the threat. The checks use the firing posture suppression
+allows, and account for terrain and smoke. They do not inspect unseen enemies or grant an accuracy bonus.
+Sneak, Hold fire and low teams keep the cover-first placement; prepared positions keep their fixed places.
+
+Sight tools now use the selected team's lead observer at the same eye height as spotting: standing 1.6 m,
+crouching 0.95 m, prone 0.36 m, or 1.5 m at a window. The Sight ruler compares target postures with the
+same terrain ray as combat. Approximate field shading separates geometry from concealment.
 
 ## Snipers specifically
 
@@ -48,4 +60,5 @@ and the threat (`settle()` in `src/sim/game.js`).
 - `src/world/crossroads.js`: the map's buildings, walls, hedges, woods and where each kind of unit starts.
 - `src/sim/combat.js`: how much of a target a bullet can find (`exposure`), blasts, craters, collapses and wrecks.
 - `src/sim/game.js`: taking cover (`settle`) and spotting (`stepSpotting`).
+- `src/sim/firing-position.js`: terrain checks used to choose covered firing places and clearer windows.
 - `src/sim/data.js`: the numbers (stances, `RULES.building`, `RULES.spot`).

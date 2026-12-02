@@ -14,11 +14,22 @@
 </head>
 <body>
 <canvas id="gl"></canvas>
-<canvas id="ov"></canvas>
+<canvas id="ov" tabindex="0" aria-label="Battlefield map" aria-keyshortcuts="O Shift+F10"></canvas>
 
-<div id="hud" class="hidden simple-orders">
+<aside id="terrain-perf" class="terrain-perf" aria-label="Terrain performance" hidden>
+  <div class="terrain-perf-controls">
+    <button id="perf-run" type="button">Run comparison</button>
+    <button id="perf-detail" type="button" aria-pressed="true">Terrain detail on</button>
+    <button id="perf-send" type="button" hidden>Send report</button>
+    <button id="perf-copy" type="button" hidden>Copy report</button>
+  </div>
+  <p id="perf-status" role="status">Compare wide, tactical and close views in about 22 seconds.</p>
+  <textarea id="perf-output" aria-label="Terrain performance report" rows="7" readonly hidden></textarea>
+</aside>
+
+<div id="hud" class="hidden">
   <div id="topbar">
-    <div id="clock" title="Time left">20:00</div>
+    <div id="clock" title="Time left"><span id="clock-phase" aria-live="polite"></span><span id="clock-time">20:00</span></div>
     <div id="flags"></div>
     <div id="hq" title="The enemy commander"></div>
     <div class="spacer"></div>
@@ -27,11 +38,16 @@
       <button data-speed="1" class="on">1×</button>
       <button data-speed="2">2×</button>
       <button data-speed="4">4×</button>
+      <button id="run-until-contact" type="button" aria-pressed="false" title="Run at 4× until a new sighting or friendly team comes under fire">Run until contact</button>
     </div>
+    <button id="btn-power" title="Limit drawing to 30 FPS to reduce power use" aria-pressed="false">30 FPS</button>
     <button id="btn-tactics" title="Highlight cover, crossings and terrain (T)">Terrain</button>
     <button id="btn-contours" title="Elevation contours (C)">Relief</button>
     <button id="btn-los" title="Line-of-sight ruler from the selected unit (L)">Sight</button>
+    <button id="btn-lanes" title="Terrain-tested fields of fire for selected infantry; highlight overlapping lanes (J)" aria-pressed="false">Fire lanes</button>
+    <select id="sight-target" class="hidden" aria-label="Target posture for sight and fire lanes" title="Compare visibility and fire lanes against a standing, crouching or prone target"><option value="0">Target: standing</option><option value="1">Target: crouching</option><option value="2">Target: prone</option></select>
     <button id="btn-map" title="The minimap (Z)">Map</button>
+    <button id="btn-arty" class="hidden" title="Call a fire mission on a point (G)">Artillery <b id="arty-n">0</b></button>
     <button id="btn-sound" title="Sound on/off">Sound</button>
     <button id="btn-quit" title="End the battle">Quit</button>
   </div>
@@ -39,42 +55,84 @@
   <div id="intercept" aria-live="polite"></div>
   <div id="bottom">
     <canvas id="minimap" title="The whole map: press or drag to move the view"></canvas>
+    <div id="contact-stop" aria-live="polite"><button id="contact-stop-report" class="hidden" type="button"></button></div>
+    <div id="field-guide"><b>PIN → FLANK → CAPTURE</b><span>Use Fire to pin defenders. Move another team through cover. Rush across short gaps.</span><small>Right-click: move / attack · Space: pause and plan · T: terrain</small></div>
     <div id="terrain-key"><span>Terrain</span><span class="hedge-key">━ Hedge</span><span class="wall-key">━ Wall</span><span class="gap-key">○ Open crossing</span></div>
+    <div id="sight-key" class="hidden"></div>
+    <div id="lanes-key" class="hidden"><b>Fire lanes</b><span class="lane-one">■ 1 team</span><span class="lane-many">■ 2+ teams</span><span class="lane-screened">· Concealed</span><span id="lanes-copy"></span></div>
     <div id="cards"></div>
-    <div id="orders">
-      <button id="btn-advanced" title="Show Sneak, Ambush and formations" aria-expanded="false">More orders</button>
-      <button data-order="move" title="Advance by a covered route, returning fire (M)">Move</button>
-      <button data-order="sneak" title="Crawl there flat on the ground: slow, hard to see and to hit, holds fire (N)">Sneak</button>
-      <button data-order="rush" title="Run there, no firing (R)">Rush</button>
-      <button data-order="defend" title="Take cover or man a building there (D)">Defend</button>
-      <button data-order="ambush" title="Defend and hold fire until they are close (A)">Ambush</button>
-      <button data-order="fire" title="Fire on a place or an enemy (F)">Fire</button>
-      <button data-order="smoke" title="A rifle team throws a smoke grenade toward a place, up to 35 m (S)">Smoke</button>
-      <button data-order="hold" title="Stop (H)">Hold</button>
-      <div id="forms" role="group" aria-label="Formation">
-        <button data-form="wedge" title="Arrow: the leader at the point, the others back on either side. Good all round (V)"><svg viewBox="0 0 24 24" aria-hidden="true"><circle cx="12" cy="5" r="2.3"/><circle cx="7.5" cy="11" r="2.3"/><circle cx="16.5" cy="11" r="2.3"/><circle cx="3" cy="17" r="2.3"/><circle cx="21" cy="17" r="2.3"/></svg>Arrow</button>
-        <button data-form="line" title="Abreast: side by side facing the enemy, every weapon to the front (B)"><svg viewBox="0 0 24 24" aria-hidden="true"><circle cx="3" cy="12" r="2.3"/><circle cx="7.5" cy="12" r="2.3"/><circle cx="12" cy="12" r="2.3"/><circle cx="16.5" cy="12" r="2.3"/><circle cx="21" cy="12" r="2.3"/></svg>Abreast</button>
-        <button data-form="file" title="Single file: one behind another, every man on the leader's route (I)"><svg viewBox="0 0 24 24" aria-hidden="true"><circle cx="12" cy="3" r="2.3"/><circle cx="12" cy="7.5" r="2.3"/><circle cx="12" cy="12" r="2.3"/><circle cx="12" cy="16.5" r="2.3"/><circle cx="12" cy="21" r="2.3"/></svg>File</button>
-      </div>
-      <button id="btn-arty" title="Call a fire mission on a point (G)">Artillery <b id="arty-n">0</b></button>
+    <div id="fire-control" role="group" aria-label="Infantry fire discipline">
+      <span>Fire discipline</span>
+      <button data-fire="free" title="Engage visible targets; keep movement orders">Fire at will</button>
+      <button data-fire="ambush" title="Wait for a visible target inside the displayed sector; click again to rearm">Ambush</button>
+      <button data-fire="hold" title="Stay silent, including after moving or taking fire; continue spotting">Hold fire</button>
+      <label>Trigger <select id="ambush-range" aria-label="Ambush trigger range"><option value="" disabled>Mixed ranges</option><option value="60">60 m</option><option value="80">80 m</option><option value="90">90 m</option><option value="100">100 m</option><option value="180">180 m</option><option value="250">250 m</option></select></label>
     </div>
   </div>
   <div id="deploy" class="hidden" role="region" aria-label="Deployment">
-    <div><b>Deploy your force.</b> Drag a unit to where it should start, or tap a unit and then the place. You may use the ground inside the marked zone. Selecting one unit shows what it can see from there.</div>
-    <button id="deploy-reset" title="Put every unit back where it started">Standard positions</button>
+    <div id="deploy-copy"><b>Deploy your force.</b> Drag a unit to where it should start, or tap a unit and then the place. You may use the ground inside the marked zone. Selecting one unit shows what it can see from there.</div>
+    <button id="deploy-reset" title="Reset unit positions and return placed mines to your supply">Standard positions</button>
+    <button id="deploy-setup" class="hidden" title="Formation, fire discipline and transport for the selected units">Unit setup</button>
     <button id="deploy-go" class="primary" title="Begin the battle (Enter)">Start the battle</button>
+    <div id="mine-controls" class="hidden" role="group" aria-label="Mine deployment">
+      <button data-mine="ap" aria-pressed="false">Anti-personnel <span></span></button>
+      <button data-mine="at" aria-pressed="false">Anti-tank <span></span></button>
+      <button data-mine="remove" aria-pressed="false">Remove mine</button>
+    </div>
   </div>
-  <div id="field-guide"><b>PIN → FLANK → CAPTURE</b><span>Use Fire to pin defenders. Move another team through cover. Rush across short gaps.</span><small>Right-click: move / attack · Space: pause and plan · T: terrain</small></div>
   <div id="hint"></div>
   <div id="roster" role="tooltip"></div>
 </div>
 
-<div id="radial" class="hidden"></div>
+<div id="action-menu" hidden>
+  <section class="action-panel" role="dialog" aria-labelledby="action-title">
+    <header class="action-header">
+      <h2 id="action-title">Unit orders</h2>
+      <button type="button" class="action-back" hidden>Back</button>
+      <button type="button" class="action-close" aria-label="Cancel" title="Cancel (Escape)"><span aria-hidden="true">×</span></button>
+    </header>
+    <div class="action-scroll">
+      <div class="action-quick" aria-label="Quick orders"></div>
+      <div class="action-groups" hidden></div>
+    </div>
+  </section>
+</div>
 
 <section id="lobby" class="screen">
   <div class="panel">
     <h1>Next Combat</h1>
     <p class="sub">Close-quarters tactics on one square kilometre. Use cover. Pin the enemy. Take the crossroads.</p>
+    <div class="scenario-entries">
+      <section class="scenario-entry" aria-labelledby="farm-title">
+        <h2 id="farm-title">The Farm</h2>
+        <p>Three teams. Five minutes to take the farmyard. Pick the short approach through the south gate or follow the ditch to the west wall.</p>
+        <div class="scenario-actions">
+          <button id="start-farm" data-scenario="farm" class="primary" disabled>Play The Farm</button>
+          <button id="start-farm-specialists" data-scenario="farm-specialists" disabled>Try with specialists</button>
+        </div>
+      </section>
+      <section class="scenario-entry" aria-labelledby="church-title">
+        <h2 id="church-title">The Church</h2>
+        <p>Take the Church and hold it when the three-minute countdown ends. Take the Farm and Orchard Hill first to cut off their defenders.</p>
+        <button id="start-church" data-scenario="church" class="primary" disabled>Play The Church</button>
+      </section>
+      <section class="scenario-entry" aria-labelledby="relay-ridge-title">
+        <h2 id="relay-ridge-title">Relay Ridge</h2>
+        <p>Five teams on each side. Move through screened draws and hold more of the three ridge crossings when time runs out.</p>
+        <button id="start-relay-ridge" data-scenario="relay-ridge" class="primary" disabled>Play Relay Ridge</button>
+      </section>
+      <section class="scenario-entry" aria-labelledby="mill-crossing-title">
+        <h2 id="mill-crossing-title">Mill Crossing</h2>
+        <p>Two screened riverbanks, one road bridge and two infantry crossings. Each side brings an APC.</p>
+        <button id="start-mill-crossing" data-scenario="mill-crossing" class="primary" disabled>Play Mill Crossing</button>
+      </section>
+      <section class="scenario-entry" aria-labelledby="market-ward-title">
+        <h2 id="market-ward-title">Market Ward</h2>
+        <p>Stage behind the tram depot and take the passages through the market, the washhouse yards, and the tram gate.</p>
+        <button id="start-market-ward" data-scenario="market-ward" class="primary" disabled>Play Market Ward</button>
+      </section>
+    </div>
+    <details id="crossroads-options"><summary>Set up a full Crossroads battle</summary>
     <div class="row">
       <div class="col">
         <h2>Your mission</h2>
@@ -107,6 +165,7 @@
         <h2>Your force</h2>
         <div id="force-sum" aria-live="polite"></div>
         <button id="force-reset" title="Back to the standard force for this mission">Standard</button>
+        <button id="force-vehicles" title="Choose a force with an APC and a Humvee">APC + Humvee</button>
       </div>
       <div id="force-bar"><i></i></div>
       <div id="force-rows"></div>
@@ -117,6 +176,7 @@
     </div>
     <div class="actions"><button id="start" class="primary">Deploy your force</button></div>
     <p id="lobby-note" class="note"></p>
+    </details>
   </div>
 </section>
 
@@ -124,12 +184,35 @@
   <div class="panel wide">
     <h1 id="db-title">Debrief</h1>
     <p class="sub" id="db-sub"></p>
+    <section id="db-review" class="hidden" aria-labelledby="db-review-title">
+      <h2 id="db-review-title">Turning points</h2>
+      <div class="db-review-layout">
+        <div class="db-map">
+          <div class="seg" role="group" aria-label="Battle perspective">
+            <button type="button" data-perspective="player" aria-pressed="true">Your view</button>
+            <button type="button" data-perspective="enemy" aria-pressed="false">Red’s view</button>
+          </div>
+          <canvas width="520" height="520" aria-label="Battlefield snapshot. See the caption for contact counts." title="Select a marked turning point"></canvas>
+          <p id="db-map-caption" aria-live="polite"></p>
+          <p class="db-map-key">■ Friendly unit · ● Visible enemy · ○ Last seen · ◆ Objective · <span>◯ Turning point</span><br>Terrain at deployment</p>
+        </div>
+        <div>
+          <div id="db-moments" role="group" aria-label="Choose a turning point"></div>
+          <section id="db-radio" class="hidden" aria-labelledby="db-radio-title">
+            <h3 id="db-radio-title"></h3>
+            <blockquote></blockquote>
+            <p></p>
+            <ul></ul>
+          </section>
+        </div>
+      </div>
+    </section>
+    <div class="actions db-actions"><button id="retry-scenario" type="button" class="primary hidden">Retry</button><button id="again" type="button" class="primary">Fight again</button></div>
     <div id="db-stats"></div>
     <h2>Your casualties</h2>
     <div id="db-roll"></div>
-    <h2>What the enemy commander was thinking</h2>
+    <h2 id="db-timeline-title">What the enemy commander was thinking</h2>
     <div id="db-timeline"></div>
-    <div class="actions"><button id="again" class="primary">Fight again</button></div>
   </div>
 </section>
 

@@ -5,6 +5,7 @@ node_modules/
 # secrets
 .env*
 .wrangler/
+.perf-reports/
 
 # tool caches
 tools/.cache/

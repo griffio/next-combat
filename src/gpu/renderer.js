@@ -1,20 +1,32 @@
 // WebGPU renderer: one fullscreen terrain pass over the heightfield texture, a persistent decal layer, a half-res
 // cast-shadow mask, and instanced sprites (alpha pass, then additive pass). Knows nothing about the game.
-import { TERRAIN_WGSL, SPRITE_WGSL, DECAL_WGSL, MIP_WGSL } from './shaders.js';
+import { MAT_LAYERS, MAX_ROADS, TERRAIN_WGSL, SPRITE_WGSL, DECAL_WGSL, MIP_WGSL } from './shaders.js';
 import { f16 } from '../util.js';
 import { F } from '../world/terrain.js';
+import { buildRoadIndex, tramSections } from './road-index.js';
+import { surfaceTones } from './ground-detail.js';
 
 export const IFLOATS = 16;
 export const MAX_LIGHTS = 6;      // each light costs a loop iteration per pixel
-const MAT_LAYERS = 12;            // room in the tile-size uniform
 // Mean colours of the materials in assets/tex/manifest.json order: a 1x1 stand-in so the ground still renders if
 // the textures fail to load.
 const MAT_FALLBACK = [[0.36, 0.42, 0.22], [0.66, 0.60, 0.42], [0.42, 0.33, 0.24], [0.60, 0.53, 0.42], [0.55, 0.54, 0.52],
-  [0.28, 0.26, 0.17], [0.56, 0.53, 0.48], [0.20, 0.18, 0.16], [0.62, 0.36, 0.26], [0.34, 0.36, 0.40], [0.57, 0.49, 0.32], [0.45, 0.47, 0.47]];
-const MAX_ROADS = 16;             // road segments the terrain shader is told of (ruts, crowns, kerbs, verges)
+  [0.28, 0.26, 0.17], [0.56, 0.53, 0.48], [0.20, 0.18, 0.16], [0.62, 0.36, 0.26], [0.34, 0.36, 0.40], [0.57, 0.49, 0.32], [0.45, 0.47, 0.47], [0.56, 0.53, 0.46],
+  [0.57, 0.54, 0.48], [0.45, 0.36, 0.27], [0.37, 0.39, 0.38], [0.46, 0.47, 0.45], [0.62, 0.58, 0.49]];
 const ROADS_AT = 24 + MAT_LAYERS + MAX_LIGHTS * 8;
-const SKY_AT = ROADS_AT + MAX_ROADS * 4 + MAX_ROADS;      // then the sky: cloud cover, cloud shade, mist, unused; wind x, y (m/s), cloud size (m), unused
-const UFLOATS = SKY_AT + 8;
+const SKY_AT = ROADS_AT + MAX_ROADS * 4 + MAX_ROADS;      // then the sky: cloud cover, cloud shade, mist, viewshed blend; wind x, y (m/s), cloud size (m), water height
+const CROSSINGS_AT = SKY_AT + 8;
+const SURFACE_AT = CROSSINGS_AT + 8;
+const FARM_LANE_AT = SURFACE_AT + 4;
+const FOOTBRIDGE_AT = FARM_LANE_AT + 4;
+const TRAM_AT = FOOTBRIDGE_AT + 4;
+const MARKET_AT = TRAM_AT + 4;
+const FIELD_ROWS_AT = MARKET_AT + 4;
+const GRAVEL_BAR_AT = FIELD_ROWS_AT + 4;
+const QUARRY_CUT_AT = GRAVEL_BAR_AT + 4;
+const RELAY_APPROACH_AT = QUARRY_CUT_AT + 4;
+const EAST_SADDLE_AT = RELAY_APPROACH_AT + 4;
+const UFLOATS = EAST_SADDLE_AT + 4;
 
 export class InstanceList {
   constructor(cap = 4096) { this.data = new Float32Array(cap * IFLOATS); this.n = 0; }
@@ -46,11 +58,11 @@ const loadImage = (url) => new Promise((res, rej) => { const im = new Image(); i
 const mipLevels = (w, h) => Math.floor(Math.log2(Math.max(w, h))) + 1;
 
 export class Renderer {
-  static async create(canvas) {
+  static async create(canvas, { timing = false } = {}) {
     if (!navigator.gpu) throw new Error('This browser does not support WebGPU.');
     const adapter = await navigator.gpu.requestAdapter({ powerPreference: 'high-performance' });
     if (!adapter) throw new Error('No WebGPU adapter is available on this device.');
-    const feats = adapter.features.has('timestamp-query') ? ['timestamp-query'] : [];
+    const feats = timing && adapter.features.has('timestamp-query') ? ['timestamp-query'] : [];
     const device = await adapter.requestDevice({ requiredFeatures: feats });
     const ctx = canvas.getContext('webgpu');
     if (!ctx) throw new Error('Could not get a WebGPU canvas context.');
@@ -87,6 +99,10 @@ export class Renderer {
       smp(13),
       tex(14),                // static surface weights (splat)
       tex(15),                // viewshed of the selected unit
+      tex(16),                // preceding mask, for a short transition between views
+      { binding: 17, visibility: GPUShaderStage.FRAGMENT, buffer: { type: 'read-only-storage' } },
+      tex(18),                // per-plot field tones
+      tex(19),                // interpolated river banks and railway
     ] });
     const tiny = (format, bytes) => {
       const t = device.createTexture({ size: [1, 1], format, usage: GPUTextureUsage.TEXTURE_BINDING | GPUTextureUsage.COPY_DST });
@@ -96,7 +112,7 @@ export class Renderer {
     this.blankTex = tiny('r8unorm', [0]);         // stands in for the shadow mask while the mask itself is the render target
     this.whiteTex = tiny('r8unorm', [255]);       // "everything visible" viewshed
     this.shadowTex = null;
-    this.visTex = null; this.visRev = null; this.visOn = false;
+    this.visTex = null; this.previousVisTex = null; this.visRev = null; this.visOn = false;
     this.matSampler = device.createSampler({ magFilter: 'linear', minFilter: 'linear', mipmapFilter: 'linear', addressModeU: 'repeat', addressModeV: 'repeat', maxAnisotropy: 4 });
     this.makeMaterialFallback();
     this.atlasSampler = device.createSampler({ magFilter: 'linear', minFilter: 'linear', mipmapFilter: 'linear', addressModeU: 'clamp-to-edge', addressModeV: 'clamp-to-edge' });
@@ -153,13 +169,14 @@ export class Renderer {
     this.alphaBuf = null; this.addBuf = null; this.shadowBuf = null; this.decalBuf = null;
     this.alphaCap = 0; this.addCap = 0; this.shadowCap = 0; this.decalCap = 0;
     this.pendingDecals = [];
-    // optional GPU timing of the main pass (dev harness)
+    // Sample each stage at intervals to keep readbacks off most frames.
     this.gpuMs = 0;
     if (device.features.has('timestamp-query')) {
-      this.qset = device.createQuerySet({ type: 'timestamp', count: 2 });
-      this.qres = device.createBuffer({ size: 16, usage: GPUBufferUsage.QUERY_RESOLVE | GPUBufferUsage.COPY_SRC });
-      this.qread = device.createBuffer({ size: 16, usage: GPUBufferUsage.MAP_READ | GPUBufferUsage.COPY_DST });
+      this.qset = device.createQuerySet({ type: 'timestamp', count: 8 });
+      this.qres = device.createBuffer({ size: 64, usage: GPUBufferUsage.QUERY_RESOLVE | GPUBufferUsage.COPY_SRC });
+      this.qread = device.createBuffer({ size: 64, usage: GPUBufferUsage.MAP_READ | GPUBufferUsage.COPY_DST });
       this.qbusy = false;
+      this.nextTimingAt = 0;
     }
   }
 
@@ -203,9 +220,16 @@ export class Renderer {
     }
     return { pipe, steps };
   }
-  runMips(enc, chain) {
-    for (const s of chain.steps) {
-      const p = enc.beginRenderPass({ colorAttachments: [{ view: s.dst, loadOp: 'clear', storeOp: 'store', clearValue: { r: 0, g: 0, b: 0, a: 0 } }] });
+  runMips(enc, chain, timing) {
+    for (const [i, s] of chain.steps.entries()) {
+      const first = i === 0 && timing?.beginningOfPassWriteIndex !== undefined;
+      const last = i === chain.steps.length - 1 && timing?.endOfPassWriteIndex !== undefined;
+      const timestampWrites = first || last ? {
+        querySet: timing.querySet,
+        ...(first ? { beginningOfPassWriteIndex: timing.beginningOfPassWriteIndex } : {}),
+        ...(last ? { endOfPassWriteIndex: timing.endOfPassWriteIndex } : {}),
+      } : undefined;
+      const p = enc.beginRenderPass({ colorAttachments: [{ view: s.dst, loadOp: 'clear', storeOp: 'store', clearValue: { r: 0, g: 0, b: 0, a: 0 } }], timestampWrites });
       p.setPipeline(chain.pipe); p.setBindGroup(0, s.bg); p.draw(3); p.end();
     }
   }
@@ -223,9 +247,41 @@ export class Renderer {
       this.roadData.set([r.pts[k][0], r.pts[k][1], r.pts[k + 1][0], r.pts[k + 1][1]], this.nRoads * 4);
       this.roadData[MAX_ROADS * 4 + this.nRoads++] = r.w / 2;
     }
+    const roadTiles = buildRoadIndex(map.w, map.h, map.roads || []);
+    const tramTiles = map.tramways?.length ? buildRoadIndex(map.w, map.h, tramSections(map.tramways)) : null;
+    this.uniformData[TRAM_AT] = tramTiles ? roadTiles.length : 0;
+    const court = map.scenery?.courtTones?.[0];
+    this.uniformData[TRAM_AT + 1] = court?.[4] ?? 0;
+    this.uniformData.set(court ? court.slice(0, 4) : [0, 0, 0, 0], MARKET_AT);
+    this.uniformData.set(map.scenery?.fieldRowBend ?? [0, 0, 0, 0], FIELD_ROWS_AT);
+    this.uniformData.set(map.scenery?.gravelBar ?? [0, 0, 0, 0], GRAVEL_BAR_AT);
+    this.uniformData.set(map.scenery?.quarryCut ?? [0, 0, 0, 0], QUARRY_CUT_AT);
+    this.uniformData.set(map.scenery?.relayApproach ?? [0, 0, 0, 0], RELAY_APPROACH_AT);
+    this.uniformData.set(map.scenery?.eastSaddle ?? [0, 0, 0, 0], EAST_SADDLE_AT);
+    const lane = map.roads?.find(road => road.profile === 1);
+    this.uniformData.set(lane ? [...lane.pts[0], ...lane.pts.at(-1)] : [0, 0, 0, 0], FARM_LANE_AT);
+    this.crossingData = new Float32Array(8);
+    const crossings = [map.ford, map.bridges?.find(bridge => !bridge.foot)];
+    for (const [i, crossing] of crossings.entries()) {
+      if (crossing) this.crossingData.set([crossing.x0, crossing.x1, crossing.y, crossing.width * 0.5], i * 4);
+    }
+    const footbridge = map.scenery?.riverRows && map.bridges?.find(bridge => bridge.foot);
+    this.uniformData.set(footbridge ? [footbridge.x0, footbridge.x1, footbridge.y, footbridge.width / 2] : [0, 0, 0, 0], FOOTBRIDGE_AT);
     const T = map.terrain, d = this.device;
     this.map = map;
-    for (const t of [this.terrTex, this.splatTex, this.decalTex]) if (t) t.destroy();
+    for (const resource of [this.terrTex, this.splatTex, this.decalTex, this.fieldTex, this.riverTex, this.roadBuf]) resource?.destroy();
+    this.roadBuf = d.createBuffer({ size: roadTiles.byteLength + (tramTiles?.byteLength || 0), usage: GPUBufferUsage.STORAGE | GPUBufferUsage.COPY_DST, label: 'road and tram tiles' });
+    d.queue.writeBuffer(this.roadBuf, 0, roadTiles);
+    if (tramTiles) d.queue.writeBuffer(this.roadBuf, roadTiles.byteLength, tramTiles);
+    this.roadCount = roadTiles[2];
+    const plots = surfaceTones(map);
+    this.fieldTex = d.createTexture({ size: [plots.nx, plots.ny], format: 'r8unorm', usage: GPUTextureUsage.TEXTURE_BINDING | GPUTextureUsage.COPY_DST, label: 'surface tones' });
+    d.queue.writeTexture({ texture: this.fieldTex }, plots.data, { bytesPerRow: plots.nx, rowsPerImage: plots.ny }, [plots.nx, plots.ny]);
+    const river = map.scenery?.riverRows;
+    const rows = river ? river.length / 4 : 1;
+    this.riverTex = d.createTexture({ size: [1, rows], format: 'rgba16float', usage: GPUTextureUsage.TEXTURE_BINDING | GPUTextureUsage.COPY_DST, label: 'river profile' });
+    const banks = river ? Uint16Array.from(river, f16) : new Uint16Array(4);
+    d.queue.writeTexture({ texture: this.riverTex }, banks, { bytesPerRow: 8, rowsPerImage: rows }, [1, rows]);
     const rt = GPUTextureUsage.TEXTURE_BINDING | GPUTextureUsage.COPY_DST | GPUTextureUsage.RENDER_ATTACHMENT;
     this.terrTex = d.createTexture({ size: [T.nx, T.ny], format: 'rgba16float', mipLevelCount: mipLevels(T.nx, T.ny), usage: rt, label: 'terrain' });
     this.terrMips = this.mipChain(this.terrTex, 'rgba16float');
@@ -270,6 +326,10 @@ export class Renderer {
       { binding: 13, resource: this.atlasSampler },
       { binding: 14, resource: this.splatTex.createView() },
       { binding: 15, resource: (this.visTex || this.whiteTex).createView() },
+      { binding: 16, resource: (this.previousVisTex || this.whiteTex).createView() },
+      { binding: 17, resource: { buffer: this.roadBuf } },
+      { binding: 18, resource: this.fieldTex.createView() },
+      { binding: 19, resource: this.riverTex.createView() },
     ] });
     const blank = this.blankTex.createView();
     this.shadowPassBG = mk(blank);
@@ -334,8 +394,7 @@ export class Renderer {
     this.makeBindGroups();
   }
 
-  // ground, obstacle height, vegetation, rubble. Vegetation is uploaded as -1 inside buildings and -0.5 under
-  // wrecks, so the shader can tell the rise at their edges from a free-standing wall of the same height.
+  // Ground, obstacle height, vegetation, rubble. Negative vegetation values mark structures and wet surfaces.
   uploadTerrain(T, x0, y0, x1, y1) {
     const w = x1 - x0 + 1, h = y1 - y0 + 1;
     const buf = new Uint16Array(w * h * 4);
@@ -343,7 +402,10 @@ export class Renderer {
     for (let y = y0; y <= y1; y++) {
       let i = y * T.nx + x0;
       for (let x = 0; x < w; x++, i++) {
-        buf[o++] = f16(T.ground[i]); buf[o++] = f16(T.obj[i]); buf[o++] = f16(T.flags[i] & F.BUILDING ? -1 : T.flags[i] & F.WRECK ? -0.5 : T.veg[i]); buf[o++] = f16(T.rubble[i]);
+        const flags = T.flags[i];
+        const surface = flags & F.WATER ? -2.5 : (flags & F.FOOT_ONLY) && !(flags & F.BRIDGE) ? -1.8
+          : flags & F.BUILDING ? -1 : flags & F.WRECK ? -0.5 : T.veg[i];
+        buf[o++] = f16(T.ground[i]); buf[o++] = f16(T.obj[i]); buf[o++] = f16(surface); buf[o++] = f16(T.rubble[i]);
       }
     }
     this.device.queue.writeTexture({ texture: this.terrTex, origin: [x0, y0] }, buf, { bytesPerRow: w * 8, rowsPerImage: h }, [w, h]);
@@ -355,23 +417,35 @@ export class Renderer {
     this.uploadTerrain(T, d.x0, d.y0, d.x1, d.y1);
     this.terrMipsDirty = true;
   }
-  // vis: null, or {data: Uint8Array(nx * ny), nx, ny, rev}; uploaded again only when rev changes
-  setVis(vis) {
+  // vis: null, or {data: Uint8Array(nx * ny * 2), nx, ny, channels: 2, rev}; uploaded again only when rev changes
+  setVis(vis, time = 0) {
     this.visOn = !!vis;
+    this.visMix = vis?.blendAt != null ? Math.min(1, Math.max(0, (time - vis.blendAt) / (vis.blendUntil - vis.blendAt))) : 1;
     if (!vis || (vis.rev === this.visRev && this.visTex)) return;
     const d = this.device;
+    const makeTexture = () => d.createTexture({ size: [vis.nx, vis.ny], format: 'rg8unorm', usage: GPUTextureUsage.TEXTURE_BINDING | GPUTextureUsage.COPY_DST, label: 'viewshed' });
     if (!this.visTex || this.visTex.width !== vis.nx || this.visTex.height !== vis.ny) {
-      if (this.visTex) this.visTex.destroy();
-      this.visTex = d.createTexture({ size: [vis.nx, vis.ny], format: 'r8unorm', usage: GPUTextureUsage.TEXTURE_BINDING | GPUTextureUsage.COPY_DST, label: 'viewshed' });
+      this.visTex?.destroy();
+      this.previousVisTex?.destroy();
+      this.visTex = makeTexture();
+      this.previousVisTex = null;
+      this.visMix = 1;
+      this.makeBindGroups();
+    } else if (this.visMix < 1) {
+      const previous = this.visTex;
+      this.visTex = this.previousVisTex || makeTexture();
+      this.previousVisTex = previous;
       this.makeBindGroups();
     }
-    d.queue.writeTexture({ texture: this.visTex }, vis.data, { bytesPerRow: vis.nx, rowsPerImage: vis.ny }, [vis.nx, vis.ny]);
+    let data = vis.data;
+    if (vis.channels !== 2) { data = new Uint8Array(vis.nx * vis.ny * 2); for (let i = 0; i < vis.data.length; i++) { data[i * 2] = vis.data[i]; data[i * 2 + 1] = 255; } }
+    d.queue.writeTexture({ texture: this.visTex }, data, { bytesPerRow: vis.nx * 2, rowsPerImage: vis.ny }, [vis.nx, vis.ny]);
     this.visRev = vis.rev;
   }
   addDecal(k, x, y, hw, hh, rot = 0, p0 = Math.random(), alpha = 1) { this.pendingDecals.push({ k, x, y, hw, hh, rot, p0, alpha }); }
 
   // sun: the way to the sun (env.sun), so that a crater's lip and bowl are lit from where the light comes
-  flushDecals(enc, sun) {
+  flushDecals(enc, sun, timestampWrites) {
     const list = this.pendingDecals;
     if (!this.decalSun || (sun && (sun[0] !== this.decalSun[0] || sun[1] !== this.decalSun[1]))) {
       this.decalSun = sun ? [sun[0], sun[1]] : [-0.64, -0.77];
@@ -392,7 +466,7 @@ export class Renderer {
       this.decalBuf = this.device.createBuffer({ size: this.decalCap, usage: GPUBufferUsage.VERTEX | GPUBufferUsage.COPY_DST });
     }
     this.device.queue.writeBuffer(this.decalBuf, 0, data);
-    const p = enc.beginRenderPass({ colorAttachments: [{ view: this.decalView, loadOp: 'load', storeOp: 'store' }] });
+    const p = enc.beginRenderPass({ colorAttachments: [{ view: this.decalView, loadOp: 'load', storeOp: 'store' }], timestampWrites });
     p.setPipeline(this.decalPipe); p.setBindGroup(0, this.decalBG); p.setVertexBuffer(0, this.decalBuf);
     p.draw(6, n);
     p.end();
@@ -429,8 +503,13 @@ export class Renderer {
     U.set(this.tiles, 24);
     if (this.roadData) U.set(this.roadData, ROADS_AT);
     const sky = env.sky || {};
-    U[SKY_AT] = sky.cloud || 0; U[SKY_AT + 1] = sky.shade || 0; U[SKY_AT + 2] = sky.mist || 0; U[SKY_AT + 3] = 0;
-    U[SKY_AT + 4] = sky.wind ? sky.wind[0] : 0; U[SKY_AT + 5] = sky.wind ? sky.wind[1] : 0; U[SKY_AT + 6] = sky.size || 160; U[SKY_AT + 7] = 0;
+    U[SKY_AT] = sky.cloud || 0; U[SKY_AT + 1] = sky.shade || 0; U[SKY_AT + 2] = sky.mist || 0; U[SKY_AT + 3] = this.visMix ?? 1;
+    U[SKY_AT + 4] = sky.wind ? sky.wind[0] : 0; U[SKY_AT + 5] = sky.wind ? sky.wind[1] : 0; U[SKY_AT + 6] = sky.size || 160; U[SKY_AT + 7] = this.map.terrain.water ?? 0;
+    if (this.crossingData) U.set(this.crossingData, CROSSINGS_AT);
+    U[SURFACE_AT] = this.map.urban ? 1 : 0;
+    U[SURFACE_AT + 1] = env.terrainDetail === false ? 0 : 1;
+    U[SURFACE_AT + 2] = this.map.scenery?.fields?.length || this.map.scenery?.courtTones?.length ? 1 : 0;
+    U[SURFACE_AT + 3] = this.roadCount || 0;
     for (let i = 0; i < nl; i++) {
       const l = env.lights[i], o = 24 + MAT_LAYERS + i * 8;
       U[o] = l.x; U[o + 1] = l.y; U[o + 2] = l.r; U[o + 3] = l.i;
@@ -441,37 +520,62 @@ export class Renderer {
     if (additive.n) d.queue.writeBuffer(this.ensureBuf('add', additive.n * IFLOATS * 4), 0, additive.data, 0, additive.n * IFLOATS);
     const nShadow = shadows && (env.shadow ?? 1) > 0.02 ? shadows.n : 0;
     if (nShadow) d.queue.writeBuffer(this.ensureBuf('shadow', nShadow * IFLOATS * 4), 0, shadows.data, 0, nShadow * IFLOATS);
-    const enc = d.createCommandEncoder();
-    this.flushDecals(enc, env.sun);
-    // Mip chains only matter when zoomed out; rebuild them at most every 0.4 s.
     const nowMs = performance.now();
+    const timing = this.qset && !this.qbusy && nowMs >= this.nextTimingAt;
+    const queries = timing ? {} : null;
+    let count = 0;
+    const measure = name => {
+      if (!queries) return undefined;
+      queries[name] = count;
+      return { querySet: this.qset, beginningOfPassWriteIndex: count++, endOfPassWriteIndex: count++ };
+    };
+    const enc = d.createCommandEncoder();
+    this.flushDecals(enc, env.sun, this.pendingDecals.length ? measure('decals') : undefined);
+    // Rebuild changed mip chains at most every 0.4 s.
     if ((this.terrMipsDirty || this.decalMipsDirty) && (nowMs - (this.lastMips || 0) > 400 || this.mapJustSet)) {
       this.lastMips = nowMs; this.mapJustSet = false;
-      if (this.terrMipsDirty) { this.terrMipsDirty = false; this.runMips(enc, this.terrMips); }
-      if (this.decalMipsDirty) { this.decalMipsDirty = false; this.runMips(enc, this.decalMips); }
+      const chains = [];
+      if (this.terrMipsDirty) chains.push(this.terrMips);
+      if (this.decalMipsDirty) chains.push(this.decalMips);
+      this.terrMipsDirty = this.decalMipsDirty = false;
+      const nonempty = chains.filter(chain => chain.steps.length);
+      const stamp = nonempty.length ? measure('mips') : undefined;
+      for (const [i, chain] of nonempty.entries()) this.runMips(enc, chain, stamp && {
+        querySet: stamp.querySet,
+        beginningOfPassWriteIndex: i === 0 ? stamp.beginningOfPassWriteIndex : undefined,
+        endOfPassWriteIndex: i === nonempty.length - 1 ? stamp.endOfPassWriteIndex : undefined,
+      });
     }
     // shadow mask pass (always cleared, so a frame without casters leaves no stale shadows)
-    const sp = enc.beginRenderPass({ colorAttachments: [{ view: this.shadowView, loadOp: 'clear', storeOp: 'store', clearValue: { r: 0, g: 0, b: 0, a: 0 } }] });
+    const sp = enc.beginRenderPass({ colorAttachments: [{ view: this.shadowView, loadOp: 'clear', storeOp: 'store', clearValue: { r: 0, g: 0, b: 0, a: 0 } }],
+      timestampWrites: measure('shadow') });
     if (nShadow) { sp.setBindGroup(0, this.shadowPassBG); sp.setPipeline(this.shadowPipe); sp.setVertexBuffer(0, this.shadowBuf); sp.draw(6, nShadow); }
     sp.end();
     const view = this.ctx.getCurrentTexture().createView();
-    const timing = this.qset && !this.qbusy;
     const pass = enc.beginRenderPass({ colorAttachments: [{ view, loadOp: 'clear', storeOp: 'store', clearValue: { r: 0.05, g: 0.06, b: 0.05, a: 1 } }],
-      ...(timing ? { timestampWrites: { querySet: this.qset, beginningOfPassWriteIndex: 0, endOfPassWriteIndex: 1 } } : {}) });
+      timestampWrites: measure('main') });
     pass.setBindGroup(0, this.bindGroup);
     pass.setPipeline(this.terrainPipe);
     pass.draw(3);
     if (alpha.n) { pass.setPipeline(this.alphaPipe); pass.setVertexBuffer(0, this.alphaBuf); pass.draw(6, alpha.n); }
     if (additive.n) { pass.setPipeline(this.addPipe); pass.setVertexBuffer(0, this.addBuf); pass.draw(6, additive.n); }
     pass.end();
-    if (timing) { enc.resolveQuerySet(this.qset, 0, 2, this.qres, 0); enc.copyBufferToBuffer(this.qres, 0, this.qread, 0, 16); }
+    if (timing) { enc.resolveQuerySet(this.qset, 0, count, this.qres, 0); enc.copyBufferToBuffer(this.qres, 0, this.qread, 0, count * 8); }
     d.queue.submit([enc.finish()]);
     if (timing) {
       this.qbusy = true;
+      this.nextTimingAt = nowMs + 125;
       this.qread.mapAsync(GPUMapMode.READ).then(() => {
-        const t = new BigInt64Array(this.qread.getMappedRange());
-        const ms = Number(t[1] - t[0]) / 1e6;
-        if (ms > 0 && ms < 1000) this.gpuMs = this.gpuMs * 0.85 + ms * 0.15;
+        const t = new BigUint64Array(this.qread.getMappedRange());
+        const sample = { at: nowMs, width: W, height: H, decals: 0, mips: 0, shadow: 0, main: 0, total: 0 };
+        for (const [name, i] of Object.entries(queries)) {
+          sample[name] = Math.max(0, Number(t[i + 1] - t[i]) / 1e6);
+          sample.total += sample[name];
+        }
+        if (sample.total > 0 && sample.total < 1000) {
+          this.gpuSample = sample;
+          this.gpuMs = this.gpuMs ? this.gpuMs * 0.85 + sample.total * 0.15 : sample.total;
+        }
         this.qread.unmap(); this.qbusy = false;
       }).catch(() => { this.qbusy = false; });
     }

@@ -2,7 +2,7 @@
 // Shared by the page, the Node dev server and the Cloudflare Worker, so it stays free of browser and server specifics.
 import { FORMS } from '../sim/data.js';
 
-export const ORDER_KINDS = ['move', 'sneak', 'rush', 'defend', 'ambush', 'fire', 'hold', 'smoke'];
+export const ORDER_KINDS = ['move', 'sneak', 'rush', 'defend', 'ambush', 'fire', 'hold', 'holdfire', 'weaponsfree', 'smoke', 'load', 'unload'];
 
 export const ORDERS_SCHEMA = {
   type: 'object', additionalProperties: false,
@@ -14,8 +14,8 @@ export const ORDERS_SCHEMA = {
         type: 'object', additionalProperties: false, required: ['unit', 'order', 'at', 'face', 'formation'],
         properties: {
           unit: { type: 'string', description: 'a unit id from the sitrep, e.g. R2, C1, S1, K1, M1, T1' },
-          order: { type: 'string', enum: ORDER_KINDS, description: 'move: go there cautiously by a covered route, stopping to return fire. sneak: crawl there flat on the ground by the most covered route: very slow (0.6 m/s), hard to see and to hit, no firing on the way, and the team stays low when it arrives; a pinned team can still sneak, though not toward an enemy it sees. rush: run there by the direct route without firing. defend: go there (or stay), take the best cover or the windows of a building, face "face". ambush: defend, but hold fire until an enemy is within 60 m or the unit is fired on. fire: stay put and fire on the place or contact in "at" for 45 s (the tank shells it, a launcher fires rockets at it, rifles suppress it). hold: stop where it is. For the mortar team, fire is a mission of HE rounds on the place. smoke: a rifle team throws one of its smoke grenades toward "at" (up to 35 m; farther and it lands as far as it can be thrown) and carries on with the order it has; may be given alongside another order for the same unit. For the mortar team, smoke is a mission of smoke rounds on the place, anywhere in its range' },
-          at: { type: 'string', description: 'where: a landmark name exactly as listed in the briefing, a contact id such as c12, or map coordinates "x,y" in metres. "" for hold' },
+          order: { type: 'string', enum: ORDER_KINDS, description: 'move: go there cautiously by a covered route, stopping to return fire. sneak: crawl there flat on the ground by the most covered route: very slow (0.6 m/s), hard to see and to hit, no firing on the way, and the team stays low and holds fire when it arrives until weaponsfree or fire; a pinned team can still sneak, though not toward an enemy it sees. rush: run there by the direct route without firing. defend: go there (or stay), take the best cover or the windows of a building, face "face". ambush: defend and wait for a visible target in the forward 120-degree sector and team trigger range; a casualty, heavy suppression or a very close threat can spring it. fire: stay put and fire on the place or contact in "at" for 45 s (the tank shells it, a launcher fires rockets at it, rifles suppress it). hold: stop, preserving fire discipline. holdfire / weaponsfree: change infantry fire discipline without changing movement; at may be empty. For the mortar team, fire is a mission of HE rounds on the place. smoke: a rifle team throws one of its smoke grenades toward "at" (up to 35 m; farther and it lands as far as it can be thrown) and carries on with the order it has; may be given alongside another order for the same unit. For the mortar team, smoke is a mission of smoke rounds on the place, anywhere in its range' },
+          at: { type: 'string', description: 'A named landmark, contact id such as c12, or map coordinates "x,y" in metres. For APC load, use the nearby friendly rifle squad id. For hold or unload, use "".' },
           face: { type: 'string', description: 'for defend and ambush: what to face, as a landmark name, a contact id or "x,y". "" otherwise or when unsure' },
           formation: { type: 'string', enum: ['', ...FORMS], description: 'the formation the unit takes with this order and keeps afterwards: wedge (an arrowhead, the usual one), line (abreast, facing the enemy: every weapon to the front), file (single file: every man on the covered route). "" leaves it as it is. Not for the tank or for smoke' },
         },
@@ -57,11 +57,13 @@ export function validateOrders(raw, ctx) {
     const key = o.order === 'smoke' ? unit + ':smoke' : unit;      // smoke is thrown on top of the unit's order, not instead of it
     if (seen.has(key)) continue;
     if (!ORDER_KINDS.includes(o.order)) { dropped.push({ unit, why: 'unknown order' }); continue; }
-    const p = place(o.at) || (fin(o.x) && fin(o.y) ? xy(o.x, o.y, clean(o.at, 60)) : null), f = place(o.face) || (fin(o.fx) && fin(o.fy) ? xy(o.fx, o.fy) : null);
-    if (o.order !== 'hold' && !p) { dropped.push({ unit, why: `no such place "${clean(o.at, 30)}"` }); continue; }
+    const loading = o.order === 'load', squad = loading ? clean(o.at, 8).toUpperCase() : '';
+    if (loading && (!/^R\d+$/.test(squad) || !ctx.units.includes(squad))) { dropped.push({ unit, why: 'no such rifle squad' }); continue; }
+    const p = !loading && (place(o.at) || (fin(o.x) && fin(o.y) ? xy(o.x, o.y, clean(o.at, 60)) : null)), f = place(o.face) || (fin(o.fx) && fin(o.fy) ? xy(o.fx, o.fy) : null);
+    if (!['hold', 'holdfire', 'weaponsfree', 'load', 'unload'].includes(o.order) && !p) { dropped.push({ unit, why: `no such place "${clean(o.at, 30)}"` }); continue; }
     seen.add(key);
     const form = FORMS.includes(o.formation) ? o.formation : FORMS.includes(o.form) ? o.form : '';      // o.form: resolved already
-    orders.push({ unit, order: o.order, x: p ? p.x : null, y: p ? p.y : null, at: p ? p.at : '', fx: f ? f.x : null, fy: f ? f.y : null, form });
+    orders.push({ unit, order: o.order, x: p ? p.x : null, y: p ? p.y : null, at: p ? p.at : squad, fx: f ? f.x : null, fy: f ? f.y : null, form });
   }
   const a = place(raw.artillery);
   const n = Number.isFinite(+raw.nextReviewIn) ? Math.round(Math.min(45, Math.max(10, +raw.nextReviewIn))) : 20;
@@ -93,7 +95,9 @@ export function applyOrders(game, side, plan) {
     const x = hold ? hold.x : o.x, y = hold ? hold.y : o.y;
     // a tank told to fire on a place it has no line to would only shell what stands in the way, its own houses among it
     const blind = type === 'fire' ? game.noLineOfFire(side, o.unit, o.x, o.y) : null;
-    const r = blind ? { ok: false, why: blind } : type === 'smoke' ? game.throwSmoke(side, o.unit, o.x, o.y) : game.order(side, o.unit, { type, x, y, fx: o.fx, fy: o.fy, ambush: o.order === 'ambush', form: o.form || undefined });
+    const discipline = o.order === 'holdfire' ? 'hold' : o.order === 'weaponsfree' ? 'free' : null;
+    const r = discipline ? game.setFireMode(side, o.unit, discipline) : blind ? { ok: false, why: blind } : type === 'smoke' ? game.throwSmoke(side, o.unit, o.x, o.y)
+      : game.order(side, o.unit, { type, x, y, fx: o.fx, fy: o.fy, ambush: o.order === 'ambush', form: o.form || undefined, squad: type === 'load' ? o.at : undefined });
     out.push({ unit: o.unit, order: o.order, at: o.at, form: type !== 'smoke' && o.form ? o.form : undefined, ok: r.ok, why: r.ok ? undefined : r.why, note: hold && r.ok ? (hold.stays ? 'stays in its building' : 'into a building there') : undefined });
   }
   if (plan.artillery) { const r = game.callArtillery(side, plan.artillery.x, plan.artillery.y); out.push({ unit: 'ARTY', order: 'fire mission', at: plan.artillery.at, ok: r.ok, why: r.ok ? undefined : r.why }); }

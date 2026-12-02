@@ -1,5 +1,5 @@
 {
- "_note": "Written by tools/gen_sfx.mjs. sounds.<id>.takes are files in this folder (src: elevenlabs = generated, cc0:<name> = CC0 recording carried over from Tarawa); the engine never plays the same take twice running and synthesises a stand-in for a sound with no file. cat names the level the clip was mastered to (levels: peak-RMS over the loudest 50 ms, dBFS; loops: mean RMS). Loops are WAV and wrap seamlessly. The voice sounds (v_*) are the mortar team's radio lines, spoken, through a radio band.",
+ "_note": "Written by tools/gen_sfx.mjs. sounds.<id>.takes are files in this folder (elevenlabs = generated, derived:<name> = remastered from the named sound, cc0:<name> = CC0 recording carried over from Tarawa). cat records the mastering target (peak-RMS over 50 ms for one-shots, mean RMS for loops). Loops are WAV and wrap seamlessly. Voice clips pass through a radio band.",
  "levels": {
   "gun": -14,
   "explosion": -8,
@@ -55,6 +55,16 @@
     {
      "file": "mg_burst_b.mp3",
      "dur": 1.04,
+     "src": "elevenlabs"
+    }
+   ]
+  },
+  "hmg_burst": {
+   "cat": "gun",
+   "takes": [
+    {
+     "file": "hmg_burst_a.mp3",
+     "dur": 1.55,
      "src": "elevenlabs"
     }
    ]
@@ -245,6 +255,30 @@
     }
    ]
   },
+  "engine_apc": {
+   "cat": "loop",
+   "loop": true,
+   "takes": [
+    {
+     "file": "engine_apc_a.wav",
+     "dur": 4.31,
+     "src": "derived:engine_tank",
+     "note": "Filtered and pitched from the ElevenLabs tank engine loop"
+    }
+   ]
+  },
+  "engine_humvee": {
+   "cat": "loop",
+   "loop": true,
+   "takes": [
+    {
+     "file": "engine_humvee_a.wav",
+     "dur": 2.97,
+     "src": "derived:engine_tank",
+     "note": "Filtered and pitched from the ElevenLabs tank engine loop"
+    }
+   ]
+  },
   "ambience": {
    "cat": "loop",
    "loop": true,
@@ -353,6 +387,36 @@
     {
      "file": "v_tank_spotted_a.mp3",
      "dur": 1.12,
+     "src": "elevenlabs"
+    }
+   ]
+  },
+  "v_under_fire": {
+   "cat": "voice",
+   "takes": [
+    {
+     "file": "v_under_fire_a.mp3",
+     "dur": 1.16,
+     "src": "elevenlabs"
+    }
+   ]
+  },
+  "v_wounded": {
+   "cat": "voice",
+   "takes": [
+    {
+     "file": "v_wounded_a.mp3",
+     "dur": 1.21,
+     "src": "elevenlabs"
+    }
+   ]
+  },
+  "v_man_down": {
+   "cat": "voice",
+   "takes": [
+    {
+     "file": "v_man_down_a.mp3",
+     "dur": 0.71,
      "src": "elevenlabs"
     }
    ]

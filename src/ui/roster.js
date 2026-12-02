@@ -3,7 +3,7 @@
 // insignia, his job and weapon, what he is doing now and how hard he is being shot at; and for the unit its morale,
 // its order, where it is, what it carries and how many of the enemy it has hit. A tank shows its commander, hull,
 // tracks, gun and armour. rosterHtml() builds the panel's markup from the game as it stands; the HUD puts it up.
-import { RULES, UNITS, W, TANK, OK, DEAD, PRONE } from '../sim/data.js';
+import { RULES, UNITS, W, VEHICLES, OK, DEAD, PRONE } from '../sim/data.js';
 
 const esc = (s) => String(s).replace(/[&<>"]/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;' }[c]));
 const hashOf = (s) => { let h = 2166136261; for (let i = 0; i < s.length; i++) { h ^= s.charCodeAt(i); h = Math.imul(h, 16777619); } return h >>> 0; };
@@ -57,7 +57,7 @@ const GUN = {
   rocket: 'M3.4 5 H25 M25 2.4 L28.8 5 L25 7.6 M1.4 3.4 V6.6 M12 5.4 L11 9.2 M16.4 5.4 V8.4',
   mortar: 'M9 8.8 L20.4 1.6 M4.6 9.2 H13 M17 3.8 L15 9.2 M17 3.8 L22.4 9.2',
 };
-const gun = (w) => `<svg class="ro-gun${w === 'rocket' ? ' fat' : ''}" viewBox="0 0 30 10" aria-hidden="true"><path d="${GUN[w] || GUN.rifle}"/></svg>`;
+const gun = (w) => `<svg class="ro-gun${w === 'rocket' ? ' fat' : ''}" viewBox="0 0 30 10" aria-hidden="true"><path d="${GUN[w === 'hmg' ? 'lmg' : w] || GUN.rifle}"/></svg>`;
 
 const JOB = {
   rifle: (i) => i === 0 ? 'Squad leader' : i === 1 ? 'Second in command' : 'Rifleman',
@@ -65,6 +65,7 @@ const JOB = {
   sniper: (i) => i === 0 ? 'Sniper' : 'Second sniper',
   rocket: (i, w) => w === 'rocket' ? 'Launcher' : 'Loader',
   mortar: (i) => i === 0 ? 'Mortar No. 1' : 'Mortar No. 2',
+  mg: (i, w) => w === 'hmg' ? 'Gunner' : 'Assistant gunner',
 };
 const HAT = { rifle: 'helmet', rocket: 'helmet', mortar: 'helmet', commando: 'beret', sniper: 'scrim', tank: 'tanker' };
 
@@ -72,6 +73,7 @@ const HAT = { rifle: 'helmet', rocket: 'helmet', mortar: 'helmet', commando: 'be
 function condition(g, u, m) {
   if (m.state === DEAD) return ['dead', 'Killed'];
   if (m.state !== OK) return ['down', 'Wounded'];
+  if (u.carrierUid != null) return ['fit', 'Embarked'];
   if (u.state === 'broken') return ['pin', 'Running'];
   if (m.supp >= S.pinned) return ['pin', 'Pinned down'];
   if (g.t - m.firedT < 1.5) return ['fire', 'Firing'];
@@ -86,6 +88,7 @@ const chip = (text, cls = '') => `<span class="ro-chip ${cls}">${esc(text)}</spa
 
 // where a unit is, in words
 function place(g, u) {
+  if (u.carrierUid != null) return `Aboard ${g.units[u.carrierUid].id}`;
   if (u.bld >= 0) { const b = g.buildings[u.bld]; return `In ${b && b.name ? 'the ' + b.name : 'a building'} at ${g.nearestLandmark(u.x, u.y).name}`; }
   const n = g.nearestLandmark(u.x, u.y);
   return n.d < 15 ? `At ${n.name}` : `${n.d} m from ${n.name}`;
@@ -93,17 +96,20 @@ function place(g, u) {
 
 // order: what the unit is doing, as its card says it
 export function rosterHtml(g, u, order) {
-  const spec = UNITS[u.kind], side = u.side;
-  const title = `<div class="ro-title"><b>${esc(u.label)}</b>${chip(u.id, 'id')}<span class="ro-kind">${esc(spec.name)}</span>${u.kind === 'tank' ? '' : `<span class="ro-form" title="Formation">${FORM[u.form][0]} ${FORM[u.form][1]}</span>`}</div>`;
-  if (u.kind === 'tank') {
-    const hp = Math.round(100 * u.hp / TANK.hp), look = !u.alive ? 'dead' : g.t < u.shockT ? 'supp' : g.t - u.firedT < 1.5 ? 'fire' : 'fit';
-    const gunLine = !u.alive ? 'Knocked out' : u.cdMain > 0.2 ? `Loading, ${u.cdMain.toFixed(0)} s` : 'Loaded';
+  const spec = UNITS[u.kind], side = u.side, vehicle = VEHICLES[u.kind];
+  const title = `<div class="ro-title"><b>${esc(u.label)}</b>${chip(u.id, 'id')}<span class="ro-kind">${esc(spec.name)}</span>${vehicle || u.carrierUid != null ? '' : `<span class="ro-form" title="Formation">${FORM[u.form][0]} ${FORM[u.form][1]}</span>`}</div>`;
+  if (vehicle) {
+    const hp = Math.round(100 * u.hp / vehicle.hp), look = !u.alive ? 'dead' : g.t < u.shockT ? 'supp' : g.t - u.firedT < 1.5 ? 'fire' : 'fit';
+    const passenger = g.units[u.passengerUid], runningGear = u.kind === 'tank' ? 'Tracks' : 'Wheels';
+    const mount = u.kind === 'tank' ? `Tank commander · ${W.cannon.name} and ${W.coax.name}` : u.kind === 'humvee' ? W.mk19.name : 'Transport crew';
+    const status = u.kind === 'tank' ? 'Gun: ' + (!u.alive ? 'Knocked out' : u.cdMain > 0.2 ? `Loading, ${u.cdMain.toFixed(0)} s` : 'Loaded')
+      : u.kind === 'humvee' ? `HE ${u.he} · Smoke ${u.smk}` : passenger ? `${passenger.id} · ${passenger.fit} aboard` : 'Empty · one rifle squad';
     return `<div class="ro-head s${side}">${title}<div class="ro-line">${esc(u.alive ? place(g, u) : 'Destroyed')} · <em>${esc(order)}</em></div>`
       + `<div class="ro-bars"><span>Hull</span>${meter(hp < 35 ? 'bad' : hp < 65 ? 'warn' : 'good', hp, 'Hull')}<b>${hp}%</b></div>`
-      + `<div class="ro-chips">${chip(u.immob ? 'Tracks: immobilised' : 'Tracks: sound', u.immob ? 'bad' : '')}${chip('Gun: ' + gunLine)}${u.kills ? chip(`Enemy hit: ${u.kills}`, 'tally') : ''}</div></div>`
-      + `<div class="ro-men"><div class="ro-man ${look}">${portrait(u.cmdr, side, 'tanker', look)}<div class="ro-who"><div class="ro-name">${insignia('Lt')}<b>${esc(u.cmdr.split(' ')[0])}</b> ${esc(u.cmdr.split(' ').slice(1).join(' '))}</div><div class="ro-job">Tank commander · ${esc(W.cannon.name)} and ${esc(W.coax.name)}</div></div>`
+      + `<div class="ro-chips">${chip(runningGear + (u.immob ? ': immobilised' : ': sound'), u.immob ? 'bad' : '')}${chip(status)}${u.kills ? chip(`Enemy hit: ${u.kills}`, 'tally') : ''}</div></div>`
+      + `<div class="ro-men"><div class="ro-man ${look}">${portrait(u.cmdr, side, 'tanker', look)}<div class="ro-who"><div class="ro-name">${insignia(spec.ranks[0])}<b>${esc(u.cmdr.split(' ')[0])}</b> ${esc(u.cmdr.split(' ').slice(1).join(' '))}</div><div class="ro-job">${esc(mount)}</div></div>`
       + `<div class="ro-cond"><span>${!u.alive ? 'Lost' : look === 'supp' ? 'Shaken by a hit' : look === 'fire' ? 'Firing' : Math.abs(u.speed) > 0.3 ? 'Moving' : 'Ready'}</span></div></div>`
-      + `<div class="ro-armour"><span>Armour</span><b>${TANK.armor[0]}</b> front <b>${TANK.armor[1]}</b> side <b>${TANK.armor[2]}</b> rear, mm. Rockets beat the side and rear.</div></div>`;
+      + `<div class="ro-armour"><span>Armour</span><b>${vehicle.armor[0]}</b> front <b>${vehicle.armor[1]}</b> side <b>${vehicle.armor[2]}</b> rear, mm.${u.kind === 'tank' ? ' Rockets beat the side and rear.' : ''}</div></div>`;
   }
   const fit = u.men.filter(m => m.state === OK).length, dead = u.men.filter(m => m.state === DEAD).length, down = u.men.length - fit - dead;
   const mor = Math.round(u.morale), ms = u.mission;

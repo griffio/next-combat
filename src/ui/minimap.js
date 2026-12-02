@@ -1,8 +1,11 @@
 // The minimap: the whole battlefield in a corner of the screen. The ground (pasture, fields, woods, roads, hedges,
-// walls, buildings, ruins, with the hills shaded) is drawn once into a small picture and again whenever a building
-// comes down; over it, several times a second: the flags in their owners' colours, the player's units, the enemy
+// walls, buildings, ruins, with the hills shaded) is cached and patched when terrain changes;
+// over it, several times a second: the flags in their owners' colours, the player's units, the enemy
 // units his men can see or saw lately, where fire missions are falling, and the outline of what the main view
 // shows. A press or a drag on it takes the main view there.
+import { mapCoordinate, mapWorldCoordinate } from './camera.js';
+import { knownMine } from '../sim/specialists.js';
+import { RULES, isVehicle } from '../sim/data.js';
 import { F } from '../world/terrain.js';
 import { clamp } from '../util.js';
 
@@ -10,18 +13,58 @@ const N = 250;                       // the picture's size in pixels: every seco
 const SIDE = ['#6fb1e6', '#e8705a'], INK = '#e9e6d6', AMBER = '#e6b455';
 // ground colours: pasture, stubble, ploughed, track, cobbles, wood, hedge, wall, roof, ruin
 const C = { meadow: [92, 114, 62], stubble: [172, 154, 108], plough: [104, 84, 62], dirt: [150, 134, 106], cobble: [132, 130, 124],
-  wood: [50, 72, 38], hedge: [38, 58, 28], wall: [156, 152, 142], roof: [164, 104, 78], ruin: [118, 110, 100] };
+  wood: [50, 72, 38], hedge: [38, 58, 28], wall: [156, 152, 142], roof: [164, 104, 78], ruin: [118, 110, 100],
+  water: [58, 107, 116], ford: [118, 137, 112], footbridge: [179, 151, 111], bridge: [178, 174, 160] };
+
+export function bakeMapTerrain(T, canvas, change = null, urban = false) {
+  const sx = T.nx / N, sy = T.ny / N;
+  let x0 = 0, y0 = 0, x1 = N, y1 = N;
+  if (change) {
+    // Hill shading also samples two terrain cells beyond each pixel's centre.
+    x0 = Math.max(0, Math.floor((change.x0 - 2) / sx)); y0 = Math.max(0, Math.floor((change.y0 - 2) / sy));
+    x1 = Math.min(N, Math.ceil((change.x1 + 3) / sx)); y1 = Math.min(N, Math.ceil((change.y1 + 3) / sy));
+  } else if (canvas.width !== N || canvas.height !== N) { canvas.width = canvas.height = N; }
+  const w = x1 - x0, ctx = canvas.getContext('2d'), img = ctx.createImageData(w, y1 - y0), d = img.data;
+  const colour = [0, 0, 0];
+  const court = urban ? [166, 152, 125] : C.plough, paving = urban ? [120, 124, 121] : C.cobble;
+  const mix = (b, t) => {
+    colour[0] += (b[0] - colour[0]) * t;
+    colour[1] += (b[1] - colour[1]) * t;
+    colour[2] += (b[2] - colour[2]) * t;
+  };
+  for (let py = y0; py < y1; py++) for (let px = x0; px < x1; px++) {
+    const cx = Math.min(T.nx - 1, Math.floor((px + 0.5) * sx)), cy = Math.min(T.ny - 1, Math.floor((py + 0.5) * sy)), k = cy * T.nx + cx, fl = T.flags[k];
+    colour[0] = C.meadow[0]; colour[1] = C.meadow[1]; colour[2] = C.meadow[2];
+    mix(C.stubble, T.splat[k * 4] / 255); mix(court, T.splat[k * 4 + 1] / 255);
+    mix(C.dirt, T.splat[k * 4 + 2] / 255); mix(paving, T.splat[k * 4 + 3] / 255);
+    if (T.veg[k] > 0.25 && !(fl & F.ROAD)) mix(C.wood, Math.min(1, (T.veg[k] - 0.25) * 2.2));
+    let c = colour;
+    if (fl & F.HEDGE) c = C.hedge;
+    if (fl & F.WALL) c = C.wall;
+    if (fl & F.RUBBLE) c = C.ruin;
+    if (fl & F.BUILDING) c = C.roof;
+    if (fl & F.WATER) c = C.water;
+    else if (fl & F.BRIDGE) c = fl & F.FOOT_ONLY ? C.footbridge : C.bridge;
+    else if (fl & F.FOOT_ONLY) c = C.ford;
+    // hills: lighter where the ground faces the north-west, darker where it faces away; higher ground a little paler
+    const xl = Math.max(0, cx - 2), xr = Math.min(T.nx - 1, cx + 2), yu = Math.max(0, cy - 2), yd = Math.min(T.ny - 1, cy + 2);
+    const sh = fl & F.WATER ? 1 : clamp(1 + ((T.ground[cy * T.nx + xr] - T.ground[cy * T.nx + xl]) + (T.ground[yd * T.nx + cx] - T.ground[yu * T.nx + cx])) * 0.11, 0.72, 1.3) * (0.94 + clamp(T.ground[k], 0, 20) * 0.006);
+    const o = ((py - y0) * w + px - x0) * 4;
+    d[o] = clamp(c[0] * sh, 0, 255); d[o + 1] = clamp(c[1] * sh, 0, 255); d[o + 2] = clamp(c[2] * sh, 0, 255); d[o + 3] = 255;
+  }
+  ctx.putImageData(img, x0, y0);
+}
 
 export class Minimap {
   constructor(canvas, app) {
     this.c = canvas; this.ctx = canvas.getContext('2d'); this.app = app;
-    this.base = document.createElement('canvas'); this.base.width = this.base.height = N;
-    this.g = null; this.key = ''; this.acc = 1; this.size = 0;
+    this.base = document.createElement('canvas');
+    this.g = null; this.terrainRevision = null; this.acc = 1;
     // a press or a drag moves the view: the place under the pointer becomes its middle
     const go = (e) => {
       const g = this.g; if (!g) return;
       const r = canvas.getBoundingClientRect();
-      app.cam.x = clamp((e.clientX - r.left) / r.width, 0, 1) * g.map.w; app.cam.y = clamp((e.clientY - r.top) / r.height, 0, 1) * g.map.h; app.fly = null;
+      app.cam.x = mapWorldCoordinate(e.clientX - r.left, r.width, g.map.w, app.viewSign); app.cam.y = mapWorldCoordinate(e.clientY - r.top, r.height, g.map.h, app.viewSign); app.fly = null;
       this.acc = 1;
     };
     let held = false;
@@ -29,29 +72,13 @@ export class Minimap {
     canvas.addEventListener('pointermove', (e) => { if (held) go(e); });
     for (const t of ['pointerup', 'pointercancel']) canvas.addEventListener(t, () => { held = false; });
   }
-  setGame(g) { this.g = g; this.key = ''; this.acc = 1; }
+  setGame(g) { this.g = g; this.terrainRevision = null; this.acc = 1; }
 
-  // the ground, once: a colour for each terrain cell from what is on it, lit from the north-west like the map
   bake() {
-    const g = this.g, T = g.T, step = T.nx / N, img = this.base.getContext('2d').createImageData(N, N), d = img.data;
-    const mix = (a, b, t) => [a[0] + (b[0] - a[0]) * t, a[1] + (b[1] - a[1]) * t, a[2] + (b[2] - a[2]) * t];
-    for (let py = 0; py < N; py++) for (let px = 0; px < N; px++) {
-      const cx = Math.min(T.nx - 1, Math.floor((px + 0.5) * step)), cy = Math.min(T.ny - 1, Math.floor((py + 0.5) * step)), k = cy * T.nx + cx, fl = T.flags[k];
-      let c = C.meadow;
-      c = mix(c, C.stubble, T.splat[k * 4] / 255); c = mix(c, C.plough, T.splat[k * 4 + 1] / 255);
-      c = mix(c, C.dirt, T.splat[k * 4 + 2] / 255); c = mix(c, C.cobble, T.splat[k * 4 + 3] / 255);
-      if (T.veg[k] > 0.25 && !(fl & F.ROAD)) c = mix(c, C.wood, Math.min(1, (T.veg[k] - 0.25) * 2.2));
-      if (fl & F.HEDGE) c = C.hedge;
-      if (fl & F.WALL) c = C.wall;
-      if (fl & F.RUBBLE) c = C.ruin;
-      if (fl & F.BUILDING) c = C.roof;
-      // hills: lighter where the ground faces the north-west, darker where it faces away; higher ground a little paler
-      const xl = Math.max(0, cx - 2), xr = Math.min(T.nx - 1, cx + 2), yu = Math.max(0, cy - 2), yd = Math.min(T.ny - 1, cy + 2);
-      const sh = clamp(1 + ((T.ground[cy * T.nx + xr] - T.ground[cy * T.nx + xl]) + (T.ground[yd * T.nx + cx] - T.ground[yu * T.nx + cx])) * 0.11, 0.72, 1.3) * (0.94 + clamp(T.ground[k], 0, 20) * 0.006);
-      const o = (py * N + px) * 4;
-      d[o] = clamp(c[0] * sh, 0, 255); d[o + 1] = clamp(c[1] * sh, 0, 255); d[o + 2] = clamp(c[2] * sh, 0, 255); d[o + 3] = 255;
-    }
-    this.base.getContext('2d').putImageData(img, 0, 0);
+    const T = this.g.T, changes = T.changesSince(this.terrainRevision);
+    if (!changes) bakeMapTerrain(T, this.base, null, this.g.map.urban);
+    else for (const rect of changes) bakeMapTerrain(T, this.base, rect, this.g.map.urban);
+    this.terrainRevision = T.revision;
   }
 
   // dt: real seconds since the last call. Redrawn about eight times a second, and at once after a press.
@@ -63,44 +90,79 @@ export class Minimap {
     const css = this.c.clientWidth, dpr = Math.min(2, window.devicePixelRatio || 1), px = Math.round(css * dpr);
     if (px < 8) return;
     if (this.c.width !== px) { this.c.width = this.c.height = px; }
-    const key = g.buildings.reduce((n, b) => n + (b.state >= 2 ? 1 : 0), 0) + '|' + g.map.name;
-    if (key !== this.key) { this.key = key; this.bake(); }
-    const ctx = this.ctx, s = px / g.map.w, me = app.side, t = g.t;
-    ctx.setTransform(1, 0, 0, 1, 0, 0); ctx.imageSmoothingEnabled = true; ctx.drawImage(this.base, 0, 0, px, px);
+    if (g.T.revision !== this.terrainRevision) this.bake();
+    const ctx = this.ctx, me = app.side;
+    const X = x => mapCoordinate(x, g.map.w, px, app.viewSign), Y = y => mapCoordinate(y, g.map.h, px, app.viewSign);
+    ctx.setTransform(1, 0, 0, 1, 0, 0); ctx.imageSmoothingEnabled = true;
+    ctx.save();
+    if (app.viewSign === -1) { ctx.translate(px, px); ctx.rotate(Math.PI); }
+    ctx.drawImage(this.base, 0, 0, px, px); ctx.restore();
     ctx.lineJoin = 'round';
+    ctx.strokeStyle = '#d5bd8b'; ctx.lineWidth = 1.5 * dpr;
+    for (const p of g.map.positions || []) {
+      ctx.beginPath();
+      if (p.kind === 'foxholes') ctx.arc(X(p.x), Y(p.y), 2 * dpr, 0, Math.PI * 2);
+      else { const a = p.slots[0], b = p.slots[p.slots.length - 1]; ctx.moveTo(X(a[0]), Y(a[1])); ctx.lineTo(X(b[0]), Y(b[1])); }
+      ctx.stroke();
+    }
+    for (const mine of g.mines) {
+      if (!knownMine(mine, me)) continue;
+      const x = X(mine.x), y = Y(mine.y), r = 2.7 * dpr;
+      ctx.fillStyle = mine.side === me ? AMBER : SIDE[mine.side];
+      ctx.beginPath(); ctx.moveTo(x, y - r); ctx.lineTo(x + r, y); ctx.lineTo(x, y + r); ctx.lineTo(x - r, y); ctx.closePath(); ctx.fill();
+    }
     // fire missions falling: a ring where each is aimed
     ctx.lineWidth = 1.5 * dpr;
-    for (const m of g.missions) if (m.side === me || app.reveal) { ctx.strokeStyle = AMBER; ctx.beginPath(); ctx.arc(m.x * s, m.y * s, 5 * dpr, 0, 6.2832); ctx.stroke(); }
+    for (const m of g.missions) if (m.side === me || app.reveal) { ctx.strokeStyle = AMBER; ctx.beginPath(); ctx.arc(X(m.x), Y(m.y), 5 * dpr, 0, 6.2832); ctx.stroke(); }
     // flags: a disc in the owner's colour, ringed in the colour of whoever is taking it
     for (const f of g.flags) {
-      ctx.fillStyle = SIDE[f.owner]; ctx.strokeStyle = f.capBy >= 0 ? SIDE[f.capBy] : '#14170f'; ctx.lineWidth = (f.capBy >= 0 ? 2.5 : 1.5) * dpr;
-      ctx.beginPath(); ctx.arc(f.x * s, f.y * s, 5.5 * dpr, 0, 6.2832); ctx.fill(); ctx.stroke();
-      ctx.fillStyle = '#14170f'; ctx.font = `700 ${7.5 * dpr}px sans-serif`; ctx.textAlign = 'center'; ctx.textBaseline = 'middle'; ctx.fillText(f.id, f.x * s, f.y * s + 0.5 * dpr);
+      ctx.fillStyle = SIDE[f.owner] ?? INK; ctx.strokeStyle = f.capBy >= 0 ? SIDE[f.capBy] : '#14170f'; ctx.lineWidth = (f.capBy >= 0 ? 2.5 : 1.5) * dpr;
+      ctx.beginPath(); ctx.arc(X(f.x), Y(f.y), 5.5 * dpr, 0, 6.2832); ctx.fill(); ctx.stroke();
+      ctx.fillStyle = '#14170f'; ctx.font = `700 ${7.5 * dpr}px sans-serif`; ctx.textAlign = 'center'; ctx.textBaseline = 'middle'; ctx.fillText(f.id, X(f.x), Y(f.y) + 0.5 * dpr);
     }
     // the enemy: seen now, a solid mark; seen a while ago, a hollow one where he was
     const mark = (x, y, tank, r) => { ctx.beginPath(); if (tank) { ctx.moveTo(x, y - r * 1.5); ctx.lineTo(x + r * 1.5, y); ctx.lineTo(x, y + r * 1.5); ctx.lineTo(x - r * 1.5, y); ctx.closePath(); } else ctx.rect(x - r, y - r, r * 2, r * 2); };
     ctx.lineWidth = 1.2 * dpr;
-    if (app.reveal) { for (const u of g.units) if (u.side !== me && u.alive) { ctx.fillStyle = SIDE[u.side]; mark(u.x * s, u.y * s, u.kind === 'tank', 2.4 * dpr); ctx.fill(); } }
-    else for (const c of g.contacts(me)) {
-      mark(c.x * s, c.y * s, c.kind === 'tank', 2.4 * dpr);
-      if (c.age === 0) { ctx.fillStyle = SIDE[1 - me]; ctx.fill(); } else { ctx.strokeStyle = SIDE[1 - me]; ctx.globalAlpha = clamp(1 - c.age / 70, 0.35, 1); ctx.stroke(); ctx.globalAlpha = 1; }
+    if (app.reveal) { for (const u of g.units) if (u.side !== me && u.alive && u.carrierUid == null) { ctx.fillStyle = SIDE[u.side]; mark(X(u.x), Y(u.y), isVehicle(u.kind), 2.4 * dpr); ctx.fill(); } }
+    else {
+      const rough = g.roughContacts(me), roughUnits = rough.length ? new Set(rough.map(c => c.uid)) : null;
+      for (const c of g.contacts(me)) {
+        if (roughUnits?.has(c.uid)) continue;
+        mark(X(c.x), Y(c.y), isVehicle(c.kind), 2.4 * dpr);
+        if (c.age === 0) { ctx.fillStyle = SIDE[1 - me]; ctx.fill(); } else { ctx.strokeStyle = SIDE[1 - me]; ctx.globalAlpha = clamp(1 - c.age / 70, 0.35, 1); ctx.stroke(); ctx.globalAlpha = 1; }
+      }
+      ctx.strokeStyle = AMBER;
+      ctx.setLineDash([2 * dpr, 2 * dpr]);
+      for (const c of rough) {
+        ctx.globalAlpha = 0.8 - (g.t - c.t) / RULES.spot.roughLife * 0.45;
+        ctx.beginPath(); ctx.arc(X(c.x), Y(c.y), Math.max(3 * dpr, RULES.spot.roughGrid * Math.SQRT1_2 * px / g.map.w), 0, Math.PI * 2); ctx.stroke();
+      }
+      ctx.setLineDash([]); ctx.globalAlpha = 1;
     }
     // the player's units: the selected ones ringed in white, the pinned and broken dimmer
     for (const u of g.units) {
-      if (u.side !== me || !u.alive) continue;
+      if (u.side !== me || !u.alive || u.carrierUid != null) continue;
       const sel = app.selected.has(u.uid);
       ctx.globalAlpha = u.state === 'broken' ? 0.5 : u.state === 'pinned' ? 0.75 : 1;
       ctx.fillStyle = SIDE[me]; ctx.strokeStyle = sel ? '#ffffff' : '#10130b'; ctx.lineWidth = (sel ? 1.8 : 1) * dpr;
-      mark(u.x * s, u.y * s, u.kind === 'tank', (sel ? 3.2 : 2.6) * dpr); ctx.fill(); ctx.stroke();
+      mark(X(u.x), Y(u.y), isVehicle(u.kind), (sel ? 3.2 : 2.6) * dpr); ctx.fill(); ctx.stroke();
     }
     ctx.globalAlpha = 1;
     // deploying: the zone the player may use
-    if (app.deploying) { const z = g.zone(me); ctx.strokeStyle = AMBER; ctx.lineWidth = 1.4 * dpr; ctx.setLineDash([4 * dpr, 3 * dpr]); ctx.strokeRect(z[0] * s, z[1] * s, (z[2] - z[0]) * s, (z[3] - z[1]) * s); ctx.setLineDash([]); }
+    if (app.deploying) { const z = g.zone(me); ctx.strokeStyle = AMBER; ctx.lineWidth = 1.4 * dpr; ctx.setLineDash([4 * dpr, 3 * dpr]); ctx.strokeRect(Math.min(X(z[0]), X(z[2])), Math.min(Y(z[1]), Y(z[3])), Math.abs(X(z[2]) - X(z[0])), Math.abs(Y(z[3]) - Y(z[1]))); ctx.setLineDash([]); }
+    for (const p of app.contactAlerts ? app.contactAlerts.active(app.time) : []) {
+      ctx.strokeStyle = p.colour || AMBER; ctx.lineWidth = 1.5 * dpr; ctx.globalAlpha = 1 - (app.time - p.time) / 5;
+      ctx.beginPath(); ctx.arc(X(p.x), Y(p.y), (5 + (app.time - p.time) % 1) * dpr, 0, Math.PI * 2); ctx.stroke();
+    }
+    ctx.globalAlpha = 1;
     // what the main view shows
     const vw = app.viewW / app.cam.zoom, vh = app.viewH / app.cam.zoom;
-    const x0 = clamp((app.cam.x - vw / 2) * s, 0, px), y0 = clamp((app.cam.y - vh / 2) * s, 0, px), x1 = clamp((app.cam.x + vw / 2) * s, 0, px), y1 = clamp((app.cam.y + vh / 2) * s, 0, px);
-    ctx.strokeStyle = 'rgba(20,23,15,0.85)'; ctx.lineWidth = 3 * dpr; ctx.strokeRect(x0, y0, x1 - x0, y1 - y0);
-    ctx.strokeStyle = INK; ctx.lineWidth = 1.4 * dpr; ctx.strokeRect(x0, y0, x1 - x0, y1 - y0);
-    void t;
+    const x0 = clamp(X(app.cam.x - vw / 2), 0, px), y0 = clamp(Y(app.cam.y - vh / 2), 0, px), x1 = clamp(X(app.cam.x + vw / 2), 0, px), y1 = clamp(Y(app.cam.y + vh / 2), 0, px);
+    ctx.strokeStyle = 'rgba(20,23,15,0.85)'; ctx.lineWidth = 3 * dpr; ctx.strokeRect(Math.min(x0, x1), Math.min(y0, y1), Math.abs(x1 - x0), Math.abs(y1 - y0));
+    ctx.strokeStyle = INK; ctx.lineWidth = 1.4 * dpr; ctx.strokeRect(Math.min(x0, x1), Math.min(y0, y1), Math.abs(x1 - x0), Math.abs(y1 - y0));
+    // The real compass stays meaningful when the defender looks south-up.
+    ctx.font = `700 ${9 * dpr}px sans-serif`; ctx.textAlign = 'left'; ctx.textBaseline = 'top';
+    ctx.fillStyle = '#14170f'; ctx.fillRect(3 * dpr, 3 * dpr, 28 * dpr, 14 * dpr);
+    ctx.fillStyle = INK; ctx.fillText(app.viewSign === -1 ? 'S ↑' : 'N ↑', 6 * dpr, 5 * dpr);
   }
 }

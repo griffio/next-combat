@@ -16,6 +16,7 @@ export const OK = 0, DOWN = 1, DEAD = 2;          // a man's state: fit, down (o
 export const W = {
   rifle:  { name: 'assault rifle', eff: 200, range: 400, rate: 2.4, burst: 3, acc: 0.42, sup: 6, lethal: 0.5, aim: 0.6 },
   lmg:    { name: 'machine gun', eff: 220, range: 450, rate: 2.0, burst: 6, acc: 0.34, sup: 9, lethal: 0.5, aim: 0.5 },      // the commandos' weapon: long bursts that keep heads down
+  hmg:    { name: 'heavy machine gun', eff: 340, range: 620, rate: 1.8, burst: 11, acc: 0.25, sup: 11, lethal: 0.5, aim: 0.7 },
   sniper: { name: 'sniper rifle', eff: 500, range: 800, rate: 5, burst: 1, acc: 0.9, sup: 14, lethal: 0.75, aim: 2.2, fear: 5 },
   rocket: { name: 'rocket launcher', eff: 120, range: 220, min: 12, rate: 8, burst: 1, acc: 0.75, sup: 0, aim: 1.5, proj: 95, he: { power: 1.6, r: 5 }, pen: 120, vsVeh: 130, vsStruct: 1 },
   cannon: { name: 'tank gun', eff: 600, range: 1000, min: 20, rate: 6, burst: 1, acc: 0.85, sup: 0, aim: 1.2, proj: 420, he: { power: 2.4, r: 8 }, pen: 110, vsVeh: 120, vsStruct: 1.5 },
@@ -24,6 +25,8 @@ export const W = {
   // hand grenades, carried by the rifle teams (RULES.grenade): thrown, so proj is the speed of the throw
   frag:   { name: 'frag grenade', proj: 15, he: { power: 1.0, r: 4.5 }, pen: 0, vsVeh: 0, vsStruct: 0 },
   smoke:  { name: 'smoke grenade', proj: 15 },
+  mk19:   { name: 'MK19 grenade launcher', min: 30, range: 360, aim: 0.7, rate: 0.4, proj: 95, he: { power: 1.05, r: 5 }, pen: 12, vsVeh: 22, vsStruct: 0.35 },
+  mk19Smoke: { name: 'MK19 grenade launcher', proj: 95, smoke: { r: 10, life: 45 } },
   // the mortar team's tube (RULES.mortar): indirect fire between min and range metres
   mortar: { name: 'mortar', min: 60, range: 650, he: { power: 1.7, r: 8 }, pen: 20, vsVeh: 40, vsStruct: 0.6 },
 };
@@ -48,31 +51,49 @@ export const UNITS = {
     desc: 'Indirect fire to 650 m, 18 HE and 6 smoke rounds. Accurate once someone can watch its rounds land.' },
   tank:     { name: 'Tank', short: 'Tank', letter: 'T', label: 'Tank', ranks: ['Lt'], men: [], eyeQ: 0.55, cost: 250, max: 1,
     desc: 'Cannon and machine gun. Thickest in front, thin at the side and rear; it sees poorly close in. One to a side.' },
+  mg:       { name: 'Machine-gun team', short: 'MG team', letter: 'G', label: 'MG Team', ranks: ['Cpl', 'Pvt'], men: ['hmg', 'rifle'], eyeQ: 1, cost: 100, max: 2, role: 'defend', speed: 0.85,
+    desc: 'Gunner and assistant. Long bursts pin attackers from a building or foxholes. The gun fires only when stationary and slows if one crew member is lost.' },
+  engineer: { name: 'Combat engineers', short: 'Engineers', letter: 'E', label: 'Engineers', ranks: ['Cpl', 'Pvt', 'Pvt'], men: ['rifle', 'rifle', 'rifle'], eyeQ: 1, cost: 120, max: 2, charges: 2,
+    desc: 'Three riflemen with two breach charges. Detect mines while halted or sneaking, then clear them up close.' },
+  flamethrower: { name: 'Flamethrower team', short: 'Flamethrower', letter: 'F', label: 'Flamethrower', ranks: ['Cpl', 'Pvt'], men: ['rifle', 'rifle'], eyeQ: 0.85, cost: 110, max: 2, fuel: 3,
+    desc: 'Two men with three short-range bursts. Pins defenders in buildings, trenches and nearby ground.' },
+  apc: { name: 'Armoured personnel carrier', short: 'APC', letter: 'P', label: 'APC', ranks: ['Sgt'], men: [], eyeQ: 0.5, cost: 95, max: 2,
+    desc: 'Armoured transport for one rifle squad. Select Load beside the squad and Unload when stopped.' },
+  humvee: { name: 'MK19 Humvee', short: 'Humvee', letter: 'H', label: 'Humvee', ranks: ['Cpl'], men: [], eyeQ: 0.6, he: 18, smk: 4, cost: 135, max: 2,
+    desc: 'Fast, lightly armoured fire support with 18 HE and 4 smoke rounds. HE fires in short bursts on command.' },
 };
 export const KINDS = Object.keys(UNITS);
 // What each side has to spend, by role, and the most units a force may have. The defender has the buildings and the
 // first shot; the attacker has more points and more artillery (RULES.arty).
-export const BUDGET = { attack: 1300, defend: 950 }, MAX_UNITS = 12;
+export const BUDGET = { attack: 1500, defend: 1050 }, MAX_UNITS = { attack: 14, defend: 12 };
 // A force is a count of each kind. The standard one for each role, and the ones the computer picks from. Every one
 // of the computer's has the tank: in scripted matches a force without one lost to a force with one nearly every time,
 // whatever else it had (the tank knocks down the houses a defence stands in and kills an attack in the open, and
-// the scripted commander does not hunt it with rockets). Each pairing below came out between 30% and 65% for the
-// attacker over 20 scripted matches.
+// the scripted commander does not hunt it with rockets).
 export const DEFAULT_FORCE = {
-  attack: { rifle: 4, commando: 2, sniper: 1, rocket: 2, mortar: 1, tank: 1 },
-  defend: { rifle: 2, commando: 1, sniper: 1, rocket: 2, mortar: 1, tank: 1 },
+  attack: { rifle: 6, commando: 2, sniper: 1, rocket: 2, mortar: 1, tank: 1 },
+  defend: { rifle: 2, commando: 1, sniper: 1, rocket: 2, mortar: 1, tank: 1, mg: 1 },
+};
+export const VEHICLE_FORCE = {
+  attack: { rifle: 5, commando: 1, sniper: 1, rocket: 2, mortar: 1, tank: 1, apc: 1, humvee: 1 },
+  defend: { rifle: 3, rocket: 2, tank: 1, mg: 1, apc: 1, humvee: 1 },
 };
 export const PRESETS = {
-  attack: [DEFAULT_FORCE.attack, { rifle: 6, commando: 0, sniper: 1, rocket: 2, mortar: 2, tank: 1 }, { rifle: 3, commando: 3, sniper: 1, rocket: 1, mortar: 1, tank: 1 }],
-  defend: [DEFAULT_FORCE.defend, { rifle: 4, commando: 0, sniper: 2, rocket: 2, mortar: 0, tank: 1 }, { rifle: 1, commando: 2, sniper: 1, rocket: 1, mortar: 1, tank: 1 }, { rifle: 3, commando: 0, sniper: 2, rocket: 2, mortar: 1, tank: 1 }],
+  attack: [DEFAULT_FORCE.attack, { rifle: 8, sniper: 1, rocket: 2, mortar: 2, tank: 1 }, { rifle: 5, commando: 3, sniper: 1, rocket: 1, mortar: 1, tank: 1 }],
+  defend: [DEFAULT_FORCE.defend, { rifle: 4, sniper: 2, rocket: 2, tank: 1, mg: 1 }, { rifle: 1, commando: 2, sniper: 1, rocket: 1, mortar: 1, tank: 1, mg: 1 }, { rifle: 3, sniper: 2, rocket: 2, mortar: 1, tank: 1, mg: 1 }],
 };
 export const forceCost = (f) => KINDS.reduce((s, k) => s + (f[k] || 0) * UNITS[k].cost, 0);
 export const forceSize = (f) => KINDS.reduce((s, k) => s + (f[k] || 0), 0);
 // null if the force may take the field in that role, else why not
 export function checkForce(f, role) {
-  for (const k of KINDS) { const n = f[k] || 0; if (!Number.isInteger(n) || n < 0) return 'a count must be a whole number'; if (n > UNITS[k].max) return `no more than ${UNITS[k].max} of ${UNITS[k].name.toLowerCase()}`; }
+  for (const k of KINDS) {
+    const n = f[k] || 0, spec = UNITS[k];
+    if (!Number.isInteger(n) || n < 0) return 'a count must be a whole number';
+    if (n && spec.role && spec.role !== role) return `${spec.name.toLowerCase()}s are available to defenders only`;
+    if (n > spec.max) return `no more than ${spec.max} of ${spec.name.toLowerCase()}`;
+  }
   if (forceCost(f) > BUDGET[role]) return `${forceCost(f) - BUDGET[role]} points over`;
-  if (forceSize(f) > MAX_UNITS) return `no more than ${MAX_UNITS} units`;
+  if (forceSize(f) > MAX_UNITS[role]) return `no more than ${MAX_UNITS[role]} units`;
   if (!((f.rifle || 0) + (f.commando || 0))) return 'a force needs a rifle squad or commandos: only they take and hold flags well';
   return null;
 }
@@ -101,13 +122,24 @@ export function formSlots(form, n) {
 
 // armor: front, side, rear (mm). A round defeats its pen give or take a fifth, so a rocket (96 to 144 mm) beats the
 // front about seven times in ten and the side and rear always; the tank gun (88 to 132) beats the front half the time.
-export const TANK = { len: 7, wid: 3.4, height: 2.5, road: 7, cross: 4.5, accel: 1.4, turn: 0.6, turret: 0.8, hp: 300, armor: [110, 45, 25], sight: 600 };
+// len/wid are the ground footprint for mines and wrecks. The live silhouette also defines the screen it casts.
+export const TANK = { len: 7, wid: 3.4, height: 2.5, hullLength: 9.1, hullWidth: 4.42, coverHeight: 1.9, road: 7, cross: 4.5, accel: 1.4, turn: 0.6, turret: 0.8, hp: 300, armor: [110, 45, 25], sight: 600 };
+export const VEHICLES = {
+  tank: TANK,
+  apc: { len: 6.8, wid: 3, hullLength: 6.8, hullWidth: 3, height: 2.2, coverHeight: 1.9, road: 11, cross: 6, accel: 2.6, turn: 1.0, hp: 165, armor: [35, 25, 17], sight: 470, seats: 7 },
+  humvee: { len: 4.9, wid: 2.38, hullLength: 4.9, hullWidth: 2.38, height: 2.2, coverHeight: 1.65, road: 14, cross: 7.5, accel: 3.5, turn: 1.4, turret: 2.2, hp: 75, armor: [13, 9, 6], sight: 500 },
+};
+export const isVehicle = kind => Object.hasOwn(VEHICLES, kind);
+export const contactLabel = kind => !isVehicle(kind) ? 'infantry' : kind === 'tank' ? 'tank' : UNITS[kind].short;
 
 export const RULES = {
   dt: 0.05,                 // fixed sim step: 20 Hz
   matchTime: 1200,          // 20 minutes
   hitScale: 0.22,           // global scale on small-arms hit chance: sets how long a firefight lasts
   speed: { move: 1.7, rush: 3.9, flee: 4.2, sneak: 0.6 },      // sneak: the crawl
+  scoutCrawl: 25, // scripted snipers walk the long approach, then crawl this final distance
+  firingPosition: { cover: .8, window: .45 }, // Defend/Ambush: prefer clearer lanes between otherwise covered places
+  incomingFire: { life: 8, decay: 4, visible: 6, warning: 12 }, // coarse direction feedback, measured in game seconds
   sneakRoute: 1.8,          // a crawl keeps this much harder to the covered route than a move does (times coverRoute)
   sneakSpot: 1.15,          // a crawling man is this much easier to see than a still one (a walking man: 1.6)
   // a man's suppression, 0..100: bullets and blasts add to it, time takes it off
@@ -125,7 +157,8 @@ export const RULES = {
     inBuilding: 2, friends: 1.5, friendRadius: 60,
     threatRadius: 300, fleeRun: 60,
   },
-  spot: { R: 800, interval: 0.5, hold: 3.5, lastSeen: 60, fired: 1.5 },
+  spot: { R: 800, interval: 0.5, hold: 3.5, lastSeen: 60, fired: 1.5,
+    confirmInfantry: 180, confirmTank: 300, confirmWithin: 3, roughGrid: 40, roughLife: 6 },
   flag: { r: 25, capture: 10, decay: 20 },
   // Off-map artillery: a mission is `shells` rounds on one place, the first landing `delay` seconds after the call
   // (`regDelay` on a registered spot). It ranges in as the mortar does, by observers alone, the guns being off the
@@ -144,6 +177,8 @@ export const RULES = {
   // smokeLife, thins over its last smokeFade, drifts on the wind, and hides smokeK of concealment per metre of sight
   // line through it (ten metres of smoke is as good as a wall).
   grenade: { range: 32, min: 7, cooldown: 7, teamGap: 2.5, safe: 7, smokeRange: 35, smokeLife: 50, smokeR: 9, smokeGrow: 5, smokeFade: 10, smokeK: 0.2, wind: [0.22, 0.07] },
+  transport: { loadRange: 16 },
+  mk19: { heBurst: 3, scatter: [1.1, 0.009] },
   // The mortar. It fires only when told to (a fire or a smoke order), from where it stands, never from inside a
   // building, and needs `setup` seconds after it stops moving. How accurate it is depends on who can see the target:
   //  - a mission's first round is off by an aiming error (sigma, m) of base + share of the range, by who sees the
@@ -158,7 +193,11 @@ export const RULES = {
   mortar: { setup: 8, flight: [7, 70], gap: 3.2, adjust: 3, rounds: 6, smokeRounds: 3, disp: [2.5, 0.012],
     aim: { direct: [6, 0.03], observed: [10, 0.055], blind: [22, 0.11] }, correct: 0.45, ranged: 7, reg: [50, 3, 0.1],
     warn: 1.2, duck: 22, smokeR: 13, smokeLife: 75 },      // flight: seconds = [0] + range / [1]; duck: men this near the whistle go flat
-  ambushRange: 60,          // an ambushing team holds its fire until an enemy is this close, or it is fired on
+  ambushRanges: { rifle: 100, commando: 80, sniper: 180, rocket: 90, mg: 220 },
+  ambushArc: Math.PI / 3, // half-angle: 120 degrees in front of the unit
+  ambushClose: 15, // immediate visible threats may spring an ambush from any direction
+  ambushRange: 60,          // fallback trigger for kinds without a dedicated ambush range
+  routeConceal: { move: 0.25, sneak: 1.8 }, // open-ground movement cost, in addition to known fire risk
   coverRoute: 5,            // how strongly a cautious attacker's route keeps out of sight of the flags (0: shortest way)
   // formations (FORMS above). gap: metres between men; reach: how far from his place in the formation a halted man
   // will go for better cover;

@@ -1,6 +1,9 @@
 // WGSL shaders: textured terrain with relief shading, atlas sprites, shader-drawn roofs, effects, cast shadows,
 // ground decals. Layouts match renderer.js (one bind group, one 16-float instance format).
+import { ROAD_TILE, ROAD_SEGMENT_WORDS } from './road-index.js';
 
+export const MAX_ROADS = 56;
+export const MAT_LAYERS = 20;
 const COMMON = /* wgsl */`
 struct U {
   cam: vec4f,    // cx, cy, zoom (device px per m), time
@@ -9,12 +12,24 @@ struct U {
   amb: vec4f,    // tint rgb, ambient
   misc: vec4f,   // contour strength 0..1, nLights, viewshed on, number of road segments
   sun: vec4f,    // sun dir xyz, shadow strength
-  tiles: array<vec4f, 3>,    // metres per repeat of each material layer (assets/tex/manifest.json)
+  tiles: array<vec4f, ${MAT_LAYERS / 4}>,    // metres per repeat of each material layer (assets/tex/manifest.json)
   lights: array<vec4f, 12>,  // 6 lights: (x, y, radius, intensity), (r, g, b, unused)
-  roads: array<vec4f, 16>,   // road centre lines, a segment each: (ax, ay, bx, by)
-  roadW: array<vec4f, 4>,    // each segment's half width (m)
-  sky: vec4f,    // cloud cover 0..1, how dark a cloud's shadow is 0..1, ground mist 0..1, unused
-  wind: vec4f,   // the clouds' drift x, y (m/s), their size (m), unused
+  roads: array<vec4f, ${MAX_ROADS}>,   // road centre lines, a segment each: (ax, ay, bx, by)
+  roadW: array<vec4f, ${MAX_ROADS / 4}>,    // each segment's half width (m)
+  sky: vec4f,    // cloud cover, cloud shadow strength, ground mist, viewshed blend weight
+  wind: vec4f,   // the clouds' drift x, y (m/s), their size (m), water height (m)
+  ford: vec4f,   // west/east texture bounds, centre y, half width
+  bridge: vec4f, // west/east abutments, centre y, half width
+  surface: vec4f, // special paving, terrain detail, surface tones, indexed road count
+  farmLane: vec4f, // the ends of the farm lane, or zero
+  footbridge: vec4f, // west/east abutments, centre y, half width
+  tram: vec4f, // tram index offset and market paving orientation
+  market: vec4f, // centre and dimensions of the market court
+  fieldRows: vec4f, // active bounds for the ploughed field's curved rows, or zero
+  gravelBar: vec4f, // first, widest and last rows of the bend, then the maximum east-bank inset
+  quarryCut: vec4f, // rock face centre, half length, cut depth
+  relayApproach: vec4f, // bounds of the south approach to Relay Hut, or zero
+  eastSaddle: vec4f, // bounds between East Saddle and South Pine Draw, or zero
 };
 @group(0) @binding(0) var<uniform> u: U;
 @group(0) @binding(3) var samp: sampler;               // clamp, trilinear
@@ -25,7 +40,24 @@ struct U {
 @group(0) @binding(8) var matAlb: texture_2d_array<f32>;   // materials, layer order of assets/tex/manifest.json
 @group(0) @binding(9) var matNrm: texture_2d_array<f32>;
 @group(0) @binding(10) var matSamp: sampler;
-@group(0) @binding(15) var visTex: texture_2d<f32>;    // viewshed of the selected unit over the whole map (r)
+@group(0) @binding(15) var visTex: texture_2d<f32>;    // selected observer: visible body fraction (r), transmission through concealment (g)
+@group(0) @binding(16) var previousVisTex: texture_2d<f32>;
+
+fn surfaceMaterial(p: vec2f, metresPerPixel: f32, layer: i32, fallback: vec3f, sun: vec2f) -> vec3f {
+  if (textureNumLayers(matAlb) <= u32(layer)) { return fallback; }
+  let tile = u.tiles[layer / 4][layer % 4];
+  let uv = p / tile;
+  let lod = max(0.0, log2(f32(textureDimensions(matAlb).x) * metresPerPixel / tile));
+  let col = textureSampleLevel(matAlb, matSamp, uv, layer, lod).rgb;
+  let n = textureSampleLevel(matNrm, matSamp, uv, layer, lod).rg * 2.0 - 1.0;
+  let relief = smoothstep(4.0, 18.0, tile / metresPerPixel);
+  return col * (1.0 + relief * 0.32 * dot(vec2f(n.x, -n.y), sun));
+}
+
+// Capstones and the exposed tops of building walls are horizontal in the map view.
+fn masonry(p: vec2f, metresPerPixel: f32) -> vec3f {
+  return surfaceMaterial(p, metresPerPixel, 12, vec3f(0.56, 0.53, 0.46), normalize(u.sun.xyz).xy);
+}
 
 // cast shadow at a framebuffer pixel, scaled by shadow strength
 const SHADOW_DIM: f32 = 0.5;
@@ -60,8 +92,8 @@ fn cloudAt(p: vec2f) -> f32 {
   let edge = mix(0.74, 0.30, u.sky.x);
   return smoothstep(edge - 0.09, edge + 0.09, n);
 }
-fn lighting(p: vec2f, base: vec3f, emissive: f32) -> vec3f {
-  var l = u.amb.rgb * u.amb.w * mix(vec3f(1.0), vec3f(0.96, 0.985, 1.05) * (1.0 - u.sky.y), cloudAt(p));      // a cloud's shadow is dimmer and a little cooler
+fn lightingWithCloud(p: vec2f, base: vec3f, emissive: f32, cloud: f32) -> vec3f {
+  var l = u.amb.rgb * u.amb.w * mix(vec3f(1.0), vec3f(0.96, 0.985, 1.05) * (1.0 - u.sky.y), cloud);      // a cloud's shadow is dimmer and a little cooler
   let n = i32(u.misc.y);
   for (var i = 0; i < n; i++) {
     let a = u.lights[i * 2]; let c = u.lights[i * 2 + 1];
@@ -73,17 +105,25 @@ fn lighting(p: vec2f, base: vec3f, emissive: f32) -> vec3f {
   }
   return base * l + base * emissive;
 }
+fn lighting(p: vec2f, base: vec3f, emissive: f32) -> vec3f {
+  return lightingWithCloud(p, base, emissive, cloudAt(p));
+}
 // ground the selected unit cannot see, soft-edged by the bilinear lookup
 fn visDim(c: vec3f, p: vec2f) -> vec3f {
   if (u.misc.z < 0.5) { return c; }
-  let v = textureSampleLevel(visTex, samp, p / u.map.xy, 0.0).r;
+  let uv = p / u.map.xy;
+  var sight = textureSampleLevel(visTex, samp, uv, 0.0).rg;
+  if (u.sky.w < 1.0) { sight = mix(textureSampleLevel(previousVisTex, samp, uv, 0.0).rg, sight, u.sky.w); }
+  let v = sight.r;
   // out of its sight the ground is greyer and a little darker (it was heavily darkened, which hid the map); a pale
   // line marks where its sight ends
   let k = 1.0 - smoothstep(0.0, 0.6, v);
   let l = dot(c, vec3f(0.3, 0.55, 0.15));
   let shaded = mix(c, mix(vec3f(l), c, 0.42) * 0.87, k);
   let rim = smoothstep(0.16, 0.30, v) * smoothstep(0.46, 0.30, v);
-  return mix(shaded, vec3f(0.92, 0.95, 0.88), rim * 0.22);
+  let edge = mix(shaded, vec3f(0.92, 0.95, 0.88), rim * 0.22);
+  let conceal = (1.0 - sight.g) * smoothstep(0.1, 0.6, v);
+  return mix(edge, vec3f(0.73, 0.50, 0.22), conceal * 0.18);
 }
 `;
 
@@ -91,6 +131,9 @@ export const TERRAIN_WGSL = COMMON + /* wgsl */`
 @group(0) @binding(1) var terr: texture_2d<f32>;       // ground m, obstacle height m, vegetation 0..1 (-1 in buildings, -0.5 under wrecks), rubble 0..1
 @group(0) @binding(2) var decal: texture_2d<f32>;
 @group(0) @binding(14) var splatTex: texture_2d<f32>;  // stubble field, ploughed earth, dirt track, cobbled road
+@group(0) @binding(17) var<storage, read> roadIndex: array<u32>;
+@group(0) @binding(18) var plotTone: texture_2d<f32>;
+@group(0) @binding(19) var riverProfile: texture_2d<f32>; // west bank, east bank, rail centre, rail slope
 
 struct VO { @builtin(position) pos: vec4f };
 @vertex fn vs(@builtin(vertex_index) i: u32) -> VO {
@@ -121,14 +164,15 @@ fn matSample(i: i32, w: f32) {
   let tile = u.tiles[i / 4][i % 4];
   // Texture detail only once a tile spans enough pixels; smaller, its repeats read as a regular dot lattice,
   // so blend toward the material's mean colour (1x1 mip) instead.
-  let fade = smoothstep(10.0, 36.0, tile / MPX);
+  // Irregular meadow clumps survive minification better than a grid of furrows or stones.
+  let fade = smoothstep(select(10.0, 8.0, i == 0), select(36.0, 26.0, i == 0), tile / MPX);
   let mean = textureSampleLevel(matAlb, matSamp, vec2f(0.5), i, 9.0).rgb;
   if (fade <= 0.0) { ACC_C += mean * w; return; }
   let uvt = MP / tile;
   let g = MPX / tile;
   let l = MK * 7.0; let fi = floor(l); let f = fract(l);
   // stubble rows and furrows run along x: shift those only along the rows; the cobbles' courses not at all
-  let am = select(select(vec2f(0.37), vec2f(0.37, 0.0), i == 1 || i == 2), vec2f(0.0), i == 4);
+  let am = select(select(vec2f(0.37), vec2f(0.37, 0.0), i == 1 || i == 2), vec2f(0.0), i == 4 || i == 16 || i == 17);
   let oa = sin(vec2f(3.0, 7.0) * fi) * am; let ob = sin(vec2f(3.0, 7.0) * (fi + 1.0)) * am;
   let dx = vec2f(g, 0.0); let dy = vec2f(0.0, g);
   let a = textureSampleGrad(matAlb, matSamp, uvt + oa, i, dx, dy).rgb;
@@ -146,7 +190,7 @@ const RELIEF_LOW = 2.0;      // heights (m) between which the tint runs from low
 const RELIEF_HIGH = 17.0;
 // 1 on a contour line of the given interval (m), about wpx pixels wide; hw = height change per pixel
 // the road a point is on or beside: metres from its centre line, its half width, and the way straight out from it
-fn roadAt(p: vec2f) -> vec4f {
+fn legacyRoadAt(p: vec2f) -> vec4f {
   var bd = 1e9; var bw = 1.0; var bv = vec2f(1.0, 0.0);
   let n = i32(u.misc.w + 0.5);
   for (var i = 0; i < n; i++) {
@@ -158,6 +202,454 @@ fn roadAt(p: vec2f) -> vec4f {
   }
   return vec4f(bd, bw, bv);
 }
+
+struct RoadHit {
+  shape: vec4f, // distance, half width, outward direction
+  along: f32,
+  across: f32,
+  profile: f32,
+};
+fn indexedRoadAt(p: vec2f, base: u32) -> RoadHit {
+  let size = vec2u(roadIndex[base], roadIndex[base + 1u]);
+  let tile = vec2u(clamp(floor(p / ${ROAD_TILE}.0), vec2f(0.0), vec2f(size - 1u)));
+  let range = base + roadIndex[base + 3u] + (tile.y * size.x + tile.x) * 2u;
+  let start = base + roadIndex[range]; let end = start + roadIndex[range + 1u];
+  var hit = RoadHit(vec4f(1e9, 1.0, 1.0, 0.0), 0.0, 0.0, 0.0);
+  for (var i = start; i < end; i++) {
+    let s = base + 4u + roadIndex[i] * ${ROAD_SEGMENT_WORDS}u;
+    let a = vec2f(bitcast<f32>(roadIndex[s]), bitcast<f32>(roadIndex[s + 1u]));
+    let b = vec2f(bitcast<f32>(roadIndex[s + 2u]), bitcast<f32>(roadIndex[s + 3u]));
+    let len = bitcast<f32>(roadIndex[s + 6u]);
+    let dir = (b - a) / len;
+    let rel = p - a;
+    let along = clamp(dot(rel, dir), 0.0, len);
+    let off = rel - dir * along;
+    let d = length(off); let w = bitcast<f32>(roadIndex[s + 4u]);
+    if (d - w < hit.shape.x - hit.shape.y) {
+      hit = RoadHit(vec4f(d, w, off / max(d, 1e-3)), bitcast<f32>(roadIndex[s + 5u]) + along,
+        dot(rel, vec2f(-dir.y, dir.x)), bitcast<f32>(roadIndex[s + 7u]));
+    }
+  }
+  return hit;
+}
+fn roadHitAt(p: vec2f, enhanced: bool) -> RoadHit {
+  if (enhanced) { return indexedRoadAt(p, 0u); }
+  return RoadHit(legacyRoadAt(p), 0.0, 0.0, 0.0);
+}
+
+// The lane opens into both the main road and the yard. Keep this footprint independent
+// from the nearest-segment choice so the turn survives a change of segment at the junction.
+fn farmEntrance(p: vec2f, grain: f32, grit: f32) -> vec3f {
+  let a = u.farmLane.xy; let delta = u.farmLane.zw - a;
+  if (abs(p.x - a.x) > 15.0 || abs(p.y - a.y) > 47.0 || dot(delta, delta) < 0.01) { return vec3f(0.0); }
+  let len = length(delta); let dir = delta / len;
+  let along = dot(p - a, dir);
+  let across = dot(p - a, vec2f(-dir.y, dir.x));
+  let join = 1.0 - smoothstep(0.0, 11.0, abs(along - across * 0.16 - 1.0));
+  let yard = smoothstep(len - 12.0, len - 2.0, along) * (1.0 - smoothstep(len + 1.0, len + 9.0, along));
+  let width = 1.5 + join * 4.4 + yard * 3.9;
+  let worn = (1.0 - smoothstep(width - 0.9, width + 1.5, abs(across) + (grain - 0.5) * 1.5))
+    * smoothstep(-3.0, 1.0, along) * (1.0 - smoothstep(len + 4.0, len + 9.0, along));
+  let bend = abs(abs(across + (grain - 0.5) * 0.46) - (0.95 + 1.65 * join + yard * 1.35));
+  let curve = (1.0 - smoothstep(0.12, 0.39 + 0.13 * join + MPX * 0.55, bend)) * worn * (0.45 + 0.55 * grit)
+    * smoothstep(0.0, 3.8, along) * (1.0 - smoothstep(len - 4.0, len + 6.0, along));
+  // The dry surface follows the compacted lane and spreads into the foot of the yard.
+  let dryWidth = max(width + 0.8, mix(2.5, 10.4, smoothstep(len - 7.0, len + 5.0, along)));
+  let dryEdge = abs(across) + (grain - 0.5) * 2.2 + (grit - 0.5) * 0.6;
+  let dryGround = (1.0 - smoothstep(dryWidth * 0.65, dryWidth + 1.6, dryEdge))
+    * smoothstep(-1.5, 3.8, along) * (1.0 - smoothstep(len + 3.0, len + 12.0, along));
+  return vec3f(worn * max(join, yard), curve, dryGround);
+}
+
+fn surfaceStroke(d: f32, radius: f32, pixel: f32) -> f32 {
+  return 1.0 - smoothstep(max(0.0, radius - pixel * 0.45), radius + pixel * 0.55, d);
+}
+
+fn quarrySurface(p: vec2f, area: f32, rubble: f32, grain: f32, grit: f32, sun: vec2f) -> vec4f {
+  let cut = u.quarryCut;
+  let along = (p.y - cut.y) / cut.z;
+  // Follow the arc cut into the map heightfield. Small variations break up the exposed edge.
+  let eastOfFace = p.x - cut.x - 10.0 * along * along - 2.4 * sin(along * 5.0);
+  let ends = 1.0 - smoothstep(0.65, 1.0, abs(along));
+  let rockEdge = eastOfFace + (grain - 0.5) * 2.6;
+  let face = ends * (1.0 - smoothstep(2.9, 5.6 + MPX, abs(rockEdge)));
+  let toe = ends * smoothstep(1.7, 5.6, rockEdge) * (1.0 - smoothstep(11.0, 21.0, rockEdge + (grain - 0.5) * 6.0));
+  let mask = max(rubble * area * 0.98, max(face, toe));
+  if (mask < 0.004) { return vec4f(0.0); }
+
+  let scree = surfaceMaterial(p * 0.96 + vec2f(0.8, 8.5), MPX * 0.96, 13, vec3f(0.57, 0.54, 0.48), sun);
+  let dust = surfaceMaterial(p * 1.45, MPX * 1.45, 3, vec3f(0.59, 0.52, 0.40), sun);
+  let deposits = smoothstep(0.29, 0.74, 0.67 * grain + 0.33 * grit);
+  let loose = mix(dust * vec3f(0.91, 0.91, 0.89), scree * vec3f(1.15, 1.10, 1.01), 0.28 + 0.34 * toe + 0.26 * deposits);
+  var surface = loose * (0.91 + 0.15 * deposits + 0.06 * toe);
+  if (face > 0.004) {
+    let stone = surfaceMaterial(p * 0.73, MPX * 0.73, 6, vec3f(0.55, 0.49, 0.45), sun);
+    let strata = vnoiseR(vec2f(rockEdge * 0.47, p.y * 0.31));
+    let mineral = mix(vec3f(0.86, 0.87, 0.86), vec3f(1.25, 1.19, 1.08), smoothstep(0.25, 0.76, strata));
+    surface = mix(surface, stone * mineral, face);
+  }
+  return vec4f(surface, mask);
+}
+
+fn relayApproachSurface(p: vec2f, road: RoadHit, exposed: f32, grain: f32, grit: f32, sun: vec2f) -> vec4f {
+  let bounds = u.relayApproach;
+  let ends = smoothstep(bounds.y, bounds.y + 14.0, p.y) * (1.0 - smoothstep(bounds.w - 23.0, bounds.w, p.y));
+  let crest = 1.0 - smoothstep(bounds.y + 19.0, bounds.y + 40.0, p.y);
+  let fromEdge = road.shape.x - road.shape.y;
+  if (ends < 0.005 || fromEdge > 14.0) { return vec4f(0.0); }
+
+  let growth = vnoiseR(p * 0.17 + vec2f(8.4, 14.6));
+  let deposits = smoothstep(0.30, 0.70, 0.65 * growth + 0.35 * grain);
+  let worn = 1.0 - smoothstep(-0.55, 0.90 + MPX, fromEdge + (grain - 0.5) * 1.50);
+  let width = mix(10.5, 13.4, exposed) * (0.77 + 0.31 * deposits);
+  let margin = 1.0 - smoothstep(0.6, width, fromEdge + (grain - 0.5) * 3.6);
+  let mask = ends * mix(margin * (0.40 + 0.46 * deposits), 0.96, worn);
+  if (mask < 0.004) { return vec4f(0.0); }
+
+  let meadow = surfaceMaterial(p, MPX, 0, vec3f(0.41, 0.45, 0.30), sun);
+  let dirt = surfaceMaterial(p * 1.33 + vec2f(4.7, 8.4), MPX * 1.33, 3, vec3f(0.58, 0.52, 0.43), sun);
+  let stones = surfaceMaterial(p * 1.04, MPX * 1.04, 13, vec3f(0.57, 0.54, 0.48), sun);
+  let grassVerge = meadow * vec3f(0.90, 1.05, 0.90) * (0.88 + 0.28 * growth);
+  let dryGrass = meadow * vec3f(1.26, 1.10, 0.78);
+  let scree = stones * vec3f(1.24, 1.17, 1.01);
+  let verge = mix(grassVerge, mix(dryGrass, scree, 0.17 + 0.65 * deposits), exposed);
+
+  let laneOffset = min(1.05, road.shape.y * 0.42);
+  let laneDistance = abs(road.shape.x - laneOffset + (grit - 0.5) * 0.27);
+  let rut = 1.0 - smoothstep(0.20, 0.57 + MPX * 0.42, laneDistance);
+  let grassyCrown = (1.0 - smoothstep(0.26, 0.71, road.shape.x)) * deposits * (1.0 - exposed);
+  let lower = mix(dirt * vec3f(0.83, 0.86, 0.80), grassVerge, grassyCrown * 0.66);
+  let upper = mix(dirt * vec3f(1.02, 0.93, 0.79), scree, 0.31 + 0.43 * deposits);
+  let tread = mix(lower, upper, exposed) * (1.0 + 0.13 * crest - rut * (0.11 + grain * 0.13));
+  return vec4f(mix(verge, tread, worn), mask);
+}
+
+fn eastSaddleSurface(colour: vec3f, p: vec2f, road: RoadHit, height: f32, vegetation: f32,
+    shade: f32, grain: f32, sun: vec2f) -> vec3f {
+  let bounds = u.eastSaddle;
+  let enter = smoothstep(bounds.xy, bounds.xy + vec2f(18.0, 25.0), p);
+  let leave = 1.0 - smoothstep(bounds.zw - vec2f(18.0, 27.0), bounds.zw, p);
+  let area = enter.x * enter.y * leave.x * leave.y;
+  let fromEdge = road.shape.x - road.shape.y;
+  let onTrack = 1.0 - smoothstep(-0.7, 0.85 + MPX, fromEdge);
+  let patches = vnoiseR(p * vec2f(0.132, 0.092) + vec2f(8.4, 23.1));
+  let edgeBreaks = smoothstep(0.23, 0.77, patches * 0.80 + grain * 0.20);
+
+  // Litter follows the patchy forest floor, with tongues of it spilling down to the bend.
+  let underPines = smoothstep(0.07, 0.61, vegetation + (edgeBreaks - 0.5) * 0.38);
+  let eastSide = smoothstep(0.0, 5.0, -road.across);
+  let draw = smoothstep(15.0, 38.0, p.y - bounds.y);
+  let drift = eastSide * draw * (1.0 - smoothstep(0.8, 12.0 + 12.0 * edgeBreaks, fromEdge));
+  let litterWeight = area * (1.0 - onTrack * 0.98)
+    * max(underPines * (0.27 + 0.63 * edgeBreaks), drift * edgeBreaks * 0.82);
+
+  let exposed = smoothstep(15.5, 22.5, height) * (1.0 - underPines);
+  let roughEdge = fromEdge + (grain - 0.5) * 1.8;
+  let dryVerge = (1.0 - onTrack) * (1.0 - smoothstep(2.0, 13.0 + 17.0 * edgeBreaks, roughEdge));
+  let dryGrass = colour * vec3f(1.26, 1.11, 0.80);
+  var surface = mix(colour, dryGrass, area * exposed * dryVerge * (0.38 + 0.58 * edgeBreaks));
+
+  if (litterWeight > 0.004) {
+    let litter = surfaceMaterial(p * 1.24 + vec2f(4.3, 9.1), MPX * 1.24, 5, vec3f(0.30, 0.28, 0.20), sun);
+    let needles = vnoise(p * vec2f(0.95, 3.7) + vec2f(6.0, 4.3));
+    let catches = smoothstep(0.61, 0.85, needles) * detailFade(1.8);
+    let pineFloor = litter * vec3f(1.06, 0.87, 0.73) * (0.89 + 0.22 * grain + 0.28 * catches);
+    surface = mix(surface, pineFloor * shade, litterWeight);
+  }
+
+  // Gravel collects along the worn edges and in pockets beyond them, leaving the wheel lines visible.
+  let deposits = smoothstep(0.38, 0.72, edgeBreaks * 0.64 + grain * 0.36);
+  let shoulder = (1.0 - smoothstep(0.0, 6.0 + 6.0 * deposits, roughEdge))
+    * smoothstep(-2.3, 0.5, roughEdge);
+  let gravelWeight = area * exposed * (shoulder * (0.24 + 0.58 * deposits) + onTrack * deposits * 0.26);
+  if (gravelWeight > 0.004) {
+    let gravel = surfaceMaterial(p * 0.89 + vec2f(5.1, 14.0), MPX * 0.89, 13, vec3f(0.57, 0.54, 0.48), sun);
+    let stones = gravel * vec3f(1.28, 1.20, 1.09) * clamp(shade, 0.61, 1.23);
+    surface = mix(surface, stones, gravelWeight);
+  }
+  return surface;
+}
+
+// The rocks sit in the east-bank shallows. Positions are relative to the bank and widest row.
+const BAR_ROCKS = array<vec4f, 8>(
+  vec4f(-5.9, -25.0, 0.65, 0.97), vec4f(-9.9, -18.5, 1.15, 0.87),
+  vec4f(-5.1, -6.0, 1.06, 1.57), vec4f(-7.1, -3.3, 0.58, 0.72),
+  vec4f(-11.7, 4.0, 1.48, 1.14), vec4f(-9.3, 6.1, 0.56, 0.68),
+  vec4f(-4.6, 9.0, 0.75, 1.26), vec4f(-7.3, 22.0, 0.73, 0.89)
+);
+
+fn gravelBarCurrent(colour: vec3f, p: vec2f, bank: f32, reach: f32, gravel: vec3f) -> vec3f {
+  let submerged = -bank;
+  let shallowWidth = mix(4.3, 11.4, reach);
+  let shallow = (1.0 - smoothstep(shallowWidth - 4.0, shallowWidth, submerged)) * smoothstep(0.04, 0.42, reach);
+  let depth = smoothstep(0.3, 8.2, submerged);
+  let bed = mix(gravel * vec3f(0.66, 0.79, 0.73), vec3f(0.17, 0.29, 0.27), depth);
+  var current = mix(colour, bed, shallow * 0.86);
+
+  // Foam wraps the upstream face, then separates into two broken streaks in the wake.
+  for (var i = 0; i < 8; i++) {
+    let rock = BAR_ROCKS[i];
+    let offset = vec2f(bank, p.y - u.gravelBar.y) - rock.xy;
+    let q = offset / rock.zw;
+    if (abs(q.x) > 2.25 || q.y < -1.8 || q.y > 5.4) { continue; }
+    let chip = vnoiseR(p * 1.9 + vec2f(f32(i) * 3.71, 8.2));
+    let motion = vnoise(vec2f(bank * 2.4 + q.y * 0.24, p.y * 1.1 - u.cam.w * 2.7));
+    let face = vec2f(q.x + q.y * select(-0.20, 0.30, (i % 2) == 0), q.y);
+    let shape = max(abs(face.x) * 0.88 + abs(face.y) * 0.32, abs(face.y) * 0.91 + abs(face.x) * 0.19) + (chip - 0.5) * 0.24;
+    let aa = max(0.055, MPX * 0.68);
+    let crust = 1.0 - smoothstep(0.95 - aa, 1.02 + aa, shape);
+    let submergedRim = 1.0 - smoothstep(0.95, 1.40, shape);
+    let cap = (1.0 - smoothstep(0.07, 0.30 + aa, abs(shape - 1.18))) * (1.0 - smoothstep(-0.30, 0.60, q.y));
+    let wakeWidth = max(0.38, 0.94 - 0.12 * q.y) + (motion - 0.5) * 0.22;
+    let wakeAcross = q.x - q.y * select(-0.10, 0.14, (i % 3) == 0);
+    let streak = (1.0 - smoothstep(0.05, 0.29 + aa, abs(abs(wakeAcross) - wakeWidth)))
+      * smoothstep(0.2, 1.05, q.y) * (1.0 - smoothstep(2.4, 5.4, q.y));
+    let foam = max(cap * (0.25 + 0.54 * motion), streak * smoothstep(0.40, 0.81, motion) * 0.67);
+    current *= 1.0 - 0.23 * submergedRim;
+    current = mix(current, vec3f(0.82, 0.87, 0.82), foam);
+    if (crust > 0.0) {
+      let lit = 1.0 - smoothstep(-0.38, 0.13, dot(face, vec2f(0.53, 0.60)) + (chip - 0.5) * 0.65);
+      let grain = mix(0.5, vnoiseR(p * 4.2 + vec2f(2.4, f32(i))), detailFade(2.25));
+      let stone = mix(vec3f(0.33, 0.35, 0.33), vec3f(0.64, 0.61, 0.52), 0.14 + lit * 0.70)
+        * (0.73 + 0.37 * chip + 0.17 * grain);
+      current = mix(current, stone, crust);
+    }
+  }
+  return current;
+}
+
+fn fordBed(p: vec2f, water: f32, bankDistance: f32, grain: f32, sun: vec2f) -> vec4f {
+  let ford = u.ford;
+  if (ford.w <= 0.0 || p.x < ford.x || p.x > ford.y || abs(p.y - ford.z) > ford.w + 31.0) { return vec4f(0.0); }
+  let ends = smoothstep(ford.x, ford.x + 18.0, p.x) * (1.0 - smoothstep(ford.y - 18.0, ford.y, p.x));
+  let road = roadHitAt(p, u.surface.y > 0.5).shape.x;
+  let inWater = abs(p.y - ford.z);
+  let dryBank = 1.0 - smoothstep(2.8, 7.4, road + (grain - 0.5) * 2.2);
+  var riverBed = 1.0 - smoothstep(ford.w - 1.3, ford.w + 0.7, inWater + (grain - 0.5) * 1.6);
+  if (u.surface.y > 0.5) {
+    let shoals = vnoise(p * vec2f(0.12, 0.32));
+    riverBed = 1.0 - smoothstep(ford.w - 2.1, ford.w + 2.25, inWater + (shoals - 0.48) * 3.6);
+  }
+  let mask = ends * mix(dryBank, riverBed, water);
+  if (mask < 0.002) { return vec4f(0.0); }
+
+  let lateral = mix(road, inWater, water) + (vnoiseR(p * 0.26) - 0.5) * 0.52;
+  let fromTire = abs(lateral - 1.45);
+  var rut = 1.0 - smoothstep(0.38, 0.97, fromTire);
+  let raised = (1.0 - smoothstep(0.13, 0.53, abs(fromTire - 0.91))) * (1.0 - rut);
+  let treadLine = abs(fract((p.x + 0.65 * fromTire) / 0.57) - 0.5) * 0.57;
+  let tread = surfaceStroke(treadLine, 0.045, MPX) * detailFade(1.8) * rut;
+  let grit = surfaceMaterial(p * 0.68, MPX * 0.68, 13, vec3f(0.57, 0.54, 0.48), sun);
+  let stones = smoothstep(0.5, 0.82, vnoiseR(p * 2.4)) * detailFade(0.85) * (1.0 - rut * 0.7);
+  if (u.surface.y > 0.5) {
+    let scour = vnoiseR(p * vec2f(0.30, 0.76));
+    rut *= (0.25 + 0.60 * scour) * (1.0 - 0.64 * water);
+    // Fine gravel fills the bed. Current and traffic leave pockets of larger, paler pebbles.
+    let fines = surfaceMaterial(p * 1.55 + vec2f(7.8, 2.1), MPX * 1.55, 13, vec3f(0.57, 0.54, 0.48), sun);
+    let pockets = vnoiseR(p * vec2f(0.58, 0.53) + vec2f(8.4, 3.7));
+    let coarse = smoothstep(0.42, 0.70, pockets * 0.75 + scour * 0.25) * (1.0 - 0.72 * rut);
+    var gravel = mix(fines * vec3f(0.99, 0.95, 0.89), grit * vec3f(1.15, 1.11, 1.03), coarse);
+    gravel *= 1.0 - 0.27 * rut + 0.08 * raised + 0.20 * stones * coarse;
+
+    // Use the same signed shoreline as the water, with a damp strip on the exposed gravel.
+    let dampWidth = mix(0.9, 3.3, scour);
+    let damp = (1.0 - smoothstep(0.0, dampWidth + MPX, bankDistance)) * (1.0 - water);
+    gravel *= mix(vec3f(1.0), vec3f(0.76, 0.79, 0.80), damp);
+    return vec4f(gravel, mask);
+  }
+  // Compacted, darker tracks and the pebbles displaced into both shoulders.
+  let ruts = 1.0 - rut * (0.22 + grain * 0.13) - tread * 0.1 + raised * 0.18;
+  return vec4f(grit * (ruts + stones * 0.28), mask);
+}
+
+fn eastBridgeApron(p: vec2f, grain: f32, grit: f32, sun: vec2f) -> vec4f {
+  let bridge = u.bridge;
+  let along = p.x - bridge.y;
+  let across = p.y - bridge.z;
+  if (bridge.w <= 0.0 || along < -1.0 || along >= 43.0 || abs(across) > bridge.w + 5.0 + MPX) { return vec4f(0.0); }
+
+  // Carry the deck opening onto the bank, then taper the looser shoulders into the road.
+  let flare = smoothstep(-1.0, 10.0, along) * (1.0 - smoothstep(10.0, 35.0, along));
+  let width = mix(5.5, bridge.w - 2.6, 1.0 - smoothstep(9.0, 37.0, along))
+    + flare * select(1.9, 3.1, across > 0.0);
+  let edge = width - abs(across) + (grain - 0.5) * 2.4 + (grit - 0.5) * 0.65;
+  let mask = smoothstep(-1.5 - MPX, 2.0 + MPX, edge) * (1.0 - smoothstep(29.0, 43.0, along));
+  if (mask < 0.002) { return vec4f(0.0); }
+
+  let shoulder = smoothstep(3.0, width, abs(across));
+  let deposits = vnoiseR(p * 0.21 + vec2f(9.2, 6.6));
+  let pockets = smoothstep(0.31, 0.69, 0.72 * deposits + 0.28 * grain);
+  let dirt = surfaceMaterial(p, MPX, 3, vec3f(0.59, 0.51, 0.41), sun);
+  let gravel = surfaceMaterial(p * 0.92, MPX * 0.92, 13, vec3f(0.57, 0.54, 0.48), sun);
+  let base = mix(dirt * vec3f(0.99, 0.96, 0.89), gravel * vec3f(1.13, 1.08, 0.96), 0.28 + 0.37 * shoulder + 0.27 * pockets);
+
+  // The wheel lines narrow from the bridge's polished timber lanes toward the dirt road.
+  let wheelLane = mix(2.1, 1.05, smoothstep(0.0, 36.0, along));
+  let wheelDistance = abs(abs(across) - wheelLane + (grit - 0.5) * 0.35);
+  let wear = 1.0 - smoothstep(0.28, 0.91 + MPX * 0.5, wheelDistance);
+  return vec4f(base * (0.92 + 0.16 * pockets - wear * (0.16 + 0.12 * grain)), mask);
+}
+
+fn bridgeDeck(p: vec2f, sun: vec2f) -> vec4f {
+  let bridge = u.bridge;
+  let edge = bridge.w - abs(p.y - bridge.z);
+  if (bridge.w <= 0.0 || p.x < bridge.x || p.x > bridge.y || edge < -MPX) { return vec4f(0.0); }
+  let ends = smoothstep(bridge.x, bridge.x + 0.9, p.x) * (1.0 - smoothstep(bridge.y - 0.9, bridge.y, p.x));
+  let mask = smoothstep(-MPX * 0.5, MPX * 0.5, edge) * ends;
+  // Lay boards across the span, with the steel chords and wooden cross-braces along each side.
+  let wood = surfaceMaterial(p.yx * vec2f(1.0, 0.62), MPX, 14, vec3f(0.45, 0.36, 0.27), sun.yx);
+  var deck = wood * (0.98 + 0.22 * vnoiseR(vec2f(p.x * 0.36, p.y * 0.15)));
+  let abutment = min(p.x - bridge.x, bridge.y - p.x);
+  if (u.surface.y > 0.5) {
+    // Wheel polish on the high boards, with rain-darkened edges and dirty ends.
+    let along = p.x - bridge.x;
+    let lane = abs(p.y - bridge.z);
+    let tire = 1.0 - smoothstep(0.95, 2.3, abs(lane - 2.1 + (vnoise(p * 0.24) - 0.5) * 0.65));
+    let board = fract(along / 0.64);
+    let gaps = surfaceStroke(min(board, 1.0 - board) * 0.64, 0.035, MPX) * detailFade(1.35);
+    let boardTone = vnoise(vec2f(floor(along / 0.64) * 2.1, floor(lane / 2.3) * 5.2));
+    let damp = max(smoothstep(bridge.w - 4.4, bridge.w - 0.85, lane), 1.0 - smoothstep(0.7, 4.0, abutment));
+    deck *= (1.0 + tire * 0.15 - gaps * 0.26 + (boardTone - 0.5) * 0.21 * detailFade(1.0))
+      * mix(vec3f(1.0), vec3f(0.72, 0.77, 0.70), damp * 0.54);
+    if (u.footbridge.w > 0.0) {
+      let dust = tire * (1.0 - smoothstep(1.3, 7.5, bridge.y - p.x));
+      deck *= 1.0 + dust * vec3f(0.13, 0.11, 0.05);
+    }
+  }
+  if (abutment < 1.3) {
+    let plate = surfaceMaterial(p, MPX, 15, vec3f(0.37, 0.39, 0.38), sun);
+    deck = mix(deck, plate * 0.9, 1.0 - smoothstep(0.8, 1.3, abutment));
+  }
+  if (edge < 3.1) {
+    let bayCount = max(1.0, round((bridge.y - bridge.x) / 5.0));
+    let baySize = (bridge.y - bridge.x) / bayCount;
+    let bay = fract((p.x - bridge.x) / baySize);
+    let toPost = min(bay, 1.0 - bay) * baySize;
+    let across = (edge - 0.36) / 1.88;
+    let band = step(0.0, across) * step(across, 1.0);
+    let diagonal = min(abs(across - bay), abs(across - (1.0 - bay))) * 1.75;
+    let braces = surfaceStroke(diagonal, 0.18, MPX) * band;
+    deck = mix(deck * (1.0 - band * 0.41), wood * vec3f(1.28, 1.13, 0.93), braces);
+
+    let chord = min(abs(edge - 0.36), abs(edge - 2.24));
+    let rail = max(surfaceStroke(chord, 0.26, MPX), surfaceStroke(toPost, 0.24, MPX) * band);
+    let steel = surfaceMaterial(p, MPX, 15, vec3f(0.37, 0.39, 0.38), sun);
+    let highlight = surfaceStroke(abs(chord - 0.11), 0.075, MPX);
+    let rivet = surfaceStroke(length(vec2f(toPost, chord)), 0.16, MPX) * detailFade(0.9);
+    let gloss = steel * (0.78 + highlight * 0.58) + rivet * vec3f(0.23, 0.21, 0.17);
+    deck = mix(deck, gloss, rail);
+  }
+  return vec4f(deck, mask);
+}
+
+fn footDeck(p: vec2f, sun: vec2f) -> vec4f {
+  let span = u.footbridge;
+  let along = p.x - span.x;
+  let lengthM = span.y - span.x;
+  let across = abs(p.y - span.z);
+  let edge = span.w - across;
+  if (edge < -MPX || along < -MPX || along > lengthM + MPX) { return vec4f(0.0); }
+  let end = min(along, lengthM - along);
+  let mask = smoothstep(-MPX * 0.55, MPX * 0.55, min(edge, end));
+  let steel = surfaceMaterial(p, MPX, 15, vec3f(0.37, 0.39, 0.38), sun);
+  let wood = surfaceMaterial(p.yx * vec2f(0.83, 0.60), MPX, 14, vec3f(0.45, 0.36, 0.27), sun.yx);
+  let plank = fract(along / 0.56);
+  let joint = surfaceStroke(min(plank, 1.0 - plank) * 0.56, 0.034, MPX) * detailFade(1.6);
+  let walk = 1.0 - smoothstep(1.8, 3.0, across);
+  let side = smoothstep(2.85, 3.22 + MPX, across);
+  let bay = fract(along / 4.4);
+  let acrossSide = clamp((across - 3.18) / max(span.w - 3.45, 0.5), 0.0, 1.0);
+  let brace = min(abs(bay - acrossSide), abs(1.0 - bay - acrossSide)) * 1.75;
+  let band = surfaceStroke(brace, 0.13, MPX) * side;
+  let handrail = surfaceStroke(min(abs(edge - 0.36), abs(across - 3.25)), 0.20, MPX);
+  let steelSide = steel * vec3f(0.84, 0.96, 1.04) * (0.63 + band * 0.48 + handrail * 0.64);
+  let walkway = wood * vec3f(1.02, 1.10, 1.13) * (0.85 + walk * 0.24 - joint * 0.34);
+  var col = mix(walkway, steelSide, side);
+  col = mix(col, steel * 0.84, 1.0 - smoothstep(0.83, 1.55, end));
+  return vec4f(col, mask);
+}
+
+fn spanShade(p: vec2f, span: vec4f, sun: vec3f, height: f32) -> f32 {
+  let q = p + sun.xy * (height / max(sun.z, 0.3));
+  let edge = min(min(q.x - span.x, span.y - q.x), span.w - abs(q.y - span.z));
+  return smoothstep(-0.72, 0.38, edge) * 0.63;
+}
+
+fn railBed(p: vec2f, distanceM: f32, slope: f32, dirt: f32, grain: f32, sun: vec2f) -> vec4f {
+  if (abs(distanceM) > 5.0) { return vec4f(0.0); }
+  let d = abs(distanceM);
+  let ballast = surfaceMaterial(p * 0.78, MPX * 0.78, 13, vec3f(0.54, 0.52, 0.46), sun);
+  let edge = 1.0 - smoothstep(1.9, 3.9, d + (grain - 0.5) * 1.7);
+  let bed = mix(ballast * vec3f(0.68, 0.64, 0.57), ballast * 0.91, dirt * 0.60);
+  let along = p.y + distanceM * slope;
+  let repeat = fract(along / 0.78);
+  let tie = surfaceStroke(min(repeat, 1.0 - repeat) * 0.78, 0.12, MPX)
+    * (1.0 - smoothstep(1.32, 1.58 + MPX, d)) * detailFade(1.2) * (1.0 - dirt * 0.83);
+  let rail = surfaceStroke(abs(d - 0.78), 0.10, MPX) * smoothstep(0.8, 4.0, u.cam.z);
+  let tint = mix(mix(bed, vec3f(0.26, 0.21, 0.17), tie * 0.92), vec3f(0.49, 0.46, 0.40), rail);
+  return vec4f(tint, max(edge, rail));
+}
+
+fn wardStreet(land: vec3f, p: vec2f, roadWeight: f32, grain: f32, dust: f32) -> vec3f {
+  let hit = indexedRoadAt(p, 0u);
+  let road = hit.shape;
+  let offset = road.x - road.y;
+  let wear = smoothstep(0.38, 0.76, grain * 0.66 + dust * 0.34)
+    * (1.0 - smoothstep(road.y * 0.56, road.y * 0.96, road.x)) * roadWeight;
+  var col = land * (1.0 + wear * vec3f(0.16, 0.12, 0.085));
+  if (abs(offset) > 2.1 + MPX) { return col; }
+  // A continuous kerb on an actual street. The edge gives way at open courts and junctions.
+  let edge = p - road.zw * offset;
+  let inside = textureSampleLevel(splatTex, samp, (edge - road.zw * 2.3) / u.map.xy, LOD);
+  let outside = textureSampleLevel(splatTex, samp, (edge + road.zw * 4.5) / u.map.xy, LOD);
+  let open = smoothstep(0.46, 0.82, inside.a) * (1.0 - smoothstep(0.16, 0.68, outside.a))
+    * (1.0 - smoothstep(0.70, 0.90, outside.g));
+  let close = smoothstep(0.75, 4.5, u.cam.z);
+  let gutter = (1.0 - smoothstep(0.20, 0.81 + MPX * 0.52, abs(offset + 0.43))) * open;
+  let moss = smoothstep(0.54, 0.81, grain * 0.45 + dust * 0.55);
+  col = mix(col, col * vec3f(0.67, 0.71 + moss * 0.09, 0.63), gutter * (0.56 + 0.31 * close));
+  let cap = surfaceStroke(abs(offset - 0.10), 0.20, MPX) * open;
+  let repeat = fract(hit.along / 1.16);
+  let seam = surfaceStroke(min(repeat, 1.0 - repeat) * 1.16, 0.035, MPX) * detailFade(1.0);
+  let raised = 0.97 - dot(road.zw, u.sun.xy) * 0.20 - seam * 0.36;
+  return mix(col, vec3f(0.56, 0.54, 0.48) * raised * (0.87 + dust * 0.20), cap * (0.37 + close * 0.59));
+}
+
+fn wardTram(land: vec3f, p: vec2f, grain: f32) -> vec3f {
+  let hit = indexedRoadAt(p, u32(u.tram.x));
+  let d = hit.shape.x;
+  if (d > 4.2 + MPX) { return land; }
+  let siding = hit.profile > 1.5;
+  let pavement = (1.0 - smoothstep(1.65, 2.6 + MPX * 0.25, d + (grain - 0.5) * 0.44));
+  var col = mix(land, land * select(vec3f(0.77, 0.80, 0.81), vec3f(0.65, 0.60, 0.51), siding), pavement * 0.70);
+  let fine = smoothstep(0.95, 4.2, u.cam.z);
+  let wide = (1.0 - smoothstep(0.80, 1.8 + MPX * 0.32, d)) * (1.0 - fine);
+  col = mix(col, col * 0.61, wide * select(0.72, 0.50, siding));
+  let flange = surfaceStroke(abs(d - 1.01), 0.20, MPX) * fine;
+  let head = surfaceStroke(abs(d - 1.04), 0.073, MPX) * fine;
+  let glare = 0.84 + grain * 0.27;
+  col = mix(col, col * select(0.44, 0.42, siding), flange * 0.94);
+  return mix(col, select(vec3f(0.57, 0.59, 0.57), vec3f(0.48, 0.39, 0.31), siding) * glare, head * 0.84);
+}
+
+fn marketPavers(land: vec3f, p: vec2f, paving: f32, grain: f32) -> vec3f {
+  let rel = p - u.market.xy;
+  let extent = u.market.zw * 0.5;
+  if (max(abs(rel.x), abs(rel.y)) > max(extent.x, extent.y) + 5.0) { return land; }
+  let angle = u.tram.y; let c = cos(angle); let s = sin(angle);
+  let q = vec2f(rel.x * c + rel.y * s, -rel.x * s + rel.y * c);
+  let edge = abs(q) - (extent - vec2f(4.5));
+  let distanceM = max(edge.x, edge.y);
+  let entry = 1.0 - smoothstep(5.0, 9.0, abs(q.x - 3.0));
+  let interruptions = 1.0 - entry * step(edge.x, edge.y);
+  let band = surfaceStroke(abs(distanceM), 0.62, MPX) * interruptions;
+  let rim = surfaceStroke(abs(distanceM + 1.34), 0.25, MPX) * interruptions;
+  let walked = (1.0 - smoothstep(3.2, 9.4, abs(q.x - 2.5 - q.y * 0.14)))
+    * (1.0 - smoothstep(-1.0, 3.5, distanceM)) * paving;
+  let colour = land * (1.0 + walked * (0.095 + 0.10 * grain));
+  return mix(colour, colour * vec3f(0.72, 0.78, 0.82), paving * max(band * 0.88, rim * 0.56));
+}
+
 fn contour(h: f32, iv: f32, hw: f32, wpx: f32) -> f32 {
   return 1.0 - smoothstep(wpx * 0.5, wpx * 0.5 + 1.0, abs(fract(h / iv + 0.5) - 0.5) * iv / hw);
 }
@@ -180,7 +672,8 @@ fn contour(h: f32, iv: f32, hw: f32, wpx: f32) -> f32 {
   let texelsPerPx = 1.0 / (u.cam.z * cell);
   LOD = max(0.0, log2(texelsPerPx));
   let t0 = T(uv0);     // straight lookup: heights, contours, building floors
-  let t = T(uv);       // warped lookup: vegetation, rubble, hedges, walls
+  var t = t0;
+  if (fdw > 0.0) { t = T(uv); }  // warped lookup: vegetation, rubble, hedges, walls
   // masks vary cell to cell; blend in the next mip so close up they read as soft patches broken up by noise
   // rather than a 2 m mosaic
   let tb = textureSampleLevel(terr, samp, uv, LOD + 1.3);
@@ -211,10 +704,18 @@ fn contour(h: f32, iv: f32, hw: f32, wpx: f32) -> f32 {
   // ---------- ground: material weights, layered bottom to top ----------
   let sp = textureSampleLevel(splatTex, samp, uv, LOD);        // fields: ragged edges
   let sr = textureSampleLevel(splatTex, samp, uv0, LOD);       // roads: straight ones
+  let enhanced = u.surface.y > 0.5;
+  var entrance = vec3f(0.0);
+  if (enhanced && any(u.farmLane.xy != u.farmLane.zw)) { entrance = farmEntrance(p, n3, n2); }
+  var quarryArea = 0.0;
+  if (enhanced && u.quarryCut.w > 0.0) {
+    let fromYard = (p - u.quarryCut.xy - vec2f(44.0, 1.0)) / vec2f(81.0, 88.0);
+    quarryArea = 1.0 - smoothstep(0.74, 1.06, length(fromYard));
+  }
   let eN = (n3 - 0.5) * 0.5 + (n2 - 0.5) * 0.22;        // breaks the edges up
   let stubW = smoothstep(0.34, 0.66, sp.r + eN);
   let plowW = smoothstep(0.34, 0.66, sp.g + eN);
-  let dirtW = smoothstep(0.30, 0.70, sr.b + eN * 0.6);
+  let dirtW = max(smoothstep(0.30, 0.70, sr.b + eN * 0.6), entrance.x * 0.93);
   let cobW = smoothstep(0.40, 0.60, sr.a + (n2 - 0.5) * 0.12);
   let forW = smoothstep(0.36, 0.64, veg + (n1 - 0.5) * 0.35 + eN * 0.4);   // forest floor under the woods, meadow at their edges
   let rubW = smoothstep(0.22, 0.55, rub + eN * 0.7);
@@ -227,60 +728,142 @@ fn contour(h: f32, iv: f32, hw: f32, wpx: f32) -> f32 {
   let k1 = k2 * (1.0 - stubW);
   matSample(0, k1);
   matSample(1, k2 * stubW);
-  matSample(2, k5 * plowW);
+  let urban = u.surface.x > 0.5 && textureNumLayers(matAlb) >= 18u;
+  let ward = enhanced && u.tram.x > 0.0;
+  let bend = u.fieldRows;
+  if (enhanced && !urban && all(p >= bend.xy) && all(p < bend.zw)) {
+    MP.y -= (bend.w - bend.y) * 0.63 * (1.0 - smoothstep(bend.x, bend.z, p.x));
+  }
+  matSample(select(2, 17, urban), k5 * plowW);
+  MP = p;
   matSample(5, k3 * forW);
-  matSample(3, k4 * dirtW);
-  matSample(4, k6 * cobW);
+  let track = k4 * dirtW;
+  let dryTrack = entrance.z * track;
+  let dampTrack = track - 0.90 * dryTrack;
+  var gritPatch = 0.0;
+  if (dryTrack > 0.004) {
+    let deposits = vnoiseR(p * vec2f(0.57, 0.31) + vec2f(12.1, 5.3));
+    gritPatch = smoothstep(0.32, 0.72, 0.70 * deposits + 0.30 * n3);
+  }
+  let fines = dryTrack * mix(0.86, 0.46, gritPatch);
+  let fineEarth = select(0.0, fines, fines >= 0.004);
+  matSample(3, track - fineEarth);
+  if (fineEarth > 0.0) {
+    let pixel = MPX;
+    MP = p * 1.9 + vec2f(4.2, 9.6);
+    MPX = pixel * 1.9;
+    matSample(3, fineEarth);
+    MP = p;
+    MPX = pixel;
+  }
+  matSample(select(4, 16, urban), k6 * cobW);
   matSample(6, rubW);
   // broad colour variation: brightness, and warm (dry) against cool (lush) patches on open ground
   var land = ACC_C * (0.92 + 0.16 * n1);
   land *= mix(vec3f(1.07, 1.0, 0.86), vec3f(0.93, 1.0, 1.03), big.x) * (0.93 + 0.14 * big.y);
+  land *= 1.0 + (0.26 * (n3 - 0.5) + 0.07 * (n2 - 0.5)) * track;
+  if (dryTrack > 0.004) {
+    let earth = mix(vec3f(1.15, 1.06, 0.92), vec3f(0.82, 0.81, 0.78), gritPatch);
+    land *= mix(vec3f(1.0), earth, dryTrack);
+  }
+  if (ward) {
+    let paving = k5 * plowW;
+    if (paving > 0.01 && u.surface.z > 0.5) {
+      let tone = (textureSampleLevel(plotTone, samp, uv0, 0.0).r - 0.502) * 2.0;
+      let swept = smoothstep(0.42, 0.70, n1 * 0.68 + n3 * 0.32);
+      land *= 1.0 + paving * (tone * vec3f(0.66, 0.35, 0.10) - (1.0 - swept) * vec3f(0.09, 0.11, 0.13));
+    }
+    if (u.market.z > 0.0 && paving > 0.11) { land = marketPavers(land, p, paving, n3); }
+    if (sr.a > 0.045) {
+      land = wardStreet(land, p, cobW, n3, n2);
+    }
+    let depot = p.x > 285.0 && p.x < 515.0 && p.y > 772.0 && p.y < 871.0;
+    if (sr.a > 0.06 || paving > 0.12 || depot) { land = wardTram(land, p, n3); }
+  }
+  if (enhanced && !urban) {
+    let field = k5 * plowW + k2 * stubW;
+    if (u.surface.z > 0.5 && field > 0.015) {
+      let tone = (textureSampleLevel(plotTone, samp, uv0, 0.0).r - 0.502) * 2.0;
+      let crop = smoothstep(0.37, 0.68, big.y * 0.58 + n1 * 0.42) - 0.5;
+      land *= 1.0 + field * (vec3f(0.54, 0.40, 0.24) * tone + vec3f(0.13, 0.16, 0.11) * crop);
+    }
+    let litter = smoothstep(0.33, 0.70, n1 * 0.63 + n3 * 0.37);
+    let damp = smoothstep(0.40, 0.73, n1 * 0.57 + big.x * 0.43) * (0.55 + 0.45 * n2);
+    land *= 1.0 + (k3 * forW * (litter - 0.45)) * vec3f(0.37, 0.21, 0.08);
+    land *= mix(vec3f(1.0), vec3f(0.78, 0.75, 0.71), damp * dampTrack * 0.68);
+  }
 
-  // ---------- pasture: patches twenty metres across, lusher and darker or drier and paler; close in, tufts a
-  // pace across and the blades themselves; closer still, drifts of small flowers ----------
+  // Pasture colour varies across the field and within each patch of grass. Blades and clover come from the
+  // material itself so the close-up retains their shape.
   let meadowW = k1;
   if (meadowW > 0.02) {
-    let pch = fbm(p * 0.045 + vec2f(13.0, 5.0));
-    land = mix(land, land * vec3f(0.84, 0.95, 0.78), smoothstep(0.54, 0.74, pch) * 0.6 * meadowW);
-    land = mix(land, land * vec3f(1.13, 1.07, 0.82), smoothstep(0.46, 0.26, pch) * 0.55 * meadowW);
-    let fdt = detailFade(3.0);
-    if (fdt > 0.0) {
-      let tuft = vnoiseR(p * 2.6 + vec2f(7.0, 1.0));
-      let blade = textureSampleLevel(noiseTex, nsamp, (p * 6.3 + vec2f(2.0, 9.0)) * NS, 0.0).g;
-      land *= 1.0 + ((tuft - 0.5) * 0.26 + (blade - 0.5) * 0.18 * detailFade(6.5)) * fdt * meadowW;
-      land = mix(land, land * vec3f(1.13, 1.07, 0.78), smoothstep(0.62, 0.86, tuft) * 0.32 * fdt * meadowW);     // seed heads and dry blades
-      let ffl = detailFade(9.0) * meadowW * smoothstep(0.5, 0.7, fbm2(p * 0.031 + vec2f(31.0, 7.0)));
-      if (ffl > 0.0) {
-        let fc = p * 2.3; let id = floor(fc);
-        let r4 = textureSampleLevel(noiseTex, nsamp, (id * 3.31 + 0.5) / 256.0, 0.0);
-        let bloom = smoothstep(0.13, 0.06, length(fract(fc) - 0.5 - (r4.xy - 0.5) * 0.6)) * step(0.7, r4.z);
-        land = mix(land, mix(vec3f(0.92, 0.90, 0.78), vec3f(0.93, 0.78, 0.22), step(0.55, r4.w)), bloom * 0.85 * ffl);
-      }
+    let growth = fbm(p * 0.052 + vec2f(13.0, 5.0)) + (n3 - 0.5) * 0.30 + (n2 - 0.5) * 0.10;
+    let dry = 1.0 - smoothstep(0.27, 0.50, growth);
+    let lush = smoothstep(0.50, 0.74, growth);
+    let tint = vec3f(1.0) + dry * vec3f(0.19, 0.10, -0.04) + lush * vec3f(-0.15, -0.07, -0.06);
+    land *= mix(vec3f(1.0), tint, meadowW);
+    if (enhanced) {
+      let sparse = smoothstep(0.46, 0.77, dry * 0.50 + (1.0 - n3) * 0.34 + n2 * 0.16);
+      let bareSoil = vec3f(0.43, 0.36, 0.24) * (0.88 + 0.23 * n2);
+      land = mix(land, bareSoil, sparse * meadowW * mix(0.16, 0.38, CLOSE));
+    }
+    let flowerDetail = detailFade(9.0);
+    if (flowerDetail > 0.0) {
+      let ffl = flowerDetail * meadowW * smoothstep(0.5, 0.7, fbm2(p * 0.031 + vec2f(31.0, 7.0)));
+      let fc = p * 2.3; let id = floor(fc);
+      let r4 = textureSampleLevel(noiseTex, nsamp, (id * 3.31 + 0.5) / 256.0, 0.0);
+      let bloom = (1.0 - smoothstep(0.06, 0.13, length(fract(fc) - 0.5 - (r4.xy - 0.5) * 0.6))) * step(0.7, r4.z);
+      land = mix(land, mix(vec3f(0.92, 0.90, 0.78), vec3f(0.93, 0.78, 0.22), step(0.55, r4.w)), bloom * 0.85 * ffl);
     }
   }
   // the edge of a field: a rough headland where the plough turns, darker than the crop or the pasture
-  let headland = max(stubW * (1.0 - stubW), plowW * (1.0 - plowW)) * 4.0;
+  let headland = max(stubW * (1.0 - stubW), select(plowW * (1.0 - plowW), 0.0, urban)) * 4.0;
   land = mix(land, land * vec3f(0.80, 0.88, 0.70), headland * 0.5 * k5);
 
   // ---------- roads: wheel ruts and a grassy crown on a track, a kerb and worn wheel lines on cobbles, a rough
   // verge alongside ----------
-  if (sr.b + sr.a > 0.02 && u.misc.w > 0.5) {
-    let rd = roadAt(p + warp * 0.35);
+  let relayBounds = u.relayApproach;
+  let onRelayApproach = enhanced && all(p >= relayBounds.xy) && all(p < relayBounds.zw);
+  let saddleBounds = u.eastSaddle;
+  let onEastSaddle = enhanced && all(p >= saddleBounds.xy) && all(p < saddleBounds.zw);
+  let drawRoad = !ward && sr.b + sr.a + entrance.x > 0.02 && select(u.misc.w, u.surface.w, enhanced) > 0.5;
+  var roadHit = RoadHit(vec4f(1e9, 1.0, 1.0, 0.0), 0.0, 0.0, 0.0);
+  if (drawRoad || onRelayApproach || onEastSaddle) { roadHit = roadHitAt(p + warp * 0.35, enhanced); }
+  if (drawRoad) {
+    let hit = roadHit;
+    let rd = hit.shape;
     let hw = rd.y; let dd = rd.x + (n3 - 0.5) * 0.35;        // (the ruts wander a little)
     // where a road runs through a paved square or a trodden yard it has no edge: no kerb, no gutter, no verge
     let past = textureSampleLevel(splatTex, samp, (p + rd.zw * (hw - rd.x + 1.7)) / u.map.xy, LOD);
     let edged = 1.0 - smoothstep(0.25, 0.6, max(past.a, past.b));
     let lane = min(hw * 0.42, 1.05);                          // the wheels run this far either side of the middle
     let onRoad = smoothstep(hw + 0.3, hw - 0.3, dd);
-    let rut = smoothstep(0.46, 0.12, abs(dd - lane)) * onRoad;
-    let crown = smoothstep(lane * 0.8, 0.0, dd) * onRoad;
-    let track = k4 * dirtW; let paved = k6 * cobW;
+    var rut = smoothstep(0.46, 0.12, abs(dd - lane)) * onRoad;
+    let crown = smoothstep(lane * 0.8, 0.0, dd) * onRoad
+      * select(1.0, smoothstep(0.6, 2.25, lane / MPX), enhanced);
+    let paved = k6 * cobW;
     // a track: ruts darker and damp, here and there a puddle; grass between them and along the sides
     let grass = textureSampleLevel(matAlb, matSamp, vec2f(0.5), 0, 9.0).rgb * (0.85 + 0.3 * n2);
     land = mix(land, grass, crown * smoothstep(0.42, 0.62, n3 + (n2 - 0.5) * 0.4) * 0.6 * track);
     land = mix(land, grass, smoothstep(hw - 1.1, hw - 0.1, dd) * smoothstep(0.38, 0.6, n2 + (n3 - 0.5) * 0.5) * 0.5 * track * edged);
+    if (enhanced) {
+      // Each wheel line wears unevenly along the road. Fade fine marks before they become subpixel.
+      let side = step(0.0, hit.across);
+      let traffic = vnoise(vec2f(hit.along * 0.22, 12.0 + side * 17.3));
+      let breaks = smoothstep(0.24, 0.7, traffic * 0.7 + n3 * 0.3);
+      let fine = smoothstep(0.65, 2.30, 0.50 / MPX);
+      let nearTurn = max(entrance.x, select(0.0, 0.44 * (1.0 - smoothstep(3.0, 9.0, hit.along)), hit.profile > 0.5));
+      rut *= (0.40 + 0.60 * breaks) * fine * (1.0 - nearTurn * 0.85);
+      let loose = smoothstep(0.55, 0.83, n3 * 0.55 + n2 * 0.45);
+      land *= 1.0 + loose * track * edged * (0.18 * (1.0 - rut) + 0.06 * nearTurn);
+      land *= 1.0 - entrance.y * fine * (0.15 + 0.15 * n3) * (1.0 - cobW);
+    }
+    if (quarryArea > 0.01 && track * onRoad > 0.01) {
+      let packed = surfaceMaterial(p * 1.65 + vec2f(5.5, 3.2), MPX * 1.65, 3, vec3f(0.59, 0.52, 0.40), normalize(u.sun.xyz).xy);
+      land = mix(land, packed * vec3f(0.96, 0.91, 0.84) * (0.89 + 0.20 * n3), quarryArea * track * onRoad * 0.72);
+    }
     land = mix(land, land * vec3f(0.60, 0.58, 0.56), rut * 0.75 * track);
-    let puddle = rut * smoothstep(0.70, 0.78, vnoise(p * 0.13 + vec2f(5.0, 2.0))) * smoothstep(0.3, 0.6, n2) * track;
+    let puddle = rut * smoothstep(0.70, 0.78, vnoise(p * 0.13 + vec2f(5.0, 2.0))) * smoothstep(0.3, 0.6, n2) * dampTrack;
     land = mix(land, vec3f(0.22, 0.25, 0.28), puddle * 0.7);
     // cobbles: the middle a little higher and lighter, the wheel lines worn smooth, a kerb of long stones, dirt in the gutter
     land *= 1.0 + (0.07 * crown + 0.06 * rut - 0.16 * smoothstep(hw - 1.3, hw - 0.5, dd) * edged) * paved;
@@ -307,6 +890,77 @@ fn contour(h: f32, iv: f32, hw: f32, wpx: f32) -> f32 {
   let micro = dot(normalize(vec3f(tn.x * 0.5, -tn.y * 0.5, 1.0)), sun) / sun.z;
   let shade = clamp(micro * 0.94 * (1.0 + 0.62 * relief) * (1.0 + crest), 0.3, 1.5) * ao;
   var col = land * shade;
+  var debris = rubW;
+  if (quarryArea > 0.0) {
+    let surface = quarrySurface(p, quarryArea, rubW, n3, n2, sun.xy);
+    // Newly collapsed walls and roofs still use the normal debris treatment.
+    let quarryWeight = surface.a * (1.0 - smoothstep(0.71, 0.92, rub));
+    col = mix(col, surface.rgb * clamp(shade, 0.70, 1.24), quarryWeight);
+    debris *= 1.0 - quarryWeight;
+  }
+  if (onRelayApproach) {
+    let exposed = smoothstep(17.5, 31.0, h);
+    let approach = relayApproachSurface(p, roadHit, exposed, n3, n2, sun.xy);
+    let diffuse = mix(0.55, 0.73, exposed);
+    col = mix(col, approach.rgb * clamp(shade, diffuse, 1.22), approach.a * (1.0 - rubW));
+  }
+  if (onEastSaddle) {
+    let saddle = eastSaddleSurface(col, p, roadHit, h, veg, shade, n3, sun.xy);
+    col = mix(saddle, col, rubW);
+  }
+  var waterM = 1.0 - smoothstep(-1.65, -1.18, t0.z);
+  let river = enhanced && u.footbridge.w > 0.0;
+  var bankDistance = 1000.0;
+  var riverAcross = 0.0;
+  var barReach = 0.0;
+  var barEastBank = 0.0;
+  var barGravel = vec3f(0.0);
+  if (river && abs(p.x - u.map.x * 0.5) < 180.0) {
+    let row = textureSampleLevel(riverProfile, samp, vec2f(0.5, uv0.y), 0.0);
+    let x = p.x - u.map.x * 0.5;
+    riverAcross = x - (row.x + row.y) * 0.5;
+    bankDistance = max(row.x - x, x - row.y) + (n3 - 0.5) * 2.25 + (n2 - 0.5) * 0.50;
+    let aa = max(0.16, MPX * 0.70);
+    waterM = 1.0 - smoothstep(-aa, aa, bankDistance);
+    if (bankDistance > -2.0 && bankDistance < 15.0) {
+      let bank = 1.0 - smoothstep(1.0, 13.0, bankDistance);
+      let moss = smoothstep(0.32, 0.69, n1 * 0.48 + n3 * 0.34 + n2 * 0.18);
+      var mud = mix(vec3f(0.35, 0.28, 0.19), vec3f(0.35, 0.40, 0.24), moss);
+      let detail = detailFade(0.52);
+      if (detail > 0.0) {
+        let tile = u.tiles[0][3];
+        let grad = MPX / tile;
+        let silt = textureSampleGrad(matAlb, matSamp, p / tile, 3, vec2f(grad, 0.0), vec2f(0.0, grad)).rgb;
+        mud *= 1.0 + (dot(silt, vec3f(0.34, 0.33, 0.33)) - 0.49) * 1.24 * detail;
+      }
+      let mudFlat = max(bank, 1.0 - smoothstep(0.0, 5.0, bankDistance));
+      // Lower the influence of the simulation height step in the wet band.
+      col = mix(col, mud * mix(clamp(shade, 0.74, 1.14), 0.91, mudFlat), bank * (1.0 - 0.68 * dirtW) * (1.0 - rubW));
+    }
+    let bar = u.gravelBar;
+    let eastBank = x - row.y;
+    if (bar.w > 0.0 && p.y > bar.x && p.y < bar.z && eastBank > -17.0 && eastBank < bar.w + 3.0) {
+      barReach = smoothstep(bar.x, bar.y, p.y) * (1.0 - smoothstep(bar.y, bar.z, p.y));
+      barEastBank = eastBank;
+      let gravel = surfaceMaterial(p * 1.33, MPX * 1.33, 13, vec3f(0.57, 0.54, 0.48), sun.xy);
+      let sediment = smoothstep(0.30, 0.72, 0.56 * n3 + 0.44 * vnoiseR(p * 0.21));
+      barGravel = gravel * mix(vec3f(0.94, 0.89, 0.78), vec3f(1.18, 1.13, 1.02), sediment);
+      let width = barReach * bar.w + (n3 - 0.5) * 2.4;
+      let exposed = (1.0 - smoothstep(width - 0.9, width + 1.7 + MPX, eastBank)) * smoothstep(0.03, 0.50, barReach);
+      col = mix(col, barGravel * clamp(shade, 0.76, 1.14), exposed * (1.0 - rubW));
+    }
+    let rail = railBed(p, (x - row.z) * inverseSqrt(1.0 + row.w * row.w), row.w, dirtW, n3, sun.xy);
+    col = mix(col, rail.rgb * clamp(shade, 0.69, 1.30), rail.a * (1.0 - cobW));
+  }
+  let ford = fordBed(p, waterM, bankDistance, n1, sun.xy);
+  var deck = bridgeDeck(p, sun.xy);
+  if (river && abs(p.y - u.footbridge.z) <= u.footbridge.w + MPX) { deck = footDeck(p, sun.xy); }
+  col = mix(col, ford.rgb * clamp(shade, 0.67, 1.15), ford.a * (1.0 - waterM));
+  if (u.footbridge.w > 0.0) {
+    let apron = eastBridgeApron(p, n3, n2, sun.xy);
+    col = mix(col, apron.rgb * clamp(shade, 0.69, 1.17), apron.a * (1.0 - waterM) * (1.0 - rubW));
+  }
+  col = mix(col, deck.rgb * clamp(shade, 0.82, 1.16), deck.a);
 
   // decals (craters, scorches, tracks): stored premultiplied; dark ones carry the scorched-ground texture
   let dm = u.map.w;
@@ -331,8 +985,8 @@ fn contour(h: f32, iv: f32, hw: f32, wpx: f32) -> f32 {
   let lowM = 1.0 - smoothstep(2.2, 3.0, ob);
   let hedgeM = smoothstep(0.5, 0.9, ob + (n2 - 0.5) * 0.35) * lowM * smoothstep(0.3, 0.55, t.z);
   // a wall has no vegetation; the rise at the edge of a building or a wreck has less than none (uploaded negative)
-  let wallM = smoothstep(0.96, 1.06, ob + (n2 - 0.5) * 0.07) * lowM * (1.0 - smoothstep(0.1, 0.3, t.z)) * smoothstep(-0.05, -0.01, t.z) * (1.0 - rubW);
-  if (rubW > 0.0) {
+  let wallM = smoothstep(0.96, 1.06, ob + (n2 - 0.5) * 0.07) * lowM * (1.0 - smoothstep(0.1, 0.3, t.z)) * smoothstep(-0.05, -0.01, t.z) * (1.0 - debris);
+  if (debris > 0.0) {
     // rubble: heaps that catch the light on one side, dark gaps between them, here and there a fallen beam
     let heap = vnoiseR(p * 0.5 + vec2f(3.0, 8.0));
     let fr = detailFade(0.5);
@@ -340,7 +994,7 @@ fn contour(h: f32, iv: f32, hw: f32, wpx: f32) -> f32 {
     let bp = vec2f(p.x * 0.83 + p.y * 0.56, -p.x * 0.56 + p.y * 0.83);
     let beam = smoothstep(0.075, 0.03, abs(fract(bp.y * 0.42) - 0.5)) * step(0.6, vnoise(vec2f(bp.x * 0.16, floor(bp.y * 0.42) * 7.3))) * smoothstep(0.5, 0.9, rub) * detailFade(1.2);
     rc = mix(rc, vec3f(0.15, 0.11, 0.08) * (0.8 + 0.4 * n2), beam * 0.85);
-    col = mix(col, rc, rubW);
+    col = mix(col, rc, debris);
   }
   if (hedgeM > 0.0) {
     let bush = vnoiseR(p * 0.8 + vec2f(11.0, 3.0)) * 0.55 + n2 * 0.45;
@@ -350,19 +1004,17 @@ fn contour(h: f32, iv: f32, hw: f32, wpx: f32) -> f32 {
     col = mix(col, hc, hedgeM);
   }
   if (wallM > 0.0) {
-    // dry stone: cap stones in staggered courses, each its own grey, dark joints between them
-    let fst = detailFade(2.0);
-    var sq = (p + (vec2f(n3, n2) - 0.5) * 0.25) * vec2f(1.7, 2.3);
-    sq.x += 0.5 * floor(sq.y) + 0.37 * sin(floor(sq.y) * 2.4);
-    let id = floor(sq); let sf = fract(sq);
-    let tone = textureSampleLevel(noiseTex, nsamp, (id * 5.37 + 0.5) / 256.0, 0.0).rg;
-    let joint = smoothstep(0.0, 0.14, min(min(sf.x, 1.0 - sf.x), min(sf.y, 1.0 - sf.y)));
-    var wc = mix(vec3f(0.60, 0.58, 0.53), mix(vec3f(0.47, 0.455, 0.42), vec3f(0.78, 0.76, 0.70), tone.x) * (0.94 + 0.12 * tone.y) * mix(0.5, 1.0, joint), fst);
-    wc *= 0.9 + 0.22 * facing;
+    let wc = masonry(p, MPX) * (0.9 + 0.22 * facing) * (0.88 + 0.24 * n2);
     col = mix(col, wc, wallM);
   }
   // building footprints: a dark floor, seen through a fading or holed roof
-  let floorM = smoothstep(-0.72, -0.92, t0.z);          // (vegetation is -1 inside a building: well inside its footprint)
+  // Water also uses negative vegetation. The authored river edge can run through those cells.
+  var floorM = smoothstep(-0.72, -0.92, t0.z) * (1.0 - max(ford.a, deck.a));
+  if (river && floorM > 0.0) {
+    let fordEdge = (1.0 - smoothstep(u.ford.w + 1.1, u.ford.w + 3.8, abs(p.y - u.ford.z)))
+      * (1.0 - smoothstep(7.8, 10.7, bankDistance));
+    floorM *= smoothstep(2.0, 5.5, bankDistance) * smoothstep(-1.63, -1.17, t0.z) * (1.0 - fordEdge);
+  }
   col = mix(col, vec3f(0.095, 0.085, 0.075) * (0.8 + 0.4 * n2), floorM);
 
   // ---------- elevation contours: every 5 m, bold every 20 m; with the contour view on, every metre as well ----------
@@ -371,12 +1023,40 @@ fn contour(h: f32, iv: f32, hw: f32, wpx: f32) -> f32 {
   let c20 = contour(h, 20.0, hw, 2.2) * mix(0.3, 0.85, cs);
   let c1 = contour(h, 1.0, hw, 1.0) * 0.3 * cs * smoothstep(0.22, 0.07, hw);   // fades where lines would crowd
   col = mix(col, vec3f(0.20, 0.12, 0.06), max(max(c5, c20), c1) * (1.0 - floorM) * step(outside, 0.0));
+  // Wet cells use a separate range in the vegetation channel. The ford has the same current over a pale bed.
+  if (waterM > 0.0) {
+    let bedDepth = u.wind.w - h;
+    let depth = smoothstep(0.0, 2.7, bedDepth);
+    let flow = vec2f(p.x * 0.29, p.y * 0.11 - u.cam.w * 0.31);
+    let ripple = vnoiseR(flow) * 0.65 + vnoiseR(flow * 2.9 + vec2f(4.1, 7.4)) * 0.35;
+    let glint = smoothstep(0.56, 0.89, ripple) * mix(0.45, 1.0, fd3);
+    let shallow = mix(vec3f(0.34, 0.41, 0.34), vec3f(0.24, 0.37, 0.37), smoothstep(-0.1, 0.6, bedDepth));
+    let wetGravel = mix(shallow, ford.rgb * 0.77 + vec3f(0.018, 0.055, 0.06), ford.a);
+    var current = mix(wetGravel, vec3f(0.095, 0.23, 0.26), depth) + glint * vec3f(0.095, 0.12, 0.13);
+    if (river) {
+      let channel = smoothstep(0.4, 17.0, -bankDistance);
+      let flowFine = vnoise(vec2f(riverAcross * 0.60, p.y * 0.17 - u.cam.w * 0.76));
+      let edge = mix(vec3f(0.37, 0.37, 0.26), vec3f(0.28, 0.36, 0.31), ripple);
+      let deep = mix(vec3f(0.07, 0.17, 0.19), vec3f(0.14, 0.26, 0.26), ripple * 0.87);
+      let shoal = ford.rgb * vec3f(0.79, 0.85, 0.83) + vec3f(0.027, 0.066, 0.064);
+      let reflection = smoothstep(0.60, 0.88, ripple * 0.69 + flowFine * 0.31);
+      let foam = (1.0 - smoothstep(0.25, 2.25, abs(bankDistance + 1.4))) * smoothstep(0.59, 0.84, flowFine * 0.62 + ripple * 0.38);
+      let ripples = smoothstep(0.43, 0.74, flowFine) * fd2 * (0.15 + 0.55 * reflection);
+      current = mix(mix(edge, deep, channel), shoal, ford.a * (0.82 + 0.08 * reflection))
+        + (reflection * mix(0.25, 0.63, fd3) + foam * 0.58 + ripples * 0.38) * vec3f(0.20, 0.22, 0.18);
+      if (barReach > 0.0) { current = gravelBarCurrent(current, p, barEastBank, barReach, barGravel); }
+      let spanShadow = max(spanShade(p, u.bridge, sun, 3.4), spanShade(p, u.footbridge, sun, 2.8));
+      current *= shadowTint(spanShadow * u.sun.w);
+    }
+    col = mix(col, current, waterM * (1.0 - deck.a));
+  }
 
   // cast shadows: the mask, and the short shadows of hedges and walls read off the heightfield
   // (buildings and wrecks, marked by negative vegetation, cast theirs through the mask)
   let lowSh = max(smoothstep(0.5, 1.05, oS) * smoothstep(-0.05, -0.01, tS.z), 0.55 * smoothstep(0.6, 1.1, tS2.y) * smoothstep(-0.05, -0.01, tS2.z));
   // (under the trees the crowns hide most of the ground: their massed shadow there is lighter)
-  let sh = max(shadowAt(in.pos.xy) * (1.0 - 0.45 * forW), lowSh * (1.0 - max(hedgeM, wallM)) * 0.8 * u.sun.w) * (1.0 - 0.55 * cloudAt(p));      // under a cloud the light is flat
+  let cloud = cloudAt(p);
+  let sh = max(shadowAt(in.pos.xy) * (1.0 - 0.45 * forW), lowSh * (1.0 - max(hedgeM, wallM)) * 0.8 * u.sun.w) * (1.0 - 0.55 * cloud);      // under a cloud the light is flat
   col *= shadowTint(sh);
   if (u.sky.z > 0.0) {
     // ground mist: it lies in the low ground and thins up the slopes, in slow drifting banks
@@ -386,11 +1066,13 @@ fn contour(h: f32, iv: f32, hw: f32, wpx: f32) -> f32 {
   }
   col = visDim(col, p);
   col = mix(col, vec3f(0.085, 0.10, 0.07), 0.82 * smoothstep(0.0, 14.0, outside));   // beyond the map edge
-  return vec4f(lighting(p, col, 0.0), 1.0);
+  return vec4f(lightingWithCloud(p, col, 0.0, cloud), 1.0);
 }
 `;
 
 export const SPRITE_WGSL = COMMON + /* wgsl */`
+@group(0) @binding(1) var groundHeight: texture_2d<f32>;
+@group(0) @binding(2) var groundMarks: texture_2d<f32>;
 @group(0) @binding(11) var atlasA: texture_2d<f32>;   // sprite atlas: albedo + alpha
 @group(0) @binding(12) var atlasN: texture_2d<f32>;   // normal xy, height, ambient occlusion
 @group(0) @binding(13) var atlasS: sampler;
@@ -459,7 +1141,7 @@ fn roofLight(nl: vec2f, alongX: bool, rot: f32) -> f32 {
   return clamp(0.54 + 0.48 * dot(nw, sun) / sun.z, 0.5, 1.34);
 }
 
-// A building seen from above. hs: half footprint with its eaves; prm: state (1 damaged), seed, material layer, rise
+// A building seen from above. hs: half footprint with its eaves; prm: roof damage or ruin apron, seed, material layer, rise
 // (m) of the ridge above the eaves; extra: x = 1 draws the floor and walls under the roof instead, 2 the stumps of
 // the walls of a building that has come down; y = form + 8 * features.
 // Forms: 0 gable, 1 hip (the ends slope in too), 2 lean-to (one slope), 3 pyramid, 4 church (a gabled nave with a
@@ -472,25 +1154,33 @@ fn roof(q: vec2f, hs: vec2f, prm: vec4f, col: vec4f, extra: vec2f, rot: f32, wp:
   if (cov <= 0.0) { return vec4f(0.0); }
   let seed = prm.y;
   if (extra.x > 1.5) {
-    // a ruin: lengths of the walls left standing in stumps round the heap, the rest fallen (the heap is the ground's)
-    let side = abs(q.x) / hs.x > abs(q.y) / hs.y;
+    // A low, broken heap with fallen beams and masonry spilled past its original footprint.
+    let base = hs - vec2f(prm.x);
+    let footprint = sdBox(q, base);
+    let chunks = fbm2(q * 0.71 + seed * 37.0);
+    let spill = smoothstep(prm.x, 0.1, footprint + (chunks - 0.43) * 2.3);
+    let side = abs(q.x) / base.x > abs(q.y) / base.y;
     let per = select(q.x, q.y, side) + select(0.0, 17.0, side) + select(0.0, 9.0, select(q.y, q.x, side) > 0.0);      // along the wall, each wall its own stretch
     let stands = smoothstep(0.40, 0.56, vnoise(vec2f(per * 0.45 + seed * 23.0, seed * 7.0)) + (vnoise(vec2f(per * 2.1, seed * 3.0)) - 0.5) * 0.25);
-    let ring = smoothstep(-0.82, -0.68, d) * stands;
-    if (ring * cov <= 0.01) { return vec4f(0.0); }
-    let course = 0.74 + 0.26 * step(0.5, fract(per * 1.5 + 0.3 * floor(-d * 3.3)));
-    var wl = vec3f(0.64, 0.61, 0.55) * (0.74 + 0.4 * vnoise(q * 2.6 + seed * 13.0)) * course;
-    wl = mix(wl, vec3f(0.16, 0.14, 0.12), 0.55 * smoothstep(0.5, 0.75, vnoise(q * 0.9 + seed * 5.0)));                  // smoke-blackened lengths
-    wl *= 1.0 - 0.35 * smoothstep(-0.2, 0.0, d);
-    let al = ring * cov;
-    return vec4f(lighting(wp, visDim(wl * shadowTint(shadowAt(fp) * 0.6), wp), 0.0) * al, al);
+    let ring = smoothstep(-0.98, -0.7, footprint) * smoothstep(0.20, -0.09, footprint) * stands;
+    let rock = masonry(wp + seed * 13.0, AA);
+    var pile = rock * mix(vec3f(0.54, 0.44, 0.40), vec3f(1.2, 1.06, 0.97), smoothstep(0.27, 0.73, chunks));
+    let axis = rot2(q + base * vec2f(0.13, -0.17), 0.55 + seed);
+    let edge = max(0.14, AA * 0.45);
+    let beam = smoothstep(0.20 + edge, 0.08, abs(axis.y)) * smoothstep(base.x * 0.64, base.x * 0.52, abs(axis.x));
+    let splinter = smoothstep(0.16 + edge, 0.06, abs(axis.y + axis.x * 0.55 - 0.5)) * smoothstep(base.x * 0.50, base.x * 0.40, abs(axis.x + base.x * 0.19));
+    pile = mix(pile, vec3f(0.19, 0.12, 0.075) * (0.84 + 0.30 * chunks), max(beam, splinter));
+    let wall = rock * (0.94 + 0.29 * chunks) * (1.0 - 0.32 * smoothstep(-0.20, 0.10, footprint));
+    let al = max(ring, spill * (0.60 + 0.35 * smoothstep(1.3, -1.0, footprint))) * cov;
+    let ruin = visDim(mix(pile, wall, ring) * shadowTint(shadowAt(fp) * 0.6), wp);
+    return vec4f(lighting(wp, ruin, 0.0) * al, al);
   }
   if (extra.x > 0.5) {
     // the inside, exact to the footprint: stone walls round a dark boarded floor
     let wall = smoothstep(-0.7, -0.56, d);
     let boards = 0.86 + 0.14 * step(0.5, fract(q.y * 1.3 + seed * 7.0));
     let fl = vec3f(0.12, 0.105, 0.09) * boards * (0.8 + 0.4 * vnoise(q * 0.8 + seed * 31.0));
-    let wl = vec3f(0.60, 0.57, 0.51) * (0.82 + 0.3 * vnoise(q * 2.3 + seed * 13.0)) * (1.0 - 0.3 * smoothstep(-0.12, 0.0, d));
+    let wl = masonry(wp + seed * 13.0, AA) * (0.82 + 0.3 * vnoise(q * 2.3 + seed * 13.0)) * (1.0 - 0.3 * smoothstep(-0.12, 0.0, d));
     let c = visDim(mix(fl, wl, wall), wp);
     return vec4f(lighting(wp, c, 0.0) * cov, cov);
   }
@@ -605,17 +1295,126 @@ fn roof(q: vec2f, hs: vec2f, prm: vec4f, col: vec4f, extra: vec2f, rot: f32, wp:
     }
     lit = mix(lit, vec3f(0.15, 0.12, 0.10), clamp(0.5 - (length(q) - 0.55) / AA, 0.0, 1.0));
   }
-  if (prm.x > 0.5) {
-    // shell damage: holes open to a dark interior with the rafters showing, charring round them
-    let n = fbm2(q * 0.4 + seed * 37.0) + (vnoise(q * 1.9 + seed * 11.0) - 0.5) * 0.14;
-    lit = mix(lit, vec3f(0.065, 0.058, 0.052), smoothstep(0.43, 0.60, n) * 0.8);
-    let raft = smoothstep(0.13, 0.06, abs(fract(a * 0.85 + seed * 3.0) - 0.5));
-    let inside = mix(vec3f(0.04, 0.036, 0.032), vec3f(0.19, 0.14, 0.09), raft * 0.8);
-    lit = mix(lit, inside, smoothstep(0.585, 0.63, n));
+  if (prm.x > 0.0) {
+    // A continuous jagged breach reads from far away. The light catches the cut timbers at close range.
+    let severity = clamp((prm.x - 0.5) * 2.0, 0.0, 1.0);
+    let face = select(-1.0, 1.0, seed > 0.5);
+    let centre = vec2f(select((seed - 0.5) * hl * 0.83, hl * 0.31, form == 4), hc * 0.44 * face);
+    let breach = vec2f(hl * mix(0.37, 0.60, severity), hc * mix(0.56, 0.79, severity));
+    let p = vec2f(a, c) - centre;
+    let ragged = (fbm2(q * 1.52 + seed * 31.0) - 0.5) * 0.37;
+    let opening = 1.0 - length(p / breach) + ragged;
+    let feather = min(0.22, AA / max(0.1, min(breach.x, breach.y)));
+    let hole = smoothstep(-feather, feather, opening);
+    let scorch = smoothstep(-0.45, -0.02, opening);
+    lit *= 1.0 - 0.69 * scorch;
+    let rafterGap = abs(fract(a / 1.23 + seed * 3.0) - 0.5) * 1.23;
+    let rafters = smoothstep(0.12 + AA * 0.35, 0.075, rafterGap) * smoothstep(0.02, 0.32, abs(p.y / breach.y));
+    let cross = smoothstep(0.13 + AA * 0.35, 0.065, abs(c - face * hc * 0.29));
+    let wood = max(rafters, cross * 0.71);
+    let inside = mix(vec3f(0.046, 0.040, 0.036), vec3f(0.47, 0.33, 0.19), wood);
+    let tornEdge = smoothstep(-0.18, -0.06, opening) * (1.0 - hole);
+    lit = mix(lit, vec3f(0.38, 0.27, 0.17), tornEdge * 0.72);
+    lit = mix(lit, inside, hole);
   }
   lit = visDim(lit, wp);
   let al = cov * col.a;
   return vec4f(lighting(wp, lit, 0.0) * al, al);
+}
+
+fn groundSprite(in: VO) -> vec4f {
+  let q = in.q / in.hs;
+  let seed = in.prm.y;
+  let kind = i32(in.prm.x + 0.5);
+  let aa = AA / in.hs.x;
+  var body: f32;
+  var form: f32;
+  var heads = 0.0;
+  if (kind == 0 || kind == 1 || kind == 4) {
+    // Five tapered blades or fern fronds with a common root and individual arcs.
+    var blade = 2.0;
+    let reed = kind == 4;
+    for (var i = 0; i < 5; i++) {
+      let f = f32(i) - 2.0;
+      let root = vec2f(f * 0.07, 0.55 - abs(f) * 0.07);
+      let tip = vec2f(f * select(0.42, 0.27, reed) + (seed - 0.5) * 0.36,
+        -0.83 + abs(f) * select(0.35, 0.18, reed) + 0.11 * sin(seed * 11.0 + f * 2.0));
+      let mid = mix(root, tip, 0.51) + vec2f(f * 0.065, 0.02);
+      let width = select(select(0.056, 0.13, kind == 1), 0.043, reed);
+      blade = min(blade, min(sdSeg(q, root, mid, width), sdSeg(q, mid, tip, width * 0.61)));
+      if (reed && i % 2 == 0) {
+        let head = sdSeg(q, tip, tip + vec2f(f * 0.023, -0.19), 0.052);
+        heads = max(heads, clamp(0.5 - head / aa, 0.0, 1.0));
+      }
+    }
+    body = max(heads, clamp(0.5 - blade / aa, 0.0, 1.0));
+    form = 0.80 + 0.28 * (1.0 - q.y) * 0.5 + 0.11 * seed;
+  } else {
+    let a = q + vec2f(0.34, 0.21);
+    let b = q - vec2f(0.36, 0.20);
+    let c = q + vec2f(-0.20, 0.49);
+    let litter = kind == 2;
+    let da = sdEll(rot2(a, seed * 2.5), select(vec2f(0.27, 0.22), vec2f(0.39, 0.14), litter));
+    let db = sdEll(rot2(b, 1.1 - seed), vec2f(0.24, 0.15));
+    let dc = sdEll(rot2(c, seed * 3.1), vec2f(0.19, 0.12));
+    body = clamp(0.5 - min(min(da, db), dc) / aa, 0.0, 1.0);
+    form = 0.79 + 0.29 * smoothstep(-0.05, 0.34, select(b.y, a.y, da < db));
+  }
+  let contact = max(0.0, 1.0 - length((q - vec2f(0.06, 0.19)) / vec2f(0.88, 0.7))) * 0.24;
+  if (body + contact < 0.005) { return vec4f(0.0); }
+  let markUV = in.wp / (vec2f(textureDimensions(groundMarks)) * u.map.w);
+  let wear = textureSampleLevel(groundMarks, samp, markUV, 0.0).a;
+  let ground = textureSampleLevel(groundHeight, samp, in.wp / u.map.xy, 0.0);
+  let intact = (1.0 - smoothstep(0.08, 0.48, wear)) * (1.0 - smoothstep(0.06, 0.35, ground.w));
+  let a = in.col.a * intact;
+  let c = visDim(mix(in.col.rgb, vec3f(0.43, 0.29, 0.16), heads * 0.88) * form * shadowTint(shadowAt(in.pos.xy)), in.wp);
+  let color = lighting(in.wp, c, 0.0) * body * a;
+  return vec4f(color, (body + contact * (1.0 - body)) * a);
+}
+
+fn sceneryProp(in: VO) -> vec4f {
+  let p = in.q;
+  let trough = in.prm.x < 0.5;
+  let size = in.hs - vec2f(0.047);
+  if (in.prm.x > 2.5) {
+    let lip = sdRBox(p, size, 0.065);
+    let a = clamp(0.5 - lip / AA, 0.0, 1.0) * in.col.a;
+    let gap = fract((p.x + size.x) / 0.17);
+    let slot = sdRBox(vec2f((gap - 0.5) * 0.17, p.y), vec2f(0.035, size.y * 0.64), 0.02);
+    let holes = clamp(0.5 - slot / AA, 0.0, 1.0) * (1.0 - smoothstep(size.x * 0.70, size.x * 0.87, abs(p.x)));
+    let rim = smoothstep(-0.12, -0.01, lip);
+    let iron = mix(vec3f(0.24, 0.22, 0.19), vec3f(0.36, 0.32, 0.26), rim);
+    let c = visDim(mix(iron, vec3f(0.075, 0.073, 0.067), holes) * shadowTint(shadowAt(in.pos.xy)), in.wp);
+    return vec4f(lighting(in.wp, c, 0.0) * a, a);
+  }
+  if (in.prm.x > 1.5) {
+    let row = clamp(round(p.y / (size.y * 0.61)), -1.0, 1.0);
+    let local = vec2f(p.x + row * size.x * 0.08, p.y - row * size.y * 0.61);
+    let beam = sdRBox(local, vec2f(size.x * (0.91 - 0.10 * abs(row)), size.y * 0.26), 0.08);
+    let a = clamp(0.5 - beam / AA, 0.0, 1.0) * in.col.a;
+    let grain = vnoise(local * vec2f(1.4, 10.0) + in.prm.y * 39.0);
+    let bend = clamp(local.y / max(0.05, size.y * 0.27), -1.0, 1.0);
+    let cut = smoothstep(size.x * (0.80 - abs(row) * 0.10), size.x * (0.88 - abs(row) * 0.10), abs(local.x));
+    let timber = mix(vec3f(0.35, 0.27, 0.18), vec3f(0.62, 0.51, 0.35), cut) * (0.65 + 0.48 * grain);
+    let c = visDim(timber * roofLight(vec2f(0.0, bend * 0.69), true, in.rot) * shadowTint(shadowAt(in.pos.xy)), in.wp);
+    return vec4f(lighting(in.wp, c, 0.0) * a, a);
+  }
+  let edge = sdRBox(p, size, select(0.095, 0.18, trough));
+  let a = clamp(0.5 - edge / AA, 0.0, 1.0) * in.col.a;
+  if (a < 0.005) { return vec4f(0.0); }
+  let grain = vnoise(p * 4.4 + in.prm.y * 37.0);
+  let bevel = smoothstep(-0.21, -0.02, edge);
+  let normal = normalize(p / in.hs + vec2f(1e-4)) * bevel * 0.52;
+  let stone = vec3f(0.58, 0.55, 0.45) * (0.77 + 0.31 * grain);
+  var c = stone * roofLight(normal, true, in.rot);
+  if (trough) {
+    let basin = sdRBox(p, size - vec2f(0.16, 0.13), 0.16);
+    let inside = 1.0 - smoothstep(-AA * 0.4, AA * 0.4, basin);
+    let water = vec3f(0.23, 0.31, 0.27) * (0.78 + 0.28 * grain);
+    c = mix(c, water * (0.64 + 0.36 * smoothstep(-0.04, 0.16, -basin)), inside);
+  }
+  c = visDim(c * shadowTint(shadowAt(in.pos.xy) * 0.72), in.wp);
+  return vec4f(lighting(in.wp, c, 0.0) * a, a);
 }
 
 @fragment fn fs(in: VO) -> @location(0) vec4f {
@@ -629,10 +1428,23 @@ fn roof(q: vec2f, hs: vec2f, prm: vec4f, col: vec4f, extra: vec2f, rot: f32, wp:
       let a = clamp(0.5 - d / max(min(hs.x, hs.y) * 0.5, AA), 0.0, 1.0) * col.a;
       return vec4f(0.0, 0.0, 0.0, a * 0.4);
     }
-    case 1: { // atlas sprite. p0: 1 burnt-out wreck, 2 soldier (kept bright); p1: 1 tree crown (sways, takes no cast
-      // shadow); p2..p5: atlas rect; colour: tint and alpha
+    case 1: { // atlas sprite: p0 = negative tank wear, 1 wreck or 2 soldier; p1 = -2 plus tank track side, or 1 for a crown
       let rect = vec4f(prm.z, prm.w, in.extra.x, in.extra.y);
-      let uv = rect.xy + (q / hs * 0.5 + 0.5) * rect.zw;
+      let vehicle = prm.y < -1.5;
+      let trackDamage = prm.y + 2.0;
+      let slack = vehicle && abs(trackDamage) > 0.1;
+      var sampleQ = q;
+      var gap = 0.0;
+      if (slack) {
+        let f = q / hs;
+        let side = sign(trackDamage);
+        let track = smoothstep(0.50, 0.69, f.y * side);
+        let bow = smoothstep(-0.89, -0.53, f.x) * smoothstep(0.66, 0.12, f.x);
+        sampleQ.y -= side * hs.y * 0.14 * bow * track;
+        let tear = abs(f.x + 0.39 + (f.y * side - 0.73) * 0.21);
+        gap = smoothstep(0.13, 0.045, tear) * smoothstep(0.56, 0.67, sampleQ.y / hs.y * side);
+      }
+      let uv = rect.xy + (sampleQ / hs * 0.5 + 0.5) * rect.zw;
       let sc = rect.zw / (2.0 * hs);
       let A = textureSampleGrad(atlasA, atlasS, uv, dqx * sc, dqy * sc);
       if (A.a < 0.02) { return vec4f(0.0); }
@@ -640,24 +1452,60 @@ fn roof(q: vec2f, hs: vec2f, prm: vec4f, col: vec4f, extra: vec2f, rot: f32, wp:
       let nl = Nm.xy * 2.0 - 1.0;
       let cs = cos(in.rot); let sn = sin(in.rot);
       let nw = vec3f(nl.x * cs - nl.y * sn, nl.x * sn + nl.y * cs, sqrt(max(0.0, 1.0 - dot(nl, nl))));
-      let diff = max(dot(nw, normalize(u.sun.xyz)), 0.0);
+      var diff = max(dot(nw, normalize(u.sun.xyz)), 0.0);
       let soldier = prm.x > 1.5;
       let crown = prm.y > 0.5;
+      if (crown && u.surface.y > 0.5) {
+        let projected = 2.0 * min(hs.x, hs.y) * u.cam.z;
+        diff = mix(0.71, diff, smoothstep(7.0, 24.0, projected));
+      }
+      let tank = vehicle && prm.x <= 0.0;
       var c = A.rgb * col.rgb;
+      if (prm.x < 0.0) {
+        let wear = smoothstep(0.12, 0.78, -prm.x);
+        let soot = smoothstep(0.31, 0.71, fbm2(q * 1.35 + vec2f(prm.z * 57.0, prm.w * 23.0)));
+        let scar = smoothstep(0.60, 0.82, vnoise(q * 3.4 + vec2f(prm.z, prm.w) * 93.0));
+        c = mix(c, c * vec3f(0.29, 0.27, 0.24), wear * soot * 0.93);
+        c = mix(c, vec3f(0.37, 0.23, 0.15), scar * wear * (0.32 + 0.55 * soot));
+      }
       if (prm.x > 0.5 && prm.x < 1.5) {   // burnt-out wreck: charred paint, soot, rust
         let n = fbm2(q * 2.2 + vec2f(prm.z * 50.0, 0.0));
         c = mix(c * 0.32, vec3f(0.10, 0.09, 0.08), smoothstep(0.35, 0.7, n));
         c = mix(c, vec3f(0.36, 0.20, 0.11), smoothstep(0.62, 0.8, fbm2(q * 4.0 + 3.0)) * 0.6);
       }
       // soldiers keep a high floor so they stay readable in shade
-      let shade = (select(0.5, 0.85, soldier) + select(0.72, 0.3, soldier) * diff) * select(Nm.a, 0.5 + 0.5 * Nm.a, soldier);
+      var shade = (select(0.5, 0.85, soldier) + select(0.72, 0.3, soldier) * diff) * select(Nm.a, 0.5 + 0.5 * Nm.a, soldier);
+      if (tank) {
+        let steel = pow(max(dot(nw, normalize(u.sun.xyz + vec3f(0.0, 0.0, 1.0))), 0.0), 18.0);
+        shade = (0.59 + 0.78 * diff) * Nm.a + 0.13 * steel;
+      }
       let sh = shadowAt(in.pos.xy) * select(1.0, 0.0, crown) * select(1.0, 0.6, soldier);
       c = c * shade * shadowTint(sh);
       if (crown) { c = visDim(c, in.wp); }
-      let a = A.a * col.a;
+      let a = A.a * col.a * (1.0 - gap);
       return vec4f(lighting(in.wp, c, 0.0) * a, a);
     }
     case 2: { return roof(q, hs, prm, col, in.extra, in.rot, in.wp, dqx, dqy, in.pos.xy); }
+    case 16: { return groundSprite(in); }
+    case 17: { return sceneryProp(in); }
+    case 15: { // standalone artwork with alpha, using a full material-array layer
+      let layer = i32(prm.x + 0.5);
+      let sc = 0.5 / hs;
+      let uv = q * sc + 0.5;
+      let albedo = textureSampleGrad(matAlb, matSamp, uv, layer, dqx * sc, dqy * sc);
+      let n = textureSampleGrad(matNrm, matSamp, uv, layer, dqx * sc, dqy * sc).rg * 2.0 - 1.0;
+      let shade = roofLight(vec2f(n.x, -n.y) * 0.55, true, in.rot);
+      let burnt = mix(vec3f(1.0), vec3f(0.48, 0.42, 0.34), prm.y);
+      var art = albedo.rgb;
+      if (u.surface.y > 0.5 && prm.z > 0.30) {
+        let dye = smoothstep(0.08, 0.30, albedo.r - max(albedo.g, albedo.b));
+        let pigment = select(vec3f(0.44, 0.57, 0.64), vec3f(0.67, 0.55, 0.32), prm.z > 0.72);
+        art = mix(art, pigment * clamp(albedo.r * 1.43, 0.27, 1.0), dye * 0.89);
+      }
+      let c = visDim(art * col.rgb * shade * burnt * shadowTint(shadowAt(in.pos.xy)), in.wp);
+      let a = albedo.a * col.a;
+      return vec4f(lighting(in.wp, c, 0.0) * a, a);
+    }
     case 3, 4: { // smoke / dust puff
       let r = length(q / hs);
       let n = fbm2(q / hs.x * 1.6 + vec2f(prm.y * 10.0, u.cam.w * 0.05));
@@ -714,6 +1562,23 @@ fn roof(q: vec2f, hs: vec2f, prm: vec4f, col: vec4f, extra: vec2f, rot: f32, wp:
       let w = max(0.07, 1.3 * AA / hs.x);                      // never thinner than a pixel or so
       let a = (smoothstep(w, w * 0.4, abs(r - (1.0 - w))) * 0.9 + (1.0 - smoothstep(0.75, 0.95, r)) * 0.10) * col.a;
       return vec4f(col.rgb * a, a);
+    }
+    case 14: { // continuous flame stream: a bright tapered core inside a rolling orange envelope
+      let s = q / hs;
+      let part = clamp(s.x * 0.5 + 0.5, 0.0, 1.0);
+      let axial = mix(prm.x, prm.z, part);
+      let flow = axial * 13.0 - u.cam.w * 14.0;
+      let ruffle = fbm2(vec2f(flow, s.y * 2.7 + prm.y * 9.0));
+      let center = sin(axial * 8.5 - u.cam.w * 15.0 + prm.y * 5.0) * axial * 0.20;
+      let width = (0.15 + 0.58 * sqrt(axial)) * (0.69 + 0.71 * ruffle);
+      let widthRatio = abs(s.y - center) / width;
+      let ends = smoothstep(0.0, 0.10, part) * (1.0 - smoothstep(0.90, 1.0, part));
+      let outer = (1.0 - smoothstep(0.54, 1.1, widthRatio)) * ends;
+      let inner = (1.0 - smoothstep(0.11, 0.53, widthRatio)) * ends;
+      let hot = smoothstep(0.24, 0.73, ruffle + inner * 0.35);
+      let c = vec3f(1.0, 0.27, 0.025) * outer * (0.85 + ruffle * 0.65)
+        + mix(vec3f(1.0, 0.57, 0.065), vec3f(1.0, 0.98, 0.72), hot) * inner * 1.48;
+      return vec4f(c * col.a, 0.0);
     }
     default: { return vec4f(0.0); }
   }
@@ -825,11 +1690,34 @@ fn vn(p: vec2f) -> f32 {
       a = smoothstep(1.0, 0.25, rr) * 0.78;
       c = vec3f(0.075, 0.066, 0.058);
     }
-    case 2: { // tank tracks: two pressed strips with the grousers' bars
-      let y = abs(in.q.y);
-      let bars = 0.72 + 0.28 * step(0.5, fract(in.q.x * in.hs.x * 2.6));
-      a = smoothstep(0.52, 0.62, y) * smoothstep(1.0, 0.9, y) * smoothstep(1.0, 0.8, abs(in.q.x)) * 0.5 * (0.6 + 0.4 * n) * bars;
-      c = vec3f(0.24, 0.20, 0.15);
+    case 2: { // track stamps use matching surface IDs from vehicle-effects.js
+      let surface = i32(floor(in.p.x));
+      let phase = fract(in.p.x);
+      let x = in.q.x * in.hs.x;
+      let y = abs(in.q.y * in.hs.y);
+      let dirt = vn(vec2f(x, y) * 3.6 + phase * 11.0);
+      let offset = abs(y - 1.38 + (dirt - 0.5) * 0.16);
+      let bars = 0.79 + 0.21 * smoothstep(0.20, 0.63, fract(x * 2.4 + phase));
+      let taper = smoothstep(in.hs.x, max(0.02, in.hs.x - 0.36), abs(x));
+      var width = 0.36;
+      var opacity = 0.48;
+      var rim = 0.18;
+      c = vec3f(0.22, 0.24, 0.13);
+      var ridge = vec3f(0.44, 0.42, 0.27);
+      switch surface {
+        case 1: { width = 0.43; opacity = 0.76; rim = 0.63; c = vec3f(0.17, 0.115, 0.08); ridge = vec3f(0.47, 0.34, 0.23); }
+        case 2: { width = 0.36; opacity = 0.54; rim = 0.30; c = vec3f(0.32, 0.23, 0.15); ridge = vec3f(0.57, 0.45, 0.32); }
+        case 3: { width = 0.30; opacity = 0.36; rim = 0.0; c = vec3f(0.29, 0.27, 0.24); }
+        case 4: { width = 0.48; opacity = 0.86; rim = 0.65; c = vec3f(0.16, 0.105, 0.067); ridge = vec3f(0.39, 0.27, 0.16); }
+        case 5: { width = 0.40; opacity = 0.46; rim = 0.30; c = vec3f(0.34, 0.30, 0.25); ridge = vec3f(0.59, 0.51, 0.43); }
+        case 6: { width = 0.38; opacity = 0.53; rim = 0.32; c = vec3f(0.36, 0.28, 0.16); ridge = vec3f(0.62, 0.47, 0.28); }
+        default: {}
+      }
+      let bed = smoothstep(width, width * 0.42, offset);
+      let lip = smoothstep(width + 0.22, width * 0.70, offset) * (1.0 - bed) * rim * (0.53 + 0.47 * dirt);
+      let churn = select(0.0, smoothstep(1.0, 0.15, abs(y - 0.72)) * smoothstep(0.25, 0.8, dirt) * 0.38, surface == 4);
+      a = max(bed * opacity * bars * (0.73 + 0.27 * dirt), max(lip, churn)) * taper;
+      c = mix(c * (0.83 + 0.22 * dirt), ridge, lip / max(lip + bed, 0.001));
     }
     case 3: { // dust and plaster thrown out by a collapse: a pale apron round the heap, thin over it
       let rr = max(abs(in.q.x), abs(in.q.y)) * 0.6 + r * 0.4 + (n - 0.5) * 0.4;

@@ -4,7 +4,7 @@ Written by `tools/gen_sfx.mjs` with `manifest.json`; run the tool again rather t
 
 ## Generated with ElevenLabs
 
-39 of the 40 sound clips in this folder were generated with the **ElevenLabs** Sound Effects API (text to sound effects, https://elevenlabs.io) on a **free-tier** account. The free tier requires attribution and allows **non-commercial use only**: credit "Sound effects generated with ElevenLabs (elevenlabs.io)" wherever the game is shown, and move to a paid plan (and generate again under it, or check its licence terms) before any commercial release. The prompts are in `tools/gen_sfx.mjs`.
+40 of the 43 sound clips in this folder were generated with the **ElevenLabs** Sound Effects API (text to sound effects, https://elevenlabs.io) on a **free-tier** account. The free tier requires attribution and allows **non-commercial use only**: credit "Sound effects generated with ElevenLabs (elevenlabs.io)" wherever the game is shown, and move to a paid plan (and generate again under it, or check its licence terms) before any commercial release. The prompts are in `tools/gen_sfx.mjs`.
 
 | file | sound | seconds |
 |---|---|---|
@@ -15,6 +15,7 @@ Written by `tools/gen_sfx.mjs` with `manifest.json`; run the tool again rather t
 | sniper_shot_b.mp3 | sniper_shot | 2.48 |
 | mg_burst_a.mp3 | mg_burst | 0.71 |
 | mg_burst_b.mp3 | mg_burst | 1.04 |
+| hmg_burst_a.mp3 | hmg_burst | 1.55 |
 | rocket_launch_a.mp3 | rocket_launch | 1.49 |
 | rocket_launch_b.mp3 | rocket_launch | 1.76 |
 | tank_cannon_a.mp3 | tank_cannon | 1.79 |
@@ -48,13 +49,21 @@ Written by `tools/gen_sfx.mjs` with `manifest.json`; run the tool again rather t
 | ui_win_a.mp3 | ui_win | 2.09 |
 | ui_lose_a.mp3 | ui_lose | 3.00 |
 
+The wheeled vehicle loops are filtered and pitch-shifted from the ElevenLabs recording `engine_tank_a.wav`.
+
+- engine_apc_a.wav
+- engine_humvee_a.wav
+
 ## Spoken with ElevenLabs
 
-25 radio lines (the mortar team's reports) were made with the **ElevenLabs** Text to Speech API on the same free-tier account, under the same terms, in its stock voice "Daniel - Steady Broadcaster" (model eleven_multilingual_v2). The words are `VOICE` in `src/audio/audio.js`.
+28 radio clips were made with the **ElevenLabs** Text to Speech API on the same free-tier account, under the same terms, in its stock voice "Daniel - Steady Broadcaster" (model eleven_multilingual_v2). The lines are defined in `VOICE` in `src/audio/audio.js`.
 
 | file | line | seconds |
 |---|---|---|
 | v_tank_spotted_a.mp3 | Enemy tank spotted! | 1.12 |
+| v_under_fire_a.mp3 | We are taking fire! | 1.16 |
+| v_wounded_a.mp3 | We have a wounded man! | 1.21 |
+| v_man_down_a.mp3 | Man down! | 0.71 |
 | v_mission_obs_a.mp3 | Fire mission. We have eyes on the target. Ranging, over. | 3.98 |
 | v_mission_blind_a.mp3 | Fire mission. Nobody has eyes on the target. Firing blind, over. | 4.74 |
 | v_mission_reg_a.mp3 | Fire mission, registered target. Fire for effect, over. | 3.96 |

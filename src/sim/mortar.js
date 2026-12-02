@@ -93,7 +93,7 @@ export function stepRounds(g) {
     const r = g.rounds[i];
     if (!r.warned && g.t >= r.t - M.warn) {
       r.warned = true; g.ev({ type: 'incoming', x: r.x, y: r.y });
-      for (const m of g.men) if (m.state === OK && !m.inB && dist(m.x, m.y, r.x, r.y) < M.duck) { m.supp = Math.max(m.supp, S.pinned + 6); if (!m.moving) m.stance = PRONE; }
+      for (const m of g.men) if (m.state === OK && m.unit.carrierUid == null && !m.inB && dist(m.x, m.y, r.x, r.y) < M.duck) { m.supp = Math.max(m.supp, S.pinned + 6); if (!m.moving) m.stance = PRONE; }
     }
     if (g.t < r.t) continue;
     g.rounds.splice(i, 1);
@@ -104,7 +104,7 @@ export function stepRounds(g) {
     const hit = u.kills - k0;      // enemy men this round put out of the fight
     ms.air--; ms.landed++;
     // the side under it is told once a mission, when a round lands near its men
-    if (!ms.told && r.kind !== 'smoke' && g.men.some(m => m.side !== r.side && m.state === OK && dist(m.x, m.y, r.x, r.y) < M.duck * 2)) { ms.told = true; g.say(1 - r.side, 'shelling', `Mortar fire falling on ${g.nearestLandmark(r.x, r.y).name}`, r.x, r.y); }
+    if (!ms.told && r.kind !== 'smoke' && g.men.some(m => m.side !== r.side && m.state === OK && m.unit.carrierUid == null && dist(m.x, m.y, r.x, r.y) < M.duck * 2)) { ms.told = true; g.say(1 - r.side, 'shelling', `Mortar fire falling on ${g.nearestLandmark(r.x, r.y).name}`, r.x, r.y); }
     if (u.mission !== ms || !u.alive) continue;
     const lm = g.nearestLandmark(ms.x, ms.y).name;
     if (seen) ms.hits += hit;

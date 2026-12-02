@@ -21,6 +21,7 @@ The two forces are fictional. No external art: the models are written below. too
 repaint a sprite's albedo with an image model; saved repaints are re-applied here whenever the atlas is rebuilt.
 """
 import json, math, os, random, sys
+from functools import cache
 import numpy as np
 from PIL import Image
 
@@ -228,7 +229,6 @@ def scale(c, k): return tuple(min(1.0, v * k) for v in c)
 
 DARK = (0.10, 0.10, 0.09)
 STEEL = (0.30, 0.30, 0.29)
-TRACK = (0.17, 0.16, 0.14)
 GUN = (0.09, 0.09, 0.10)          # blued steel
 GUN2 = (0.17, 0.17, 0.16)         # polymer furniture
 WOOD = (0.40, 0.29, 0.18)
@@ -275,13 +275,63 @@ TANK_PIVOT = 0.3                   # turret ring centre ahead of the hull sprite
 TANK_MUZZLE = 5.3                  # muzzle ahead of the turret's rotation axis (m)
 
 
-def tracks(S, x0, x1, y, w, z, grouser=0.18, color=TRACK):
-    """Track run seen from above: segmented links."""
+@cache
+def tank_material(name):
+    with Image.open(os.path.join(ROOT, 'tools', 'art', name + '.webp')) as im:
+        tile = np.asarray(im.convert('RGB'), np.float32) / 255
+    return tile - tile.mean((0, 1))
+
+
+def tank_finish(base, phase, name='tank_paint', repeat=2.0, strength=0.55):
+    """Sample baked steel or clay wear in metres and tint it with the tank's paint."""
+    tile = tank_material(name)
+    h, w = tile.shape[:2]
+    base = np.asarray(base, np.float32)
+
+    def colour(X, Y):
+        u = (X / repeat + 0.21 * phase) % 1.0
+        v = (Y / repeat + 0.13 * phase) % 1.0
+        return np.clip(base + strength * tile[(v * h).astype(int) % h, (u * w).astype(int) % w], 0, 1)
+
+    return colour
+
+
+def weather_tank(S, seed):
+    """Catch rub marks on raised edges and collect dirt where plates and fittings meet."""
+    covered = S.z > BG / 2
+    z = np.where(covered, S.z, 0.0)
+    step = max(1, round(S.ppm * 0.042))
+    adjacent = [np.roll(z, o, axis) for o in (-step, step) for axis in (0, 1)]
+    rise = np.maximum(0, z - np.minimum.reduce(adjacent))
+    recess = np.maximum(0, np.maximum.reduce(adjacent) - z)
+    flecks = vnoise(S.H, S.W, 6, seed + 6, 2)
+    rubbed = np.clip((rise - 0.017) / 0.13, 0, 1) * np.clip((flecks - 0.27) / 0.65, 0, 1) * 0.53
+    dirt = np.clip(recess / 0.18, 0, 1) * 0.16
+    S.col *= (1 - dirt * covered)[..., None]
+    wear = (rubbed * covered * (z > 0.95))[..., None]
+    S.col += (np.array((0.54, 0.51, 0.45)) - S.col) * wear
+    return S.finish(0.10, seed)
+
+
+def tracks(S, x0, x1, y, w, z, seed, red):
+    """Twin running bands with split pads, exposed metal at the edges and mud over both."""
+    def track(col, strength):
+        return tank_finish(col, seed, 'tank_track', repeat=1.6, strength=strength)
+
+    color = track((0.24, 0.23, 0.20), 0.43)
+    pad = track((0.16, 0.15, 0.13) if red else (0.14, 0.15, 0.14), 0.52)
+    metal = track((0.39, 0.36, 0.30), 0.38)
+    half_length = (x1 - x0) / 2
     S.box((x0 + x1) / 2, y, (x1 - x0) / 2, w / 2, 0, z, 0.12, color)
-    n = int((x1 - x0) / grouser)
+    for sign in (-1, 1):
+        S.box((x0 + x1) / 2, y + sign * w * 0.39, half_length - 0.08, w * 0.065, 0, z + 0.018, 0.012, metal)
+    n = int((x1 - x0) / 0.17)
+    pitch = (x1 - x0) / n
     for i in range(n):
-        x = x0 + (i + 0.5) * (x1 - x0) / n
-        S.box(x, y, (x1 - x0) / n * 0.28, w / 2 * 0.98, 0, z + 0.05, 0.02, (0.25, 0.24, 0.21))
+        x = x0 + (i + 0.5) * pitch
+        for sign in (-1, 1):
+            S.box(x + 0.013 * sign, y + sign * w * 0.165, pitch * 0.35, w * 0.145, 0, z + 0.05, 0.018, pad)
+        S.box(x + pitch * 0.43, y, pitch * 0.083, w * 0.40, 0, z + 0.028, 0.01, metal)
 
 
 def tank_hull(name, side, seed):
@@ -290,14 +340,15 @@ def tank_hull(name, side, seed):
     L, W = TANK_LEN, TANK_WID
     S = Sprite(name, L, W, 40)
     c = SIDES[side]; red = side == 'red'
-    body = paint(c['tank'], None, seed)
-    plate = paint(scale(c['tank'], 0.86), None, seed + 2)
-    grille = scale(c['tank'], 0.42)
+    body = tank_finish(scale(c['tank'], 1.05), seed, strength=0.89)
+    plate = tank_finish(scale(c['tank'], 0.91), seed + 2, strength=0.56)
+    rim = scale(c['tank'], 1.37)
+    grille = (0.092, 0.095, 0.089)
     hx, hy, tw = L / 2, W / 2, 0.58
     Z = 1.38                                                                    # hull roof
     for sy in (-1, 1):
         y = sy * (hy - tw / 2)
-        tracks(S, -hx + 0.04, hx - 0.04, y, tw, 0.9, 0.17)
+        tracks(S, -hx + 0.04, hx - 0.04, y, tw, 0.9, seed + sy, red)
         S.box(-0.15, y - sy * 0.13, hx - 0.55, tw / 2 - 0.12, 0, 1.04, 0.03, body)   # fender over the inner run
         S.box(-0.15, y - sy * 0.13 + sy * (tw / 2 - 0.13), hx - 0.55, 0.015, 0, 1.07, 0, plate)   # its rolled edge
     hull = [(-hx + 0.2, -1.13), (2.3, -1.13), (hx - 0.12, -0.82), (hx - 0.12, 0.82), (2.3, 1.13), (-hx + 0.2, 1.13)]
@@ -310,7 +361,9 @@ def tank_hull(name, side, seed):
     # driver: hatch and periscopes on the left of the glacis roof, bow lights, spare track links
     S.disk(1.75, -0.5, 0.3, 0, Z + 0.05, 0.05, plate)
     S.box(1.75, -0.5, 0.03, 0.22, 0, Z + 0.07, 0, grille)
-    for dy in (-0.2, 0.0, 0.2): S.box(2.12, -0.5 + dy, 0.035, 0.07, 0, Z + 0.06, 0.01, (0.10, 0.14, 0.16))
+    for dy in (-0.2, 0.0, 0.2):
+        S.box(2.06, -0.5 + dy, 0.052, 0.078, 0, Z + 0.06, 0.015, grille)
+        S.box(2.085, -0.5 + dy, 0.022, 0.054, 0, Z + 0.073, 0.006, (0.29, 0.39, 0.40))
     for sy in (-1, 1):
         S.disk(hx - 0.42, sy * 0.72, 0.085, 0, 1.0, 0.03, (0.66, 0.66, 0.58))
         S.box(hx - 0.42, sy * 0.72, 0.11, 0.11, 0, 0.95, 0.02, plate)
@@ -321,20 +374,26 @@ def tank_hull(name, side, seed):
     # engine deck: raised plate, louvred grilles, fan cover, filler caps, exhausts
     S.box(-2.15, 0, 1.0, 1.0, 0, Z + 0.07, 0.05, plate)
     for sy in (-1, 1):
-        S.box(-2.5, sy * 0.52, 0.55, 0.34, 0, Z + 0.09, 0.02, grille)
-        for i in range(9): S.box(-2.98 + i * 0.12, sy * 0.52, 0.025, 0.33, 0, Z + 0.115, 0, plate)
+        y = sy * 0.52
+        S.box(-2.5, y, 0.61, 0.37, 0, Z + 0.083, 0.03, rim)
+        S.box(-2.5, y, 0.54, 0.30, 0, Z + 0.09, 0.02, grille)
+        for i in range(9): S.box(-2.98 + i * 0.12, y, 0.027, 0.30, 0, Z + 0.125, 0.01, plate)
         S.box(-1.55, sy * 0.62, 0.28, 0.25, 0, Z + 0.09, 0.02, grille)
         for i in range(5): S.box(-1.75 + i * 0.1, sy * 0.62, 0.02, 0.24, 0, Z + 0.11, 0, plate)
         S.tube((-hx + 0.75, sy * 1.2), (-hx + 0.18, sy * 1.2), 0.075, 0.075, 1.12, 1.1, (0.30, 0.20, 0.14))   # exhaust
         S.disk(-hx + 0.16, sy * 1.2, 0.05, 0, 1.2, 0, (0.05, 0.05, 0.05))
+        for x in (-3.04, -1.96):
+            S.disk(x, y + sy * 0.335, 0.029, 0, Z + 0.1, 0.007, rim, n=8)
     S.disk(-1.55, 0, 0.27, 0, Z + 0.12, 0.05, plate, n=28)
     S.disk(-1.55, 0, 0.19, 0, Z + 0.1, 0, grille, n=24, mode='set')
     for y in (-0.3, 0.3): S.disk(-0.98, y, 0.07, 0, Z + 0.1, 0.02, plate, n=12)
     # stowage on the fenders: bins, pioneer tools, tow cable
     for sy in (-1, 1):
         y = sy * (hy - tw / 2 - 0.13)
-        S.box(0.9 if sy > 0 else 0.45, y, 0.55, 0.15, 0, 1.24, 0.04, plate)
-        S.box(0.9 if sy > 0 else 0.45, y, 0.02, 0.15, 0, 1.25, 0, grille)
+        bx = 0.9 if sy > 0 else 0.45
+        S.box(bx, y, 0.55, 0.15, 0, 1.24, 0.04, plate)
+        S.box(bx, y, 0.49, 0.10, 0, 1.255, 0.018, body)
+        for dx in (-0.23, 0.23): S.box(bx + dx, y, 0.024, 0.15, 0, 1.264, 0.01, grille)
         S.box(-1.25, y, 0.4, 0.14, 0, 1.2, 0.04, plate if red else body)
     S.tube((-0.75, hy - tw / 2 - 0.2), (0.3, hy - tw / 2 - 0.06), 0.016, 0.016, 1.09, 1.09, (0.2, 0.2, 0.19))   # tow cable
     S.tube((2.2, 0.95), (0.9, 1.0), 0.016, 0.016, Z + 0.01, Z + 0.01, (0.2, 0.2, 0.19))
@@ -346,7 +405,7 @@ def tank_hull(name, side, seed):
         S.box(-hx + 0.42, 0, 0.16, 0.9, 0, Z + 0.02, 0.05, plate)                  # stern stowage bin
         for y in (-0.45, 0, 0.45): S.box(-hx + 0.42, y, 0.16, 0.012, 0, Z + 0.03, 0, grille)
     S.meta = {'kind': 'hull', 'len': L, 'wid': W, 'pivot': [TANK_PIVOT, 0.0]}
-    return S.finish(0.04, seed)
+    return weather_tank(S, seed)
 
 
 def tank_turret(name, side, seed):
@@ -354,9 +413,10 @@ def tank_turret(name, side, seed):
     Red's is a rounded casting with a recognition stripe across the roof."""
     S = Sprite(name, TANK_MUZZLE * 2 + 0.2, 2.5, 40)
     c = SIDES[side]; red = side == 'red'
-    body = paint(c['tank'], None, seed + 1)
-    plate = paint(scale(c['tank'], 0.86), None, seed + 3)
-    grille = scale(c['tank'], 0.42)
+    body = tank_finish(scale(c['tank'], 1.10), seed + 1, strength=0.89)
+    plate = tank_finish(scale(c['tank'], 0.91), seed + 3, strength=0.56)
+    rim = scale(c['tank'], 1.40)
+    grille = (0.092, 0.095, 0.089)
     Z0, Z1, GZ = 1.4, 2.22, 1.86
     if red:
         dome = banded(body, RED, lambda X, Y: (X > -0.98) & (X < -0.7))
@@ -367,9 +427,15 @@ def tank_turret(name, side, seed):
     else:
         poly = [(1.3, -0.5), (1.3, 0.5), (0.55, 1.02), (-1.0, 1.02), (-1.6, 0.74), (-1.6, -0.74), (-1.0, -1.02), (0.55, -1.02)]
         S.prism(poly, Z0, Z1, 0.3, body, profile='lin')
+        for sy in (-1, 1):
+            S.tube((-1.02, sy * 0.72), (0.47, sy * 0.72), 0.022, 0.022, Z1, Z1, plate)
+            S.tube((0.47, sy * 0.72), (1.02, sy * 0.41), 0.022, 0.022, Z1, Z1, plate)
         S.box(1.42, 0, 0.2, 0.43, Z0, Z1 - 0.28, 0.1, plate)                              # mantlet
         S.box(-1.92, 0, 0.3, 0.78, 0, Z1 - 0.5, 0.04, grille)                             # stowage basket
-        for y in (-0.5, 0.0, 0.5): S.ellipsoid(-1.92, y, 0.24, 0.22, Z1 - 0.62, 0.3, mixc((0.33, 0.33, 0.27), c['tank'], 0.4 + 0.2 * y))
+        S.tube((-1.94, -0.55), (-1.94, 0.03), 0.19, 0.19, Z1 - 0.45, Z1 - 0.45, (0.34, 0.35, 0.26))
+        for y in (-0.43, -0.11): S.box(-1.94, y, 0.19, 0.023, 0, Z1 - 0.25, 0.015, (0.18, 0.19, 0.15))
+        S.box(-1.92, 0.44, 0.22, 0.24, 0, Z1 - 0.24, 0.05, (0.39, 0.36, 0.26))
+        S.box(-1.92, 0.44, 0.02, 0.24, 0, Z1 - 0.22, 0.014, (0.23, 0.21, 0.16))
         for sy in (-1, 1):
             S.tube((-2.2, sy * 0.78), (-1.62, sy * 0.78), 0.02, 0.02, Z1 - 0.42, Z1 - 0.42, plate)
             for i in range(3):                                                           # smoke dischargers
@@ -383,16 +449,22 @@ def tank_turret(name, side, seed):
     # roof: commander's cupola with its machine gun, loader's hatch, sight, aerial base
     S.disk(-0.35, 0.47, 0.34, 0, Z1 + 0.14, 0.06, plate, n=28)
     S.disk(-0.35, 0.47, 0.23, 0, Z1 + 0.16, 0.03, body, n=24)
+    for angle in (-0.7, 0.2, 1.15, 3.45):
+        x, y = -0.35 + 0.27 * math.cos(angle), 0.47 + 0.27 * math.sin(angle)
+        S.box(x, y, 0.028, 0.055, 0, Z1 + 0.15, 0.008, grille, rot=angle)
+        S.box(x, y, 0.013, 0.040, 0, Z1 + 0.158, 0.005, (0.28, 0.35, 0.36), rot=angle)
     S.box(-0.35, 0.47, 0.012, 0.22, 0, Z1 + 0.17, 0, grille)
     S.tube((-0.3, 0.2), (0.62, 0.26), 0.035, 0.028, Z1 + 0.28, Z1 + 0.26, DARK)
     S.box(-0.12, 0.21, 0.13, 0.05, 0, Z1 + 0.3, 0.02, GUN2)
-    S.box(-0.3, -0.5, 0.3, 0.25, 0, Z1 + 0.06, 0.06, plate)
+    S.box(-0.3, -0.5, 0.32, 0.26, 0, Z1 + 0.016, 0.05, rim)
+    S.box(-0.3, -0.5, 0.28, 0.22, 0, Z1 + 0.06, 0.045, plate)
     S.box(-0.3, -0.5, 0.3, 0.012, 0, Z1 + 0.07, 0, grille)
+    for x in (-0.49, -0.11): S.box(x, -0.69, 0.055, 0.034, 0, Z1 + 0.08, 0.02, rim)
     S.box(0.62, -0.52, 0.11, 0.09, 0, Z1 + 0.1, 0.03, plate)
     S.box(0.74, -0.52, 0.02, 0.07, 0, Z1 + 0.11, 0, (0.10, 0.14, 0.16))
     S.disk(-1.15, -0.62, 0.055, 0, Z1 + 0.12, 0.02, DARK, n=10)
     S.meta = {'kind': 'turret', 'pivot': [0.0, 0.0], 'muzzle': TANK_MUZZLE}
-    return S.finish(0.04, seed)
+    return weather_tank(S, seed)
 
 
 def tanks():
@@ -400,6 +472,95 @@ def tanks():
     for i, side in enumerate(('blue', 'red')):
         sp += [tank_hull(f'tank_{side}_hull', side, 41 + i * 10), tank_turret(f'tank_{side}_turret', side, 42 + i * 10)]
     return sp
+
+
+# ----------------------------------------------------------------------------------------- wheeled vehicles
+def light_vehicle(kind, side, seed):
+    """Overhead hull with exposed rubber tyres and a separate roof mount on the Humvee."""
+    apc = kind == 'apc'
+    length, width = (6.8, 3.0) if apc else (4.9, 2.38)
+    lx, wy = length / 2, width / 2
+    base = SIDES[side]['tank']
+    paint = tank_finish(scale(base, 1.25 if apc else 1.36), seed, strength=0.81)
+    edge = tank_finish(scale(base, 0.82), seed + 1, strength=0.57)
+    rubber = tank_finish((0.135, 0.13, 0.12), seed, 'tank_track', repeat=0.83, strength=0.26)
+    grille, glass = (0.09, 0.10, 0.095), (0.18, 0.25, 0.27)
+    S = Sprite(f'{kind}_{side}_hull', length, width, 43)
+    centres = [-2.3, -0.96, 2.08] if apc else [-1.52, 1.46]
+    for sign in (-1, 1):
+        y = sign * (wy - (0.23 if apc else 0.19))
+        for x in centres:
+            half = 0.57 if apc else 0.43
+            S.box(x, y, half, 0.23 if apc else 0.19, 0, 0.99 if apc else 0.88, 0.12, rubber)
+            for i in range(6):
+                S.box(x + (i - 2.5) * half * 0.3, y, 0.019, 0.16, 0, 1.00 if apc else 0.89, 0.009, grille)
+        for x in centres:
+            S.box(x, sign * (wy - 0.43), 0.66 if apc else 0.52, 0.16, 0, 1.17 if apc else 1.07, 0.065, edge)
+        S.box(-lx + 0.14, sign * (wy - 0.5), 0.09, 0.085, 0, 1.23, 0.022, (0.48, 0.16, 0.12))
+
+    if apc:
+        # Tall troop compartment, bevelled bow, rear ramp and two rectangular access hatches.
+        hull = [(-3.23, -1.06), (-2.8, -1.18), (1.62, -1.17), (3.31, -0.71),
+                (3.31, 0.71), (1.62, 1.17), (-2.8, 1.18), (-3.23, 1.06)]
+        S.prism(hull, 0, 1.87, 0.16, paint, profile='lin')
+        S.ramp([(1.53, -1.17), (3.31, -0.71), (3.31, 0.71), (1.53, 1.17)],
+               lambda X, Y: 1.87 - np.clip((X - 1.53) / 1.78, 0, 1) * 0.83, paint, mode='set')
+        S.box(-1.24, 0, 1.37, 0.91, 1.82, 1.98, 0.085, edge)
+        S.box(-3.08, 0, 0.17, 0.92, 0, 1.92, 0.05, paint)
+        for sign in (-1, 1):
+            S.box(-1.32, sign * 0.47, 0.89, 0.31, 0, 2.04, 0.06, paint)
+            S.box(-2.04, sign * 0.46, 0.04, 0.21, 0, 2.07, 0.018, grille)
+            S.box(-2.94, sign * 0.75, 0.16, 0.08, 0, 2.00, 0.03, grille)
+            S.box(1.88, sign * 0.53, 0.12, 0.31, 0, 1.75, 0.035, grille)
+            S.box(1.94, sign * 0.53, 0.047, 0.24, 0, 1.77, 0.02, glass)
+            for x in (-2.54, -2.42, -2.30, -2.18):
+                S.box(x, sign * 0.99, 0.026, 0.11, 0, 1.97, 0.01, grille)
+        S.disk(0.93, -0.45, 0.30, 0, 1.98, 0.05, paint)
+        S.box(0.97, 0.56, 0.40, 0.25, 0, 1.96, 0.043, grille)
+        for x in (0.69, 0.83, 0.97, 1.11, 1.25):
+            S.box(x, 0.56, 0.026, 0.24, 0, 1.99, 0.012, paint)
+    else:
+        # Flat hood and split windscreen, low rear cargo shelf, spare tyre and roof ring.
+        S.box(-0.05, 0, 2.29, 0.86, 0, 1.11, 0.14, paint)
+        S.box(0.06, 0, 1.04, 0.91, 0, 1.75, 0.12, paint)
+        S.prism([(0.95, -0.75), (1.96, -0.75), (2.32, -0.60), (2.32, 0.60), (1.96, 0.75), (0.95, 0.75)],
+                0, 1.37, 0.085, paint, profile='lin')
+        S.box(2.26, 0, 0.055, 0.51, 0, 1.36, 0.018, grille)
+        for sign in (-1, 1):
+            S.box(1.01, sign * 0.43, 0.24, 0.36, 0, 1.71, 0.055, grille)
+            S.box(1.04, sign * 0.43, 0.17, 0.30, 0, 1.73, 0.042, glass)
+            S.box(0.83, sign * 0.97, 0.11, 0.12, 0, 1.46, 0.027, edge)
+            for i in range(5):
+                S.box(1.51 + i * 0.095, sign * 0.39, 0.025, 0.21, 0, 1.39, 0.013, grille)
+        S.disk(-1.72, -0.3, 0.41, 0, 1.38, 0.091, rubber)
+        S.disk(-1.72, -0.3, 0.21, 0, 1.41, 0.035, edge)
+        S.box(-1.71, 0.48, 0.30, 0.20, 0, 1.47, 0.06, edge)
+        S.disk(-0.48, 0, 0.45, 0, 1.82, 0.04, edge)
+        S.disk(-0.48, 0, 0.32, 0, 1.75, 0.03, grille, mode='set')
+    for sign in (-1, 1):
+        S.disk(lx - (0.29 if apc else 0.21), sign * 0.57, 0.085, 0, 1.24 if apc else 1.41, 0.03, (0.73, 0.66, 0.49))
+    if side == 'red':
+        S.box(0.24 if apc else 0.35, 0, 0.07, 0.84 if apc else 0.82,
+              0, 1.94 if apc else 1.79, 0.015, RED)
+    S.meta = dict(kind='hull', len=length, wid=width, pivot=[0 if apc else -0.48, 0])
+    return weather_tank(S, seed)
+
+
+def light_vehicles():
+    sprites = []
+    for i, side in enumerate(('blue', 'red')):
+        sprites += [light_vehicle('apc', side, 138 + i), light_vehicle('humvee', side, 141 + i)]
+        mount = Sprite(f'humvee_{side}_turret', 2.32, 1.1, 58, pad=0.12)
+        steel = (0.16, 0.17, 0.16)
+        paint = tank_finish(scale(SIDES[side]['tank'], 1.22), 25 + i)
+        mount.disk(0, 0, 0.38, 0, 2.06, 0.067, paint)
+        mount.box(0.16, 0, 0.34, 0.12, 0, 2.21, 0.039, steel)
+        mount.box(-0.04, 0.22, 0.22, 0.12, 0, 2.16, 0.033, paint)
+        mount.tube((0.25, 0), (1.05, 0), 0.081, 0.049, 2.12, 2.12, steel)
+        mount.box(1.04, 0, 0.09, 0.075, 0, 2.20, 0.021, steel)
+        mount.meta = dict(kind='turret', muzzle=1.13)
+        sprites.append(weather_tank(mount, 142 + i))
+    return sprites
 
 
 # --------------------------------------------------------------------------------------------- soldiers
@@ -677,8 +838,70 @@ def mortar_prop(name='prop_mortar'):
     return S.finish(0.0, 0)
 
 
+def scenery_props():
+    with Image.open(os.path.join(ROOT, 'tools', 'art', 'farm_wood.webp')) as im:
+        wood = np.asarray(im.convert('RGB'), np.float32) / 255
+    h, w = wood.shape[:2]
+
+    def grain(x0, y0, turn=0.0, tone=1.0):
+        ca, sa = math.cos(turn), math.sin(turn)
+
+        def sample(X, Y):
+            x, y = X - x0, Y - y0
+            u = ((x * ca + y * sa) / 1.4 + 0.5) % 1.0
+            v = ((-x * sa + y * ca) / 1.4 + 0.5) % 1.0
+            return np.clip(wood[(v * h).astype(int) % h, (u * w).astype(int) % w] * tone, 0, 1)
+
+        return sample
+
+    crates = Sprite('prop_farm_crates', 3.0, 2.0, 62, pad=0.14)
+    for cx, cy, hx, hy, z, tone in [(-0.68, -0.09, 0.70, 0.49, 0.57, 0.96), (0.72, -0.37, 0.57, 0.42, 0.48, 1.08),
+                                    (0.62, 0.52, 0.51, 0.33, 0.40, 0.85), (-0.64, -0.13, 0.50, 0.34, 1.02, 1.02)]:
+        crates.box(cx, cy, hx, hy, 0, z, 0.035, grain(cx, cy, tone=tone * 0.73))
+        for i in range(4):
+            py = cy + (i - 1.5) * hy * 0.43
+            crates.box(cx, py, hx - 0.05, hy * 0.20, z, z + 0.025, 0.018, grain(cx, py + i * 0.12, tone=tone + i * 0.02))
+        for sign in (-1, 1):
+            px = cx + sign * (hx - 0.12)
+            crates.box(px, cy, 0.06, hy - 0.025, z, z + 0.065, 0.018, grain(px, cy, math.pi / 2, tone * 0.9))
+
+    barrels = Sprite('prop_farm_barrels', 2.0, 2.0, 62, pad=0.14)
+    for cx, cy, radius, z, a in [(-0.45, -0.34, 0.37, 0.86, 0.18), (0.42, -0.37, 0.34, 0.76, -0.35),
+                                 (0.04, 0.43, 0.40, 0.91, 0.59)]:
+        barrels.disk(cx, cy, radius, 0, z, 0.075, (0.29, 0.27, 0.22))
+        barrels.disk(cx, cy, radius * 0.89, z, z + 0.015, 0.015, grain(cx, cy, a))
+        for q, k in [(-0.35, 0.76), (0.29, 0.83)]:
+            px, py = cx - math.sin(a) * radius * q, cy + math.cos(a) * radius * q
+            barrels.box(px, py, radius * k, 0.012, z, z + 0.019, 0.002, (0.22, 0.17, 0.12), rot=a)
+
+    grave = Sprite('prop_church_grave', 1.1, 2.1, 72, pad=0.12)
+    grave.box(0, 0.10, 0.46, 0.87, 0, 0.08, 0.055, (0.32, 0.32, 0.26))
+    grave.box(0, 0.10, 0.38, 0.78, 0, 0.13, 0.05, paint((0.56, 0.53, 0.45), None, 183, 0.25))
+    grave.box(0, -0.68, 0.43, 0.14, 0, 0.47, 0.08, paint((0.65, 0.62, 0.54), None, 184, 0.25))
+    grave.box(0, -0.68, 0.35, 0.076, 0, 0.50, 0.035, (0.66, 0.64, 0.58))
+
+    fruit = Sprite('prop_orchard_spill', 3.4, 2.0, 72, pad=0.14)
+    fruit.box(-0.81, -0.13, 0.57, 0.41, 0, 0.26, 0.035, grain(-0.8, 0, tone=0.94), rot=-0.22)
+    fruit.box(-0.72, -0.15, 0.46, 0.31, 0.26, 0.29, 0.02, grain(-0.8, 0, tone=0.58), rot=-0.22)
+    for py in (-0.39, 0.19):
+        fruit.box(-0.72, py, 0.52, 0.042, 0.27, 0.43, 0.014, grain(-0.8, py, tone=1.12), rot=-0.22)
+    for px, py, angle in [(0.18, 0.62, -0.4), (0.82, -0.47, 0.38)]:
+        fruit.box(px, py, 0.29, 0.057, 0, 0.052, 0.012, grain(px, py, angle), rot=angle)
+    rand = random.Random(211)
+    apples = ((0.65, 0.24, 0.14), (0.37, 0.45, 0.19), (0.65, 0.48, 0.20))
+    for i in range(30):
+        x = rand.uniform(-0.65, 1.48)
+        y = rand.uniform(-0.46, 0.57) * (0.65 + (x + 0.65) * 0.29)
+        size = rand.uniform(0.046, 0.088)
+        fruit.ellipsoid(x, y, size, size * 0.88, 0.29 if x < -0.25 else 0, size * 0.85, apples[i % 3])
+
+    for prop in (crates, barrels, grave, fruit):
+        prop.meta = {'kind': 'prop'}
+    return [crates.finish(), barrels.finish(), grave.finish(), fruit.finish()]
+
+
 def props():
-    return [mortar_prop()]
+    return [mortar_prop(), *scenery_props()]
 
 
 # --------------------------------------------------------------------------------------------- trees
@@ -829,14 +1052,15 @@ def expected_names():
     n += [f'legs_{s}_{st}_{f}' for s in ('blue', 'red') for st in SOL_STANCES for f in range(3)]
     n += [f'sol_{s}_down_{v}' for s in ('blue', 'red') for v in range(2)]
     n += [f'tank_{s}_{p}' for s in ('blue', 'red') for p in ('hull', 'turret')]
+    n += [f'{kind}_{s}_{p}' for s in ('blue', 'red') for kind, p in (('apc', 'hull'), ('humvee', 'hull'), ('humvee', 'turret'))]
     n += [f'tree_{i}' for i in range(6)] + [f'tree_torn_{i}' for i in range(3)] + [f'tree_stump_{i}' for i in range(2)]
-    n += ['prop_mortar']
+    n += ['prop_mortar', 'prop_farm_crates', 'prop_farm_barrels', 'prop_church_grave', 'prop_orchard_spill']
     return n
 
 
 def models():
     """Every sprite, freshly modelled (tools/repaint_sprites.py renders these too, so a repaint never feeds on a repaint)."""
-    return trees() + tanks() + soldiers() + props()
+    return trees() + tanks() + soldiers() + props() + light_vehicles()
 
 
 def _shelves(sprites, width, G=6):
@@ -851,7 +1075,10 @@ def _shelves(sprites, width, G=6):
 
 def pack(sprites, width=None):
     """Shelf-pack into a power-of-two atlas: the smallest of 1024/2048/4096 wide that fits (the squarest on a tie), at most 4096 high."""
-    sprites = sorted(sprites, key=lambda s: -s.img_a.size[1])
+    # Append new scenery in spare space after the original atlas and the farm props.
+    sprites = sorted(sprites, key=lambda s: (
+        3 if s.name.startswith(('apc_', 'humvee_')) else 2 if s.name.startswith(('prop_church_', 'prop_orchard_')) else int(s.name.startswith('prop_farm_')),
+        -s.img_a.size[1]))
     widest = max(s.img_a.size[0] for s in sprites) + 6
     fits = []
     for wd in ([width] if width else [1024, 2048, 4096]):
@@ -875,6 +1102,7 @@ def main():
     sp += tanks(); print('tanks done')
     sp += soldiers(); print('soldiers done')
     sp += props(); print('props done')
+    sp += light_vehicles(); print('wheeled vehicles done')
     A, N, man = pack(sp)
     missing = [n for n in expected_names() if n not in man['sprites']]
     if missing: sys.exit('missing sprites: ' + ' '.join(missing))

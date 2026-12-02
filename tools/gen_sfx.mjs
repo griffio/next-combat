@@ -1,5 +1,5 @@
 #!/usr/bin/env node
-// Generates Next Combat's sound clips with ElevenLabs (text to sound effects) and the mortar team's spoken radio lines
+// Generates Next Combat's sound clips with ElevenLabs (text to sound effects) and its spoken radio lines
 // (text to speech; the lines are VOICE in src/audio/audio.js), masters every one with ffmpeg, then
 // writes assets/sfx/manifest.json (what src/audio/audio.js loads) and assets/sfx/CREDITS.md.
 // Node 22, no dependencies; ffmpeg on the PATH. The key is read from ELEVEN_LABS_API in the project's .env (or
@@ -8,6 +8,8 @@
 //   node tools/gen_sfx.mjs                  generate what is missing, master it, write manifest + credits, print the table
 //   node tools/gen_sfx.mjs --dry            plan and budget only (reads the credits; generates nothing)
 //   node tools/gen_sfx.mjs --force a b      generate these again (a sound id = all its takes, or one take: rifle_burst_b)
+//   node tools/gen_sfx.mjs --only a b       generate only these sounds, keeping the full manifest
+//   node tools/gen_sfx.mjs --derive-engines  fill missing wheeled diesel loops from the existing ElevenLabs engine
 //   node tools/gen_sfx.mjs --tries 3        generations allowed per clip in this run (default 2: a reject is made once more)
 //   node tools/gen_sfx.mjs --reprocess [a]  master again from the cached downloads (free: no network)
 //   node tools/gen_sfx.mjs --check          measure the files on disk and print the table (free); exit 1 on a bad file
@@ -81,6 +83,8 @@ const SOUNDS = [
   { id: 'mg_burst', cat: 'gun', dur: 1.5, inf: 0.7, hits: [5, 14], cc0: ['mg_us', 'mg_us_2'], texts: [
     'A short burst of about eight rounds from a tank\'s 7.62 mm coaxial machine gun, recorded outdoors from 10 metres: fast, steady, mechanical rate of fire, heavy metallic punch, then a short echo. The burst starts immediately and lasts under one second.' + NO,
     'A short burst of about eight rounds from a tank\'s 7.62 mm coaxial machine gun, recorded outdoors from 15 metres: fast, steady, mechanical rate of fire, heavy metallic punch, then a short echo. The burst starts immediately and lasts under one second.' + NO] },
+  { id: 'hmg_burst', cat: 'gun', dur: 2, inf: 0.8, hits: [6, 18], texts: [
+    'A heavy belt-fed machine gun firing one sustained burst of about twelve rounds in the open countryside. A rapid series of distinct dry, hard cracks and a low mechanical clatter for just over one second, then a short quiet echo. Close perspective. Start immediately.' + NO] },
   { id: 'rocket_launch', cat: 'gun', dur: 1.8, inf: 0.65, onset: -30, cc0: ['bazooka', 'bazooka_2'], texts: [
     'A shoulder-fired anti-tank rocket launcher being fired outdoors: a sharp ignition thump and bang, then a fast hissing whoosh as the rocket streaks away and fades into the distance. Realistic, starts immediately, no explosion at the end.' + NO,
     'A shoulder-fired anti-tank rocket being launched outdoors, heard from 15 metres: a short sharp ignition bang, then the hissing rush of the rocket streaking away and fading into the distance. Realistic, clean recording, starts immediately, no explosion at the end.' + NO] },
@@ -120,6 +124,10 @@ const SOUNDS = [
   { id: 'debris', cat: 'impact', keep: ['debris'] },
   { id: 'engine_tank', cat: 'loop', dur: 5, inf: 0.6, xfade: 0.5, texts: [
     'Seamless loop: the steady diesel engine of a main battle tank driving at a constant speed, a deep rumbling engine drone with the rhythmic clatter and squeak of steel tracks. Constant and even, no gear changes, no acceleration.' + NO] },
+  { id: 'engine_apc', cat: 'loop', dur: 5, inf: 0.7, xfade: 0.5, dieselEQ: 'lowpass=f=690,lowpass=f=950,equalizer=f=105:t=q:w=0.75:g=4,asetrate=39690', texts: [
+    'Seamless close exterior loop of a heavy six-wheel armoured truck at steady low revs. Deep textured turbo-diesel chug and a soft rubber rolling rumble. Constant load and pitch, no gear changes, no track clatter, no passing-by, no start or stop.' + NO] },
+  { id: 'engine_humvee', cat: 'loop', dur: 5, inf: 0.7, xfade: 0.5, dieselEQ: 'highpass=f=65,lowpass=f=1180,equalizer=f=245:t=q:w=0.8:g=4,asetrate=54684', texts: [
+    'Seamless close exterior loop of a light four-wheel utility truck with an older diesel V8. Steady rattling diesel combustion, mid-low exhaust pulses and a subtle mechanical fan. Constant speed and pitch, no gear changes, no passing-by, no start or stop.' + NO] },
   { id: 'ambience', cat: 'loop', dur: 10, inf: 0.5, xfade: 1.0, cc0: ['wind'], texts: [
     'Seamless loop: quiet open countryside on a calm day, a soft steady wind through grass and trees, a few distant songbirds chirping now and then. Gentle and even, no traffic, no insects close by.' + NO] },
   { id: 'battle', cat: 'loop', dur: 8, inf: 0.5, xfade: 0.8, cc0: ['battle_distant'], texts: [
@@ -140,7 +148,7 @@ const SOUNDS = [
     'A short triumphant victory sting for a military strategy game: a brief brass fanfare over a snare drum roll, ending on a bright major chord. Three seconds, ends cleanly. No voices.'] },
   { id: 'ui_lose', cat: 'ui', dur: 3.0, inf: 0.6, fadeOut: 0.25, texts: [
     'A short sombre defeat sting for a military strategy game: slow low brass and one deep drum, descending to a dark minor chord that fades out. Three seconds. No voices.'] },
-  // the mortar team's radio lines, spoken (tts: the words): one take each, two for the commonest
+  // friendly radio lines (tts: the words): one take each, two for the commonest
   ...Object.entries(VOICE).map(([id, text]) => ({ id, cat: 'voice', tts: text, takes: TWICE.has(id) ? 2 : 1 })),
 ];
 
@@ -173,7 +181,7 @@ const attr = (name) => ATTR[name] || ATTR[name.replace(/_\d+$/, '')] || name;
 const argv = process.argv.slice(2);
 const has = (f) => argv.includes(f);
 const listAfter = (f) => { const out = []; for (let i = argv.indexOf(f) + 1; i > 0 && i < argv.length && !argv[i].startsWith('--'); i++) out.push(...argv[i].split(',').filter(Boolean)); return out; };
-const FORCE = new Set(listAfter('--force')), REPROCESS = has('--reprocess') ? new Set(listAfter('--reprocess')) : null;
+const FORCE = new Set(listAfter('--force')), ONLY = new Set(listAfter('--only')), REPROCESS = has('--reprocess') ? new Set(listAfter('--reprocess')) : null;
 const TRIES = Math.max(1, Math.min(6, +listAfter('--tries')[0] || 2));     // generations of one clip in a run: a reject is made once more
 const dB = (v) => 20 * Math.log10(Math.max(v, 1e-9)), lin = (d) => Math.pow(10, d / 20);
 const sleep = (ms) => new Promise(r => setTimeout(r, ms));
@@ -416,7 +424,7 @@ const readJson = (f, d) => { try { return JSON.parse(fs.readFileSync(f, 'utf8'))
 // ---- the run ---------------------------------------------------------------------------------------------------
 const all = takes();
 const prev = readJson(path.join(OUT, 'manifest.json'), {});
-const src = {};       // file -> 'elevenlabs' | 'cc0:<name>'
+const src = {};       // file -> 'elevenlabs' | 'cc0:<name>' | 'derived:<name>'
 const why = {};       // file -> why a CC0 recording stands in for it (kept in the manifest)
 for (const s of Object.values(prev.sounds || {})) for (const k of s.takes || []) if (k && k.file && k.src) { src[k.file] = k.src; if (k.note) why[k.file] = k.note; }
 const notes = {};     // take -> what went wrong in this run, for the table and the report
@@ -440,7 +448,21 @@ function fromCc0(t, reason) {
   return true;
 }
 
+function deriveEngine(t) {
+  const original = path.join(OUT, 'engine_tank_a.wav'), filtered = path.join(TMP, 'diesel.wav');
+  const r = ff(['-v', 'error', '-i', original, '-af', `${HEAD},${t.s.dieselEQ},aresample=${SR}`, '-c:a', 'pcm_f32le', filtered]);
+  if (!r.ok) throw new Error('ffmpeg: ' + r.err.slice(0, 300));
+  const m = master(filtered, { ...t, dur: 0 });
+  if (!m.ok) throw new Error(`${t.name}: ${m.why}`);
+  src[t.file] = 'derived:engine_tank';
+  why[t.file] = 'Filtered and pitched from the ElevenLabs tank engine loop';
+}
+
 async function run() {
+  if (has('--derive-engines')) {
+    for (const t of all.filter(t => t.s.dieselEQ && !fs.existsSync(t.out))) deriveEngine(t);
+    return;
+  }
   if (has('--credits')) {
     KEY = readKey();
     if (!KEY) { console.error('no ELEVEN_LABS_API in .env or the environment'); process.exitCode = 1; return; }
@@ -457,12 +479,14 @@ async function run() {
       // the cached download if it passes the checks, else the CC0 recording that stood in for it, else nothing
       const m = fs.existsSync(t.raw) ? master(t.raw, t) : { ok: false, why: 'no cached download' };
       if (m.ok) { src[t.file] = 'elevenlabs'; delete why[t.file]; }
+      else if (t.s.dieselEQ && src[t.file] === 'derived:engine_tank') deriveEngine(t);
       else if ((src[t.file] || '').startsWith('cc0:') && fromCc0(t)) console.log(`  ${t.name}: ${m.why}: CC0 recording kept`);
       else { fs.rmSync(t.out, { force: true }); console.log(`  ${t.name}: ${m.why}: removed, the next run makes it again`); }
     }
   }
   if (REPROCESS) return;
-  let todo = all.filter(t => !t.s.keep && (wanted(t) || !fs.existsSync(t.out))).sort((a, b) => a.dur - b.dur || a.i - b.i);
+  let todo = all.filter(t => !t.s.keep && (!ONLY.size || ONLY.has(t.s.id) || ONLY.has(t.name)) && (wanted(t) || !fs.existsSync(t.out)))
+    .sort((a, b) => a.dur - b.dur || a.i - b.i);
   if (!todo.length) { console.log('nothing to generate: every clip is on disk (use --force name to make one again)'); return; }
   KEY = readKey();
   if (!KEY) { console.error('no ELEVEN_LABS_API in .env or the environment: nothing generated'); process.exitCode = 1; return; }
@@ -547,7 +571,7 @@ async function run() {
 
 function writeOut() {
   const manifest = {
-    _note: 'Written by tools/gen_sfx.mjs. sounds.<id>.takes are files in this folder (src: elevenlabs = generated, cc0:<name> = CC0 recording carried over from Tarawa); the engine never plays the same take twice running and synthesises a stand-in for a sound with no file. cat names the level the clip was mastered to (levels: peak-RMS over the loudest 50 ms, dBFS; loops: mean RMS). Loops are WAV and wrap seamlessly. The voice sounds (v_*) are the mortar team\'s radio lines, spoken, through a radio band.',
+    _note: 'Written by tools/gen_sfx.mjs. sounds.<id>.takes are files in this folder (elevenlabs = generated, derived:<name> = remastered from the named sound, cc0:<name> = CC0 recording carried over from Tarawa). cat records the mastering target (peak-RMS over 50 ms for one-shots, mean RMS for loops). Loops are WAV and wrap seamlessly. Voice clips pass through a radio band.',
     levels: Object.fromEntries(Object.entries(CAT).map(([k, c]) => [k, c.level])),
     sounds: {},
   };
@@ -581,15 +605,20 @@ function writeOut() {
   // credits
   const voiced = (r) => isVoice(all.find(t => t.name === r[0]));
   const made = rows.filter(r => r[1] === 'ElevenLabs' && !voiced(r)), spoken = rows.filter(r => r[1] === 'ElevenLabs' && voiced(r)), kept = rows.filter(r => r[1].startsWith('CC0'));
+  const derived = rows.filter(r => r[1] === 'derived:engine_tank');
   const md = [];
   md.push('# Sound effect credits', '', 'Written by `tools/gen_sfx.mjs` with `manifest.json`; run the tool again rather than editing this by hand.', '');
   md.push('## Generated with ElevenLabs', '');
   md.push(`${made.length} of the ${rows.filter(r => r[2] && !voiced(r)).length} sound clips in this folder were generated with the **ElevenLabs** Sound Effects API (text to sound effects, https://elevenlabs.io) on a **free-tier** account. The free tier requires attribution and allows **non-commercial use only**: credit "Sound effects generated with ElevenLabs (elevenlabs.io)" wherever the game is shown, and move to a paid plan (and generate again under it, or check its licence terms) before any commercial release. The prompts are in \`tools/gen_sfx.mjs\`.`, '');
   md.push('| file | sound | seconds |', '|---|---|---|');
   for (const r of made) { const t = all.find(t => t.name === r[0]); md.push(`| ${t.file} | ${t.s.id} | ${r[2]} |`); }
+  if (derived.length) {
+    md.push('', 'The wheeled vehicle loops are filtered and pitch-shifted from the ElevenLabs recording `engine_tank_a.wav`.', '');
+    for (const r of derived) md.push(`- ${r[0]}.wav`);
+  }
   if (spoken.length) {
     md.push('', '## Spoken with ElevenLabs', '');
-    md.push(`${spoken.length} radio lines (the mortar team's reports) were made with the **ElevenLabs** Text to Speech API on the same free-tier account, under the same terms, in its stock voice${manifest.speech ? ` "${manifest.speech.voice}" (model ${manifest.speech.model})` : ''}. The words are \`VOICE\` in \`src/audio/audio.js\`.`, '');
+    md.push(`${spoken.length} radio clips were made with the **ElevenLabs** Text to Speech API on the same free-tier account, under the same terms, in its stock voice${manifest.speech ? ` "${manifest.speech.voice}" (model ${manifest.speech.model})` : ''}. The lines are defined in \`VOICE\` in \`src/audio/audio.js\`.`, '');
     md.push('| file | line | seconds |', '|---|---|---|');
     for (const r of spoken) { const t = all.find(t => t.name === r[0]); md.push(`| ${t.file} | ${t.text.replace(/\|/g, '/')} | ${r[2]} |`); }
   }

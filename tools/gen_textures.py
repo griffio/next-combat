@@ -1,9 +1,10 @@
 #!/usr/bin/env python3
-"""Generate the terrain and roof materials (assets/tex) with a Google Gemini image model.
+"""Generate terrain and roof materials (assets/tex) with Gemini or Cloudflare Workers AI.
 
     python3 tools/gen_textures.py                      # every material in assets/tex/manifest.json
     python3 tools/gen_textures.py cobble roof_tile     # only these
     python3 tools/gen_textures.py --sheet DIR          # also write 3x3-tiled contact sheets into DIR
+    python3 tools/gen_textures.py --model @cf/black-forest-labs/flux-2-klein-4b --out DIR dirt roof_thatch
 
 Per material: one text-to-image request (a straight-down, evenly lit photo of the surface), then, in numpy:
   1. low-frequency lighting is divided out (heavy blur) so no blotch repeats with the tile;
@@ -24,6 +25,7 @@ This module also holds the small Gemini client used by repaint_sprites.py and ge
 """
 import argparse, base64, hashlib, io, json, math, os, sys, time, urllib.error, urllib.request
 from concurrent.futures import ThreadPoolExecutor
+from uuid import uuid4
 import numpy as np
 from PIL import Image
 
@@ -34,6 +36,7 @@ GEMINI_CACHE = os.path.join(CACHE, 'gemini')
 REQUEST_LOG = os.path.join(CACHE, 'requests.jsonl')
 API = 'https://generativelanguage.googleapis.com/v1beta/models/{model}:generateContent'
 FLASH, PRO = 'gemini-3.1-flash-image', 'gemini-3-pro-image'
+KLEIN = '@cf/black-forest-labs/flux-2-klein-4b'
 BUDGET = int(os.environ.get('GEMINI_BUDGET', '75'))      # hard stop on image requests ever made from this checkout
 N = 512
 
@@ -50,6 +53,58 @@ def env_value(name):
                 k, sep, val = line.strip().partition('=')
                 if sep and k.strip() == name: return val.strip().strip('"\'')
     return None
+
+
+def klein_image(prompt, seed, image=None, size=(1024, 1024)):
+    """Generate or edit an image on native Workers AI. Cache the exact request."""
+    ref = None
+    request = hashlib.sha256(f'{KLEIN}\0{seed}\0{prompt}'.encode())
+    if image is not None:
+        guide = image.copy()
+        guide.thumbnail((496, 496), Image.LANCZOS)
+        buf = io.BytesIO()
+        guide.save(buf, 'PNG')
+        ref = buf.getvalue()
+        request.update(ref)
+    if size != (1024, 1024):
+        request.update(str(size).encode())
+    ident = request.hexdigest()
+    dest = os.path.join(CACHE, 'workers-ai', ident + '.png')
+    if os.path.isfile(dest):
+        with Image.open(dest) as img: return img.convert('RGB'), True
+
+    account = env_value('CLOUDFLARE_ACCOUNT_ID') or env_value('CLOUDFLARE_API_ACCOUNT')
+    token = env_value('CLOUDFLARE_API_TOKEN') or env_value('CLOUDFLARE_API_KEY')
+    if not account or not token:
+        raise RuntimeError('Cloudflare account ID and Workers AI API token are required')
+    boundary = uuid4().hex
+    parts = []
+    for key, val in {'prompt': prompt, 'width': size[0], 'height': size[1], 'seed': seed}.items():
+        parts.append(f'--{boundary}\r\nContent-Disposition: form-data; name="{key}"\r\n\r\n{val}\r\n'.encode())
+    if ref is not None:
+        parts.extend([f'--{boundary}\r\nContent-Disposition: form-data; name="input_image_0"; filename="sprite.png"\r\n'
+                      'Content-Type: image/png\r\n\r\n'.encode(), ref, b'\r\n'])
+    parts.append(f'--{boundary}--\r\n'.encode())
+    req = urllib.request.Request(f'https://api.cloudflare.com/client/v4/accounts/{account}/ai/run/{KLEIN}', b''.join(parts), {
+        'Authorization': f'Bearer {token}', 'Content-Type': f'multipart/form-data; boundary={boundary}'
+    })
+    try:
+        with urllib.request.urlopen(req, timeout=120) as res:
+            result = json.load(res)
+        data = base64.b64decode(result['result']['image'], validate=True)
+        with Image.open(io.BytesIO(data)) as img: image = img.convert('RGB')
+    except urllib.error.HTTPError as e:
+        try:
+            err = json.load(e).get('errors', [{}])[0]
+            detail = f'{err.get("code", "")}: {err.get("message", "")}'.strip(': ')
+        except (ValueError, IndexError, AttributeError):
+            detail = ''
+        raise RuntimeError(f'Workers AI HTTP {e.code} {detail}'.replace(token, '***').replace(account, '***')) from None
+    except (ValueError, KeyError, TypeError, OSError) as e:
+        raise RuntimeError(f'Workers AI received no usable image ({type(e).__name__}: {getattr(e, "reason", "")})') from None
+    os.makedirs(os.path.dirname(dest), exist_ok=True)
+    image.save(dest, 'PNG')
+    return image, False
 
 
 def requests_made():
@@ -158,7 +213,7 @@ COMMON = ('A seamless ground texture photographed from directly overhead: a perf
 # otherwise repeat visibly; variant: bump to ask the model for another take (the first cobble take was refused as a
 # 'recitation', the first dirt take was all wheel ruts, the first rubble take was an illustration with bare patches).
 MATERIALS = {
-    'meadow': dict(span=8, target=(104, 118, 72), sat=0.80, contrast=0.070, bump=0.34, feather=22, even=0.6,
+    'meadow': dict(span=8, tile=6.5, target=(104, 115, 76), sat=0.82, contrast=0.077, bump=0.25, feather=28, even=0.35,
                    desc='short, rough European pasture grass, grazed low and a little uneven, with a scattering of small clover leaves and a few '
                         'drier, yellower tufts mixed evenly through the green. It is ordinary dull farm grass, not a lawn and not lush.'),
     'stubble': dict(span=8, target=(172, 153, 108), sat=0.85, contrast=0.075, bump=0.34, feather=14, rows=True,
@@ -207,11 +262,58 @@ MATERIALS = {
                           'the corrugations running straight down from the top edge to the bottom edge, the sheets overlapping in straight '
                           'horizontal rows that run exactly from the left edge to the right edge, about three rows from top to bottom, with '
                           'lines of nail heads, dull patches and streaks of orange-brown rust. There is no ridge, no gutter and no roof edge.'),
+    'stone_wall': dict(span=3, tile=3, target=(143, 136, 117), sat=0.65, contrast=0.095, bump=0.42, feather=15,
+                       desc='irregular, rough grey-brown limestone capstones of a low dry-stone wall. The flat stones fit tightly together, '
+                            'with thin shadowed joints, chipped edges and small muted patches of moss in a few joints. Natural stone sizes vary '
+                            'between 25 and 55 cm. Only the stones fill the frame, without the edge of the wall.'),
+    'ford_gravel': dict(span=3.6, tile=3.6, target=(146, 138, 122), sat=0.72, contrast=0.102, bump=0.48, feather=20,
+                       desc='small rounded river pebbles, light grey and muted tan mixed with charcoal, packed into damp grey-brown silt. '
+                            'Tiny angular chips fill the gaps. The grain is evenly distributed without wheel ruts, water or vegetation.'),
+    'bridge_oak': dict(span=4, tile=4, target=(116, 93, 69), sat=0.76, contrast=0.105, bump=0.35, feather=12, rows=True,
+                      desc='fourteen weathered rough-sawn oak deck planks running horizontally edge to edge, with tight seams, open grain, '
+                           'and occasional small nail marks. Grey-brown timber with warm undertones.'),
+    'bridge_steel': dict(span=2, tile=2, target=(94, 99, 98), sat=0.70, contrast=0.073, bump=0.18, feather=22,
+                        desc='aged bridge steel with subtle speckles of rust, fine scratches and scuffed matte charcoal-grey surfaces. '
+                             'Only the material fills the frame, without rivets, panel lines or edges.'),
+    'ward_setts': dict(span=5, tile=5, target=(117, 119, 115), sat=0.65, contrast=0.107, bump=0.41, feather=13,
+                      desc='old basalt and granite street setts laid in staggered fan arcs, with worn slate-grey faces and moist pale joints.'),
+    'ward_flagstones': dict(span=4.5, tile=4.5, target=(159, 149, 125), sat=0.67, contrast=0.09, bump=0.32, feather=14,
+                           desc='historic courtyard paving with weathered limestone slabs in running bond, worn ochre patina, grey joints and fine cracks.'),
+    'farm_wood': dict(span=1.4, target=(134, 103, 70), sat=0.65, contrast=0.10, bump=0.25, feather=12, rows=True,
+                      desc='a single continuous face of old grey-brown oak wood, with fine grain running horizontally, faint splits and '
+                           'an occasional knot. Matte, rough-sawn lumber. No plank seams, nails, paint or end grain.'),
+    'tank_paint': dict(span=2, target=(115, 115, 115), sat=0.0, contrast=0.145, bump=0.25, feather=16,
+                       desc='flat weathered vehicle steel covered with uneven matte medium-grey paint. Dense overlapping crossed scratches, '
+                            'scuffed chalky patches a handspan across, and irregular chips that expose lighter silvery steel. Paint covers '
+                            'most of the panel. Fine dirt and dark wear stains give varied texture even seen from a distance. '
+                            'The material fills the frame without panel edges, holes, lettering, or logos.'),
+    'tank_track': dict(span=1.6, target=(100, 93, 79), sat=0.65, contrast=0.14, bump=0.25, feather=16,
+                       desc='flat scuffed dark grey steel partly covered with dried brown clay. The clay forms small gritty patches with worn '
+                            'steel peeking through. The frame is a close material study without a complete object, track links, or machine parts.'),
+}
+
+KLEIN_SURFACES = {
+    'meadow': 'Photorealistic, grazed Normandy pasture in late summer. A low, tangled sward of fine curved grass blades, small clover '
+              'leaves, thin straw tips, and a few narrow gaps of matte grey-brown soil. Intermingled dull olive, sage green and muted '
+              'straw colours. At this scale, many ragged hand-sized clumps and a few loose knee-wide patches of shorter and longer grass '
+              'make up the surface. The plant details have irregular shapes and each clump leans in a different direction. Crisp natural '
+              'aerial survey texture, evenly distributed edge to edge, without mowing lines, paths, flowers or prominent bare patches.',
+    'roof_thatch': 'Weathered golden-brown reed thatch. Dense, hairlike reeds run vertically down the image; softly feathered bundles '
+                   'overlap in irregular horizontal courses. A handful of reeds stick out across the softly scalloped edges. '
+                   'Faint damp streaks and faded wheat tones. The surface is made of reeds and fills the frame with no roof outline.',
+    'roof_tin': 'Old corrugated galvanised iron on a working farm barn. The ribs run straight down the full length of the frame. '
+                'Grey metal, dull brown oxidisation and subtle narrow overlaps between sheets. Long unevenly aged panels. '
+                'Full-frame material study of the sheet surface, with no roof outline.',
+    'dirt': 'A compacted rural farmyard of sandy brown earth with scattered fine grey gravel, chips of stone as large as 10 centimetres, '
+            'crumbled topsoil, and gently mottled dry and slightly damp dust. Even random distribution, with no tracks, '
+            'impressions, large patches, cracks, or lines.',
 }
 
 
-def prompt_for(name):
-    return COMMON.format(m=f'{MATERIALS[name]["span"]:g}') + MATERIALS[name]['desc']
+def prompt_for(name, model=FLASH):
+    material = MATERIALS[name]
+    desc = KLEIN_SURFACES.get(name, material['desc']) if model == KLEIN else material['desc']
+    return COMMON.format(m=f'{material["span"]:g}') + desc
 
 
 # ------------------------------------------------------------------------------------------- image maths
@@ -415,62 +517,93 @@ def write_sheets(out_dir, results):
     return paths
 
 
+def write_atlas_material(name):
+    src, cached = klein_image(prompt_for(name, KLEIN), seed=7)
+    albedo, _, _ = process(name, src)
+    out = os.path.join(ROOT, 'tools', 'art', name + '.webp')
+    os.makedirs(os.path.dirname(out), exist_ok=True)
+    Image.fromarray((albedo * 255 + 0.5).astype(np.uint8)).save(out, quality=88, method=6)
+    print(f'{name} {"cache" if cached else "NEW"} {out}')
+
+
 def main():
     ap = argparse.ArgumentParser(description=__doc__.split('\n\n')[0])
     ap.add_argument('names', nargs='*', help='materials to (re)build; default all')
     ap.add_argument('--sheet', metavar='DIR', help='write 3x3-tiled contact sheets into DIR')
     ap.add_argument('--model', default=FLASH)
+    ap.add_argument('--out', default=TEX, metavar='DIR', help='write candidates and their manifest to DIR')
+    atlas = ap.add_mutually_exclusive_group()
+    atlas.add_argument('--farm-wood', action='store_true', help='generate the baked prop wood with Cloudflare Workers AI')
+    atlas.add_argument('--tank-materials', action='store_true', help='generate the baked tank paint and track textures with Cloudflare Workers AI')
     args = ap.parse_args()
+    if args.farm_wood or args.tank_materials:
+        try:
+            for name in (('farm_wood',) if args.farm_wood else ('tank_paint', 'tank_track')):
+                write_atlas_material(name)
+        except RuntimeError as e: sys.exit(str(e))
+        return
     man_path = os.path.join(TEX, 'manifest.json')
     with open(man_path) as f: man = json.load(f)
     if man['size'] != N: sys.exit(f'manifest size is {man["size"]}, this script writes {N}')
-    order = [m['name'] for m in man['materials']]
+    order = [m['name'] for m in man['materials'] if m.get('kind') != 'sprite']
     for nme in order:
         if nme not in MATERIALS: sys.exit(f'no recipe for material {nme}')
     todo = args.names or order
+    if 'stone_wall' in todo and 'stone_wall' not in order:
+        order.append('stone_wall')
     for nme in todo:
         if nme not in order: sys.exit(f'{nme} is not in the manifest')
-    before = requests_made()
+    workers_ai = args.model == KLEIN
 
     def fetch(nme):
         v = MATERIALS[nme].get('variant', 0)
-        try: return gemini_image(prompt_for(nme), args.model, aspect='1:1', size='1K', variant=v, tag='tex:' + nme)
+        try:
+            if workers_ai: return klein_image(prompt_for(nme, KLEIN), seed=7 + v)
+            return gemini_image(prompt_for(nme), args.model, aspect='1:1', size='1K', variant=v, tag='tex:' + nme)
         except RuntimeError as e: return e
     with ThreadPoolExecutor(4) as ex: got = dict(zip(todo, ex.map(fetch, todo)))
 
-    results, failed = {}, []
+    os.makedirs(args.out, exist_ok=True)
+    results, failed, new_requests = {}, [], 0
     print(f'{"material":11s} {"mean RGB":>15s}  {"seam x":>6s} {"inner":>6s} {"ratio":>5s}  {"seam y":>6s} {"inner":>6s} {"ratio":>5s}  {"blotch%":>7s}  nz    notes')
     for nme in todo:
         if isinstance(got[nme], Exception):
             print(f'{nme:11s} FAILED: {got[nme]}'); failed.append(nme); continue
         src, cached = got[nme]
+        new_requests += not cached
         alb, nrm, info = process(nme, src)
-        Image.fromarray((alb * 255 + 0.5).astype(np.uint8)).save(os.path.join(TEX, nme + '_d.webp'), quality=88, method=6)
-        Image.fromarray(nrm).save(os.path.join(TEX, nme + '_n.webp'), quality=88, method=6)
-        saved = np.asarray(Image.open(os.path.join(TEX, nme + '_d.webp')).convert('RGB'), np.float32) / 255
+        albedo_path = os.path.join(args.out, nme + '_d.webp')
+        Image.fromarray((alb * 255 + 0.5).astype(np.uint8)).save(albedo_path, quality=88, method=6)
+        Image.fromarray(nrm).save(os.path.join(args.out, nme + '_n.webp'), quality=88, method=6)
+        saved = np.asarray(Image.open(albedo_path).convert('RGB'), np.float32) / 255
         r = seam_report(saved); mean = (saved.mean((0, 1)) * 255).round().astype(int)
         nz = float((nrm[..., 2].astype(np.float32) / 255 * 2 - 1).mean())
         print(f'{nme:11s} ({mean[0]:3d},{mean[1]:3d},{mean[2]:3d})  {r["seam_x"]:6.2f} {r["inner_x"]:6.2f} {r["seam_x"] / r["inner_x"]:5.2f}  '
               f'{r["seam_y"]:6.2f} {r["inner_y"]:6.2f} {r["seam_y"] / r["inner_y"]:5.2f}  {r["blotch"]:7.2f}  {nz:.2f}  '
               f'{"cache" if cached else "NEW"} src {info["src"][0]}x{info["src"][1]} skew {info["skew"]} period {info["period"]} fit {info["fit"]}')
         results[nme] = saved
-        for m in man['materials']:
-            if m['name'] == nme:
-                m['source'] = f'Google Gemini {args.model} (SynthID watermarked), post-processed by tools/gen_textures.py'
-                m['mean'] = [int(v) for v in mean]
-                if 'tile' in MATERIALS[nme]: m['tile'] = MATERIALS[nme]['tile']
+        m = next((entry for entry in man['materials'] if entry['name'] == nme), None)
+        if m is None:
+            m = {'name': nme}
+            man['materials'].append(m)
+        if 'tile' in MATERIALS[nme]: m['tile'] = MATERIALS[nme]['tile']
+        source = f'Cloudflare Workers AI {KLEIN}' if workers_ai else f'Google Gemini {args.model} (SynthID watermarked)'
+        m['source'] = f'{source}, post-processed by tools/gen_textures.py'
+        m['mean'] = [int(v) for v in mean]
     man['_note'] = ('Order is the texture-array layer index used by the terrain and roof shaders. Files are <name>_d.webp (albedo) and '
                     '<name>_n.webp (tangent-space normal, OpenGL convention). tile: metres one repeat covers. mean: mean sRGB of the albedo. '
                     'Generated by tools/gen_textures.py.')
-    with open(man_path, 'w') as f:
+    with open(os.path.join(args.out, 'manifest.json'), 'w') as f:
         f.write('{\n "size": %d,\n "_note": %s,\n "materials": [\n' % (man['size'], json.dumps(man['_note'])))
         f.write(',\n'.join('  ' + json.dumps(m) for m in man['materials']) + '\n ]\n}\n')
     if args.sheet:
-        for nme in order:                              # sheets always show the whole set
-            if nme not in results:
-                results[nme] = np.asarray(Image.open(os.path.join(TEX, nme + '_d.webp')).convert('RGB'), np.float32) / 255
-        for p in write_sheets(args.sheet, {nme: results[nme] for nme in order}): print('sheet', p)
-    print(f'image requests this run: {requests_made() - before} (total so far: {requests_made()})')
+        for nme in order:
+            existing = os.path.join(TEX, nme + '_d.webp')
+            if nme not in results and os.path.isfile(existing):
+                results[nme] = np.asarray(Image.open(existing).convert('RGB'), np.float32) / 255
+        if results:
+            for p in write_sheets(args.sheet, {nme: results[nme] for nme in order if nme in results}): print('sheet', p)
+    print(f'new images this run: {new_requests}')
     if failed: print('failed:', ' '.join(failed)); return 1
 
 

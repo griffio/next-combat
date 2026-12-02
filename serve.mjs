@@ -10,8 +10,10 @@ import path from 'node:path';
 import os from 'node:os';
 import { execSync } from 'node:child_process';
 import { fileURLToPath } from 'node:url';
+import { handlePerfReport } from './server/perf-report.js';
 
 const root = path.dirname(fileURLToPath(import.meta.url));
+const reportDirectory = path.join(root, '.perf-reports');
 const useHttps = process.argv.includes('--https');
 const port = +(process.env.PORT || (useHttps ? 8443 : 8080));
 const types = { '.html': 'text/html; charset=utf-8', '.js': 'text/javascript', '.mjs': 'text/javascript', '.css': 'text/css', '.json': 'application/json',
@@ -46,6 +48,11 @@ function handler(req, res) {
   let p;
   try { p = decodeURIComponent(new URL(req.url, 'http://x').pathname); } catch { res.writeHead(400); return res.end(); }
   if (p === '/commander' || p === '/names') return commander(req, res, p === '/names' ? 'handleNames' : 'handleCommander').catch((e) => { if (!res.headersSent) res.writeHead(500, { 'Content-Type': 'application/json' }); res.end(JSON.stringify({ error: String(e.message).slice(0, 160) })); });
+  if (p === '/perf-report') return handlePerfReport(req, res, reportDirectory).catch(error => {
+    console.error('Could not read performance report', error);
+    if (!res.headersSent) res.writeHead(500);
+    res.end();
+  });
   if (p.includes('\0')) { res.writeHead(400); return res.end(); }      // fs throws on a NUL in a path, which would take the server down
   if (p.endsWith('/')) p += 'index.html';
   const parts = p.split('/').filter(Boolean);

@@ -8,8 +8,13 @@ export const F = {
   WALL: 4,       // stone wall: low cover, infantry climb it, a tank flattens it
   RUBBLE: 8,     // collapsed building or flattened wall: low cover, slow going
   ROAD: 16,      // road or track surface
+  PREPARED: 32, // dug fighting position: infantry slots, no vehicle or mortar deployment
+  WATER: 64,    // deep water: impassable
   WRECK: 128,    // wrecked vehicle: blocks movement, cover for infantry
+  FOOT_ONLY: 256, // ford or footbridge
+  BRIDGE: 512,   // a raised crossing deck
 };
+const CHANGE_HISTORY = 32;
 
 export class Terrain {
   constructor(w, h, cell = 2) {
@@ -21,9 +26,12 @@ export class Terrain {
     this.veg = new Float32Array(n);       // 0..1 vegetation density (concealment, slows movement)
     this.rubble = new Float32Array(n);    // 0..1 rubble / broken ground (dynamic; drawn by the terrain shader)
     this.splat = new Uint8Array(n * 4);   // static surface weights: stubble, ploughed, dirt track, cobbled road
-    this.flags = new Uint8Array(n);
+    this.flags = new Uint16Array(n);
     this.bld = new Int16Array(n).fill(-1); // building id under each cell, -1 none
-    this.water = -1000;                   // no water on this map; kept so the copied line-of-sight maths is unchanged
+    this.position = new Int16Array(n).fill(-1); // prepared-position id, separate from buildings
+    this.water = null;                    // river surface height on maps with water
+    this.revision = 0;
+    this.changes = new Array(CHANGE_HISTORY);
     this.dirty = null;                    // {x0,y0,x1,y1} in cells for GPU re-upload
     this.navRect = null;                  // cells changed since the nav grid was built
     this.smokes = [];                     // smoke clouds {x, y, r, k}: the game's own list, read by los()
@@ -53,7 +61,7 @@ export class Terrain {
   // sees out of (and is seen in) his own building. Returns this.L = {frac: visible fraction of the body 0..1,
   // conceal: vegetation and smoke concealment along the ray, smoke: the smoke's share of it, blockD: distance at
   // which the ray was blocked, -1 if not}.
-  los(ax, ay, aEye, bx, by, bBase, bTop, ignoreA = 1.2, ignoreB = 1.2) {
+  los(ax, ay, aEye, bx, by, bBase, bTop, ignoreA = 1.2, ignoreB = 1.2, includeSmoke = true) {
     const L = this.L;
     const dx = bx - ax, dy = by - ay;
     const D = Math.hypot(dx, dy);
@@ -71,10 +79,13 @@ export class Terrain {
     const sx = dx * inv, sy = dy * inv;
     let x = ax + sx * i0, y = ay + sy * i0;
     const maxX = nx - 1, maxY = ny - 1;
+    const inside = this.inBounds(ax, ay) && this.inBounds(bx, by);
     for (let i = i0; i <= i1; i++, x += sx, y += sy) {
       let cx = (x * ic) | 0, cy = (y * ic) | 0;
-      if (cx < 0) cx = 0; else if (cx > maxX) cx = maxX;
-      if (cy < 0) cy = 0; else if (cy > maxY) cy = maxY;
+      if (!inside) {
+        if (cx < 0) cx = 0; else if (cx > maxX) cx = maxX;
+        if (cy < 0) cy = 0; else if (cy > maxY) cy = maxY;
+      }
       const k = cy * nx + cx;
       const gr = g[k];
       const occ = gr + o[k];
@@ -92,21 +103,51 @@ export class Terrain {
       }
     }
     L.frac = clamp((bTop - zmin) / (bTop - bBase), 0, 1);
-    // smoke: every metre of the line that lies inside a cloud hides a little more
-    if (this.smokes.length) {
-      let sm = 0;
-      const A = D * D;
-      for (const s of this.smokes) {
-        const fx = ax - s.x, fy = ay - s.y, B = 2 * (fx * dx + fy * dy), C = fx * fx + fy * fy - s.r * s.r;
-        let disc = B * B - 4 * A * C; if (disc <= 0) continue;
-        disc = Math.sqrt(disc);
-        const t0 = Math.max(0, (-B - disc) / (2 * A)), t1 = Math.min(1, (-B + disc) / (2 * A));
-        if (t1 > t0) sm += (t1 - t0) * D * s.k;
-      }
-      L.smoke = sm; conceal += sm;
-    }
+    if (includeSmoke && this.smokes.length) L.smoke = this.smokeAlong(ax, ay, dx, dy, D);
+    conceal += L.smoke;
     L.conceal = conceal;
     return L;
+  }
+
+  // Every metre of the ray inside a cloud adds concealment independently of terrain.
+  smokeAlong(ax, ay, dx, dy, distance) {
+    const A = distance * distance;
+    let smoke = 0;
+    for (const s of this.smokes) {
+      const fx = ax - s.x, fy = ay - s.y;
+      const B = 2 * (fx * dx + fy * dy), C = fx * fx + fy * fy - s.r * s.r;
+      const disc = B * B - 4 * A * C;
+      if (disc <= 0) continue;
+      const root = Math.sqrt(disc);
+      const t0 = Math.max(0, (-B - root) / (2 * A)), t1 = Math.min(1, (-B + root) / (2 * A));
+      if (t1 > t0) smoke += (t1 - t0) * distance * s.k;
+    }
+    return smoke;
+  }
+
+  // A sight ray can keep its geometry when all recent ground changes missed its bounds.
+  // Include a cell around the ends for interpolated eye and target elevations.
+  sightChanged(revision, ax, ay, bx, by) {
+    const current = this.revision;
+    if (current === revision) return false;
+    if (current - revision > CHANGE_HISTORY || revision > current) return true;
+    const c = this.cell;
+    const x0 = Math.floor(Math.min(ax, bx) / c) - 1, y0 = Math.floor(Math.min(ay, by) / c) - 1;
+    const x1 = Math.floor(Math.max(ax, bx) / c) + 1, y1 = Math.floor(Math.max(ay, by) / c) + 1;
+    for (let i = current; i > revision; i--) {
+      const change = this.changes[i % CHANGE_HISTORY];
+      if (!change || (x0 <= change.x1 && x1 >= change.x0 && y0 <= change.y1 && y1 >= change.y0)) return true;
+    }
+    return false;
+  }
+
+  // Independent readers can catch up after the GPU has consumed its dirty rectangle.
+  // A missing history means the reader needs a fresh copy.
+  changesSince(revision) {
+    if (!Number.isInteger(revision) || revision < 0 || revision > this.revision || this.revision - revision > CHANGE_HISTORY) return null;
+    const changes = [];
+    for (let i = revision + 1; i <= this.revision; i++) changes.push(this.changes[i % CHANGE_HISTORY]);
+    return changes;
   }
 
   // Protection height (m) at (x,y) against fire from the direction of (tx,ty): the tallest thing within a few
@@ -144,8 +185,10 @@ export class Terrain {
   }
 
   markDirty(cx0, cy0, cx1, cy1) {
+    this.revision++;
     cx0 = clamp(cx0, 0, this.nx - 1); cx1 = clamp(cx1, 0, this.nx - 1);
     cy0 = clamp(cy0, 0, this.ny - 1); cy1 = clamp(cy1, 0, this.ny - 1);
+    this.changes[this.revision % CHANGE_HISTORY] = { x0: cx0, y0: cy0, x1: cx1, y1: cy1 };
     const n = this.navRect;
     if (!n) this.navRect = { x0: cx0, y0: cy0, x1: cx1, y1: cy1 };
     else { n.x0 = Math.min(n.x0, cx0); n.y0 = Math.min(n.y0, cy0); n.x1 = Math.max(n.x1, cx1); n.y1 = Math.max(n.y1, cy1); }
@@ -166,7 +209,7 @@ export class Terrain {
     for (let cy = cy0; cy <= cy1; cy++) for (let cx = cx0; cx <= cx1; cx++) {
       if (cx < 0 || cy < 0 || cx >= this.nx || cy >= this.ny) continue;
       const k = cy * this.nx + cx;
-      if (this.flags[k] & (F.BUILDING | F.WRECK)) continue;
+      if (this.flags[k] & (F.BUILDING | F.WRECK | F.WATER | F.BRIDGE | F.FOOT_ONLY)) continue;
       const px = (cx + 0.5) * c, py = (cy + 0.5) * c;
       const d = Math.hypot(px - x, py - y) / r;
       if (d < 1) this.ground[k] -= depth * (1 - d * d);

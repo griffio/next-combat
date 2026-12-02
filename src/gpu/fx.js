@@ -10,25 +10,28 @@ const SIDE_FX = [
 ];
 const MAXP = typeof matchMedia !== 'undefined' && matchMedia('(pointer: coarse)').matches ? 3000 : 6000;
 const SHADOW_DIR = [0.83, 1.0];      // where a thing in the air throws its shadow, per metre of height
-const rnd = Math.random, sym = () => Math.random() - 0.5;
 
 export class FX {
   constructor(renderer) {
     this.r = renderer;
     this.p = [];             // particles
+    this.jets = [];
     this.flashLights = [];
     this.shake = 0;          // camera shake asked for by events since the last frame: device px
+    this.rnd = Math.random;
+    this.sym = () => this.rnd() - 0.5;
   }
-  clear() { this.p.length = 0; this.flashLights.length = 0; this.shake = 0; }
+  clear() { this.p.length = 0; this.jets.length = 0; this.flashLights.length = 0; this.shake = 0; }
   add(o) { if (this.p.length < MAXP) this.p.push(o); }
   // kind, x, y, vx, vy, life, size, grow, colour [r, g, b, a], additive, rotation, delay before it appears,
   // drag (per second; 0 for smoke carried on the wind)
   P(kind, x, y, vx, vy, life, size, grow, c, add, rot = 0, delay = 0, drag = 1.5) {
-    this.add({ kind, x, y, vx, vy, life, t: -delay, size, grow, c, add, rot, drag, seed: rnd() });
+    this.add({ kind, x, y, vx, vy, life, t: -delay, size, grow, c, add, rot, drag, seed: this.rnd() });
   }
   light(x, y, r, i, c, life) { if (this.flashLights.length < 32) this.flashLights.push({ x, y, r, i, c, life, t: 0 }); }
   // chunks thrown up and out: they fly, tumble, land and lie a while
   debris(x, y, n, speed, size, c) {
+    const { rnd, sym } = this;
     for (let i = 0; i < n; i++) {
       const a = rnd() * 6.283, s = speed * (0.3 + rnd());
       this.add({ kind: K.DEBRIS, x, y, vx: Math.cos(a) * s, vy: Math.sin(a) * s, life: 2.2 + rnd() * 2.5, t: 0, size: size * (0.5 + rnd()), grow: 0,
@@ -45,12 +48,38 @@ export class FX {
 
   // one sim event. g: the game (terrain and buildings are read to place decals); cam, vw: for the shake
   handle(e, g, cam, vw) {
+    const { rnd, sym } = this;
     switch (e.type) {
+      case 'flame': {
+        const dx = e.tx - e.x, dy = e.ty - e.y, distance = Math.hypot(dx, dy);
+        const travel = 0.15 + distance * 0.004;
+        if (distance > 0.25) this.jets.push({ x: e.x, y: e.y, dx, dy, distance, travel, duration: 1.22, t: 0, seed: rnd() });
+        for (let i = 0; i < 38; i++) {
+          const scatter = rnd() * Math.PI * 2, speed = 1 + rnd() * 7;
+          const delay = travel + i / 38 * 1.12;
+          const vx = Math.cos(scatter) * speed, vy = Math.sin(scatter) * speed;
+          this.P(K.FIRE, e.tx + sym() * 1.5, e.ty + sym() * 1.5, vx * 0.68, vy * 0.68,
+            0.36 + rnd() * 0.44, 0.48 + rnd() * 0.52, 1.4, [1, 0.66, 0.22, 0.92], true, 0, delay, 3);
+          if (i % 2 === 0) this.P(K.SPARK, e.tx, e.ty, vx * 1.65, vy * 1.65,
+            0.34 + rnd() * 0.38, 0.14 + rnd() * 0.13, 0, [1, 0.52 + rnd() * 0.34, 0.12, 1], true, 0, delay, 2);
+          if (i % 3 === 0) this.P(K.SMOKE, e.tx + sym() * 2, e.ty + sym() * 2, 1.8 + vx * 0.22, -1.1 + vy * 0.22,
+            2.2 + rnd() * 2, 0.9, 1.35, [0.105, 0.081, 0.07, 0.52], false, 0, delay, 0.3);
+        }
+        if (!e.building) this.r.addDecal(DK.SCORCH, e.tx, e.ty, 3.3, 2.4, Math.atan2(dy, dx), rnd(), 0.78);
+        this.light(e.x, e.y, 13, 0.85, [1, 0.65, 0.25], 1.2);
+        this.light(e.tx, e.ty, 25, 1.25, [1, 0.44, 0.11], 1.75);
+        break;
+      }
+      case 'breach':
+        this.debris(e.x, e.y, 12, 7, 0.45, [0.62, 0.51, 0.37]);
+        for (let i = 0; i < 8; i++) this.P(K.DUST, e.x + sym() * 2, e.y + sym() * 2, sym() * 3, sym() * 3,
+          1.4 + rnd(), 1.1, 2.1, [0.66, 0.58, 0.44, 0.61], false);
+        break;
       case 'shot': {
         const dx = e.tx - e.x, dy = e.ty - e.y, d = Math.hypot(dx, dy) || 1, rot = Math.atan2(dy, dx), ux = dx / d, uy = dy / d;
         const sf = SIDE_FX[e.side] || SIDE_FX[0];
-        const sniper = e.w === 'sniper rifle', mg = e.w === 'coaxial MG' || e.w === 'machine gun';
-        const fs = sniper ? 1.9 : mg ? 2.2 : 1.5, n = Math.max(1, e.n | 0), gap = mg ? 0.055 : 0.08, sp = sniper ? 1100 : 750;
+        const sniper = e.w === 'sniper rifle', heavy = e.w === 'heavy machine gun', mg = heavy || e.w === 'coaxial MG' || e.w === 'machine gun';
+        const fs = heavy ? 2.7 : sniper ? 1.9 : mg ? 2.2 : 1.5, n = Math.max(1, e.n | 0), gap = heavy ? 0.095 : mg ? 0.055 : 0.08, sp = sniper ? 1100 : 750;
         this.P(K.GLOW, e.x, e.y, 0, 0, 0.12 + n * gap, fs * 2.0, 0, [...sf.flash, 0.55], true);
         if (mg || sniper || rnd() < 0.6) this.light(e.x, e.y, mg ? 18 : 11, mg ? 0.9 : 0.6, sf.light, 0.08 + n * gap);
         for (let i = 0; i < n; i++) {
@@ -67,9 +96,10 @@ export class FX {
       case 'launch': {
         const rot = Math.atan2(e.ty - e.y, e.tx - e.x), ux = Math.cos(rot), uy = Math.sin(rot);
         const sf = SIDE_FX[e.side] || SIDE_FX[0];
-        if (e.w === 'mortar') {      // the thump at the tube: a small flash and a puff of gas
-          this.P(K.FLASH, e.x, e.y, 0, 0, 0.1, 1.4, 3, [1, 0.85, 0.55, 1], true);
-          for (let i = 0; i < 5; i++) this.P(K.SMOKE, e.x + sym() * 0.4, e.y + sym() * 0.4, sym() * 1.2, sym() * 1.2 - 0.6, 1.6 + rnd() * 1.2, 0.8, 1.1, [0.7, 0.7, 0.68, 0.45], false);
+        if (e.w === 'mortar' || e.w === 'MK19 grenade launcher') {
+          const mortar = e.w === 'mortar';
+          this.P(K.FLASH, e.x, e.y, 0, 0, 0.1, mortar ? 1.4 : 0.8, 3, [1, 0.85, 0.55, 1], true);
+          for (let i = 0; i < (mortar ? 5 : 2); i++) this.P(K.SMOKE, e.x + sym() * 0.4, e.y + sym() * 0.4, sym() * 1.2, sym() * 1.2 - 0.6, 1.6 + rnd() * 1.2, 0.8, 1.1, [0.7, 0.7, 0.68, 0.45], false);
           this.light(e.x, e.y, 14, 0.8, [1, 0.8, 0.5], 0.1);
           break;
         }
@@ -149,6 +179,7 @@ export class FX {
   // A shell burst: flash, fireball, smoke, a ring of dust, sparks, clods; a light, a scorch and (power >= 1.3, on
   // open ground) a crater decal; camera shake.
   blast(x, y, r, power, g, cam, vw, noCrater = false) {
+    const { rnd } = this;
     const R = 1.2 + r * 0.42, p = power;        // visual radius: rocket 3.3 m, tank gun 4.6, artillery 7.1
     this.P(K.FLASH, x, y, 0, 0, 0.18, R * 1.6, R * 4, [1, 0.85, 0.5, 1], true);
     this.P(K.FIRE, x, y, 0, 0, 0.45 + p * 0.1, R * 0.75, R, [1, 1, 1, 1], true);
@@ -174,6 +205,10 @@ export class FX {
   }
 
   update(dt) {
+    for (let i = this.jets.length - 1; i >= 0; i--) {
+      const jet = this.jets[i]; jet.t += dt;
+      if (jet.t >= jet.duration + jet.travel) this.jets.splice(i, 1);
+    }
     const p = this.p;
     for (let i = p.length - 1; i >= 0; i--) {
       const o = p[i];
@@ -196,6 +231,15 @@ export class FX {
   build(alphaFx, addFx, view, zoom, px = 1) {
     const [x0, y0, x1, y1] = view;
     const pxm = px / Math.max(zoom, 0.05);      // metres per CSS pixel
+    for (const jet of this.jets) {
+      const head = Math.min(1, jet.t / jet.travel), tail = Math.max(0, (jet.t - jet.duration) / jet.travel);
+      if (head <= tail) continue;
+      const along = (head + tail) / 2, x = jet.x + jet.dx * along, y = jet.y + jet.dy * along;
+      const halfLength = jet.distance * (head - tail) / 2;
+      if (x + halfLength < x0 - 5 || x - halfLength > x1 + 5 || y + halfLength < y0 - 5 || y - halfLength > y1 + 5) continue;
+      addFx.push(x, y, halfLength, Math.max(1.82, 2.8 * pxm), Math.atan2(jet.dy, jet.dx),
+        K.FLAME_JET, tail, jet.seed, 1, 0.8, 0.45, 1, head);
+    }
     for (const o of this.p) {
       if (o.t < 0 || o.x < x0 - 30 || o.x > x1 + 30 || o.y < y0 - 30 || o.y > y1 + 30) continue;
       const f = o.t / o.life;

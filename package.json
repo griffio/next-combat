@@ -6,7 +6,7 @@
   "scripts": {
     "start": "node serve.mjs",
     "https": "node serve.mjs --https",
-    "test": "node tools/sim-test.mjs --seeds 30 && node tools/sitrep-test.mjs && node tools/terrain-test.mjs"
+    "test": "node tools/sim-test.mjs --seeds 30 && node tools/sitrep-test.mjs && node tools/terrain-test.mjs && node tools/camera-test.mjs && node tools/positions-test.mjs && node tools/fire-control-test.mjs && node tools/sight-routing-test.mjs && node tools/scripted-tactics-test.mjs && node tools/unit-feedback-test.mjs && node tools/fire-lanes-test.mjs && node tools/smoke-planning-test.mjs && node tools/deployment-preview-test.mjs && node tools/firing-position-test.mjs && node tools/incoming-fire-test.mjs && node tools/route-smoothing-test.mjs && node tools/order-integrity-test.mjs && node tools/battle-intensity-test.mjs && node tools/farm-scenario-test.mjs && node tools/church-scenario-test.mjs && node tools/contact-stop-test.mjs && node tools/battle-review-test.mjs && node tools/vehicle-cover-test.mjs && node tools/specialist-test.mjs && node tools/battlefield-graphics-test.mjs && node tools/perf-report-test.mjs && node tools/firefight-replay-test.mjs && node tools/transport-vehicles-test.mjs && node tools/relay-ridge-test.mjs && node tools/mill-crossing-test.mjs && node tools/market-ward-test.mjs"
   },
   "dependencies": {
     "@anthropic-ai/sdk": "^1.6.0"

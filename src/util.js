@@ -25,6 +25,7 @@ export function makeRng(seed) {
   r.pick = (arr) => arr[Math.floor(r() * arr.length)];
   r.chance = (p) => r() < p;
   r.gauss = () => { let u = 0; for (let i = 0; i < 4; i++) u += r(); return (u - 2) / 0.577; };
+  r.clone = () => makeRng(s);      // read-only planning can try the same choices without advancing the live sequence
   return r;
 }
 

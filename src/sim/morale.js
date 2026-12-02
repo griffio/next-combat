@@ -6,16 +6,20 @@
 // at least half its men have their heads down under fire.
 import { dist } from '../util.js';
 import { MC } from './nav.js';
-import { RULES, UNITS, OK } from './data.js';
+import { RULES, UNITS, isVehicle, OK } from './data.js';
 
 const M = RULES.morale;
 
 export function stepMorale(g, dt) {
   const t = g.t;
   for (const u of g.units) {
-    if (!u.alive || u.kind === 'tank') continue;
+    if (!u.alive || isVehicle(u.kind) || u.carrierUid != null) continue;
     const fit = u.men.filter(m => m.state === OK);
     if (!fit.length) continue;
+    const fireThreshold = RULES.supp.suppressed * (u.underFire ? 0.5 : 1);
+    const underFire = fit.some(m => m.supp >= fireThreshold);
+    if (underFire && !u.underFire) g.ev({ type: 'underfire', side: u.side, id: u.id, x: u.x, y: u.y });
+    u.underFire = underFire;
     // the nearest enemy in sight; remembered for a while after he drops out of it
     let th = null, td = M.threatRadius;
     for (const e of g.units) if (e.side !== u.side && e.alive && e.visT > t) { const d = dist(u.x, u.y, e.x, e.y); if (d < td) { td = d; th = e; } }
@@ -30,7 +34,7 @@ export function stepMorale(g, dt) {
     if (calm) {
       const cap = M.capBase + (100 - M.capBase) * strength;
       if (u.morale < cap) {
-        const friends = g.units.some(o => o !== u && o.side === u.side && o.alive && o.state !== 'broken' && dist(o.x, o.y, u.x, u.y) < M.friendRadius);
+        const friends = g.units.some(o => o !== u && o.side === u.side && o.alive && o.carrierUid == null && o.state !== 'broken' && dist(o.x, o.y, u.x, u.y) < M.friendRadius);
         u.morale = Math.min(cap, u.morale + (u.mstate === 'broken' && !th ? M.recoverBroken : M.recover) * (inB ? M.inBuilding : friends ? M.friends : 1) * dt);
       }
     }
@@ -56,13 +60,17 @@ export function stepMorale(g, dt) {
 }
 
 function breakUnit(g, u) {
-  u.fleeing = true; u.fleeAt = -99; u.path = null; u.bld = -1; u.settled = false; u.low = false; u.mission = null;
+  u.fleeing = true; u.fleeAt = -99; u.path = null; u.bld = -1; u.position = -1; u.settled = false; u.low = false; u.mission = null;
   for (const m of u.men) m.inB = false;
-  u.order = { type: 'hold', x: u.x, y: u.y, fx: null, fy: null, ambush: false, t: g.t };
+  u.order = { type: 'hold', x: u.x, y: u.y, fx: null, fy: null, ambush: u.fireMode === 'ambush', t: g.t };
   for (const m of u.men) m.target = null;
-  for (const o of g.units) if (o !== u && o.side === u.side && o.alive && o.kind !== 'tank' && dist(o.x, o.y, u.x, u.y) < M.breakRadius) o.morale = Math.max(0, o.morale - M.nearBreak * (UNITS[o.kind].moraleLoss || 1));
+  for (const o of g.units) if (o !== u && o.side === u.side && o.alive && !isVehicle(o.kind) && o.carrierUid == null && dist(o.x, o.y, u.x, u.y) < M.breakRadius) o.morale = Math.max(0, o.morale - M.nearBreak * (UNITS[o.kind].moraleLoss || 1));
 }
-function rally(g, u) { u.fleeing = false; u.path = null; u.settled = false; u.order = { type: 'hold', x: u.x, y: u.y, fx: null, fy: null, ambush: false, t: g.t }; }
+function rally(g, u) {
+  u.fleeing = false; u.path = null; u.settled = false;
+  u.order = { type: 'hold', x: u.x, y: u.y, fx: null, fy: null, ambush: u.fireMode === 'ambush', t: g.t };
+  for (const m of u.men) m.crossingPath = null;
+}
 
 // where a broken team runs: a spot about fleeRun metres off that the threat cannot see, away from him; if it has no
 // threat in mind it stays where it is and waits to steady
@@ -83,6 +91,6 @@ function flee(g, u) {
   if (!best) return;
   const path = g.nav.find(MC.INF, u.x, u.y, best[0], best[1]);
   if (!path || path.length < 2) return;
-  u.path = path; u.pathI = 1; u.fleeing = true; u.fleeAt = g.t; u.bld = -1; u.settled = false;
-  for (const m of u.men) m.inB = false;
+  u.path = path; u.pathI = 1; u.fleeing = true; u.fleeAt = g.t; u.bld = -1; u.position = -1; u.settled = false;
+  for (const m of u.men) { m.inB = false; m.crossingPath = null; }
 }

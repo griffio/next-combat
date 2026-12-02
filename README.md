@@ -29,8 +29,12 @@ Every number below is in one table in the code, `src/sim/data.js`.
 
 ## Tactical polish
 
-The order bar starts with Move, Rush, Defend, Fire, Smoke and Hold. **More orders** reveals Sneak,
-Ambush and formations; every keyboard shortcut still works. Recruit is the default opponent.
+The defender’s battlefield and minimap rotate 180°: your rear is below you and the enemy approach is
+above. Labels stay upright, the minimap compass shows south-up, and orders, panning, zooming and sound
+follow the view. The attacker keeps the north-up view.
+
+Tap the map with a unit selected to open quick orders. **All orders** includes formations and orders that need
+aim or facing. Recruit is the default opponent.
 
 **Terrain (T)** highlights surviving hedges in green, walls in ivory, and field entrances in gold.
 Long hedgerows now have clear 12 m entrances, including at intersecting hedges: use them for a fast
@@ -43,16 +47,66 @@ then smoke the final crossing into the village. Hill 112 supports the Farm appro
 the Church and the eastern fields. Pin the defenders before exposing the assault team. Pause with Space
 to coordinate orders, and use 2× speed during quiet approaches.
 
+The approaches now offer deliberate crossfire and flanking choices:
+
+| Objective | Positions for overlapping fire | Alternative approach |
+|---|---|---|
+| Farm | Gate Shed and Barn cover the southern gate approach | Farm Ditch follows the western wood edge and ends outside the west wall |
+| Church / village | West Lodge and East Lodge cover the southern road crossings | Garden Walk runs below the western gardens, screened by offset hedges |
+| Orchard Hill | The relocated Cottage and Mill cover the southern track approach | East Draw masks a slower route along the eastern shoulder |
+
+These are opportunities to deploy supporting teams, not automatic defensive bonuses. The hollows are
+physical terrain: a low posture helps, while standing or cresting the bank can expose a team. Each ends
+outside the objective so the final assault still needs suppression, a short rush, or smoke. The three routes
+are named on the map and available to the computer commander. Six optional prepared positions are marked on the battlefield and minimap: three short trenches
+(Farm, Village and Orchard, seven men each) and three two-man foxholes (West, Garden and East).
+During deployment, drag infantry onto a position to occupy its fixed places. Labels show your men / capacity;
+a whole team must fit. Teams may share spare places. Tanks and mortar teams set up outside.
+The Village trench watches the eastern approach, while East foxholes watch the exit of East Draw;
+hedges still block shots toward other approaches, so inspect the sightlines before deploying.
+
+The earthworks lower the ground by up to 0.65 m and have a low forward bank. Crouching and going prone
+reduce exposure; firing may require rising above the lip. Fire along a trench or from higher ground can
+expose its occupants. Grenades and direct shell bursts inside remain dangerous. Protection comes from the
+live terrain, so craters reshape it. Defend or move onto an empty position during battle to reuse it;
+either side may occupy it. Leaving releases its places immediately.
+
 ## The battle
+
+**The Church** is a short scenario with five Blue teams. Take the Church within eight minutes to start a
+three-minute countdown. Control it when the countdown ends to win. If Red takes it back, you can recapture
+it before the original deadline. The Farm and Orchard Hill are optional. Taking them first keeps their
+defenders out of the counterattack.
+
+**The Farm with specialists** gives Blue two rifle squads, combat engineers and a flamethrower team. Select
+**Try with specialists** under The Farm. Set up at the west wall, open a crossing, and use the flame team to
+give the rifles time to reach the yard.
+
+**Relay Ridge** is a 1,000 × 1,000 m meeting engagement with four rifle squads and one commando team on each
+side. Quarry Cut, Relay Hut and East Saddle start neutral. Follow the draws to stage below the crest, then cross
+the last stretch to capture each point. The low tracks behind the shoulders connect the approaches. Control more
+crossings than Red when the twelve-minute clock ends. Equal control is a draw. Launch it from the lobby or with
+`?scenario=relay-ridge`. Add `&autoplay=1` to watch both sides on the script.
+
+**Mill Crossing** is a 1,000 × 1,000 m meeting engagement along a winding river. Blue starts west of the
+Old Mill, and Red starts behind the railway embankment. Each side has five infantry teams and one APC.
+Mill Bridge takes vehicles. Gravel Ford and Rail Footbridge are infantry routes. Follow the bank tracks
+to stage in cover or switch crossings, and get infantry into the rings to capture them. Hold more crossings
+at the twelve-minute deadline. Launch it from the lobby or with `?scenario=mill-crossing`.
+
+**Market Ward** is a 1,000 × 1,000 m urban meeting engagement. Blue starts by the tram depot and Red by the
+freight warehouse. Follow the tram street with the APC or use the back alleys on foot. Tram Gate, Market Court
+and Laundry Yard start neutral. Both sides have five infantry teams and one APC, and the side that holds more
+passages at the twelve-minute deadline wins. Launch it from the lobby or with `?scenario=market-ward`.
 
 - **The map** is "Crossroads", 1000 × 1000 m: a village round a crossroads with its church, a walled farm to the
   west, an orchard on a hill to the east, three woods, hedged fields, Hill 112 and a knoll looking over the southern
-  approach, and a ridge in the north. Seventeen places have names, and messages use them.
+  approach, and a ridge in the north. Twenty places have names, and messages use them.
 - **Three flags:** the Farm, the Church and Orchard Hill. The defender holds all three at the start and sets up on
   them; the attacker comes in from the south edge.
 - **Taking a flag:** men of one side alone, within 25 m of it, for 10 seconds. Men of pinned or broken teams do not
   count, for either side, so a defence that is pinned loses its flag to whoever walks in. If the takers leave or are
-  contested, what they had gained drains away over 20 seconds. A tank cannot take or hold a flag.
+  contested, what they had gained drains away over 20 seconds. Only infantry on foot can take or hold a flag.
 - **Winning:** the attacker wins at once with all three flags, or with two when the 20-minute clock runs out;
   otherwise the defence has held. Either side loses at once when two thirds of its units are broken or destroyed.
 - **Pace:** a man walks 1.7 m a second, runs 3.9 and crawls 0.6, so the map is ten minutes across on foot and a
@@ -62,8 +116,8 @@ to coordinate orders, and use 2× speed during quiet approaches.
 
 ![The lobby: mission, enemy commander, light and the force builder](docs/screenshots/lobby.jpg)
 
-Each side builds a force: 1300 points to attack, 950 to defend, at most 12 units. The defender has the buildings and
-the first shot; the attacker has the numbers and more artillery (5 fire missions against 3).
+The attacker has 1500 points and up to 14 units. The defender has 1050 points and up to 12 units. The defender has
+prepared positions and mines. The attacker has more troops and artillery (5 fire missions against 3).
 
 | Unit | Men | Points | Most | |
 |---|---|---|---|---|
@@ -73,10 +127,21 @@ the first shot; the attacker has the numbers and more artillery (5 fire missions
 | Rocket team (K) | 2 | 70 | 4 | a launcher and its loader, 6 rockets; with one man left it fires half as often |
 | Mortar team (M) | 2 | 110 | 2 | 18 HE and 6 smoke rounds, 60 to 650 m, without needing to see the target |
 | Tank (T) | – | 250 | 1 | cannon and coaxial machine gun |
+| Machine-gun team (G) | 2 | 100 | 2 | defenders only. Gunner and assistant, with a heavy machine gun that fires from a halt |
+| Combat engineers (E) | 3 | 120 | 2 | two breach charges. Detect mines while halted or sneaking, then clear them at close range |
+| Flamethrower team (F) | 2 | 110 | 2 | three short bursts that suppress infantry in one building, trench or patch of ground |
+| Armoured personnel carrier (P) | – | 95 | 2 | wheeled transport for one rifle squad |
+| MK19 Humvee (H) | – | 135 | 2 | light armour, 18 HE and 4 smoke rounds |
 
-A force needs at least one rifle squad or commandos. The standard attack is 4 rifle squads, 2 commandos, snipers,
-2 rocket teams, a mortar and the tank (1270 points, 44 men); the standard defence is 2 rifle squads, commandos,
-snipers, 2 rocket teams, a mortar and the tank (920 points). The lobby keeps your force for each mission between
+In the Crossroads force builder, **APC + Humvee** equips one of each for the selected role. You can also set their counts individually.
+
+- **APC.** Stop beside a friendly rifle squad, select the APC and choose **Load squad**, then tap the highlighted squad or its card. Choose **Unload** when stopped. Boarding and dismounting also work during deployment. While aboard, troops travel with the carrier and contest flags once they dismount.
+- **Humvee.** Select **Fire HE** for a three-round burst or **Smoke** for one smoke round. Tap the target, or drag to aim on touch. The launcher needs a clear shot at 30–360 m and stops to fire. The unit card shows the ammunition remaining.
+- **Wheeled vehicles.** Route through gaps in walls and hedges. Their hulls provide cover and can be immobilised by anti-tank mines.
+
+A force needs at least one rifle squad or commandos. The standard attack is 6 rifle squads, 2 commando teams,
+snipers, 2 rocket teams, a mortar and a tank (1470 points, 58 infantry). The standard defence includes 2 rifle squads,
+commandos, snipers, 2 rocket teams, a mortar, a tank and a machine-gun team (1020 points). The lobby keeps your force for each mission between
 visits. The enemy brings one of the computer's forces for its role, and you learn what is in it when your men see it.
 A force with no tank may start, but in scripted matches it lost to a force with one nearly every time.
 
@@ -84,10 +149,11 @@ A force with no tank may start, but in scripted matches it lost to a force with 
 |---|---|---|---|
 | Assault rifle | 200 / 400 m | 3 rounds about every 2.4 s | half its hits kill, the rest wound |
 | Machine gun (commandos) | 220 / 450 m | 6 rounds every 2 s | less accurate round for round, half as much suppression again |
+| Heavy machine gun | 340 / 620 m | 11 rounds about every 1.8 s | strong suppression from a stationary position. Fires more slowly with one crew member left |
 | Sniper rifle | 500 / 800 m | 1 round every 5 s | over twice as accurate; three hits in four kill; 2.2 s to lay on a new target |
 | Rocket launcher | 120 / 220 m (not under 12) | 1 every 8 s | 5 m blast; defeats about 120 mm of armour; breaches buildings |
 | Tank gun | 600 / 1000 m (not under 20) | 1 every 6 s | 8 m blast; defeats about 110 mm |
-| Coaxial machine gun | 400 / 700 m | 8 rounds every 1.7 s | the heaviest suppression of the small arms |
+| Coaxial machine gun | 400 / 700 m | 8 rounds every 1.7 s | the tank's weapon against infantry |
 | Mortar | 60 to 650 m | 6 HE or 3 smoke rounds a mission | 8 m blast |
 | Artillery (off the map) | anywhere | 6 shells a mission | 14 m blast |
 | Frag grenade | 7 to 32 m | thrown without orders | 4.5 m blast; nothing to armour or buildings |
@@ -105,21 +171,38 @@ The battle opens with you placing your force: nothing moves and the clock is sto
 - A unit dropped on a building mans its windows. A tank may not start in a wood, and two units may not stand on one
   spot.
 - Formations can be set, and selecting one unit shades what it cannot see from where it stands.
-- **Standard positions** puts everyone back; **Start the battle** (or Enter) begins it. The enemy starts where the
-  game puts it.
+- While dragging a team, sight shading comes from its proposed post. A blue dot marks the prospective lead
+  observer: fixed places in a trench or foxholes, a window in a building, or the team's chosen nearby cover.
+  The preview uses the same placement rules as the drop without moving anyone or reserving places. It is
+  labelled **Deployment preview**; an invalid drop clears it. The field shading remains approximate.
+- To test overlapping fire before committing, enable **Fire lanes (J)**, select several teams with Shift-click,
+  then drag one of those teams. Only that team is moved in the preview; the others keep their posts. Cancelling
+  the drag restores the current field. Hold fire teams remain silent and do not add firing lanes.
+- The defender's machine-gun team fits in two-slot foxholes and can take building windows. The standard team
+  starts in the Garden foxholes.
+- The defender can place six **Anti-personnel** and three **Anti-tank** mines on clear ground in the marked zone.
+  Choose a mine type and tap the map. **Remove mine** returns a placed mine to your supply. Armed mines are hidden
+  from attackers and trigger once when the corresponding enemy unit crosses them. Anti-tank mines damage and
+  immobilise tanks.
+- **Standard positions** restores the unit positions and mine supply. **Start the battle** (or Enter) locks deployment.
 
 ## Orders
+
+**Breach** opens a crossing through a nearby hedge or low wall. **Clear mine** removes one detected
+enemy mine. Pinned engineers stop working. **Flame burst** suppresses and ignites a nearby position.
+It burns for 16 seconds. Infantry on either side are suppressed while inside and risk being wounded
+if they stay in the fire for several seconds.
 
 Tap a unit or its card, then tap the ground (or an enemy) and pick an order. The player, the scripted commander and
 the LLM all give the same orders.
 
 | Order | Key | What the team does |
 |---|---|---|
-| Move | M | Goes there cautiously at a walk, returning fire as it goes (a moving man shoots about a third as well). The attacker's route keeps out of sight of the flags where it can |
-| Sneak | N | Crawls there, flat all the way: a third of walking speed, hard to see and to hit, no firing on the way, and it keeps harder still to the covered route. It stays low when it arrives |
+| Move | M | Goes there cautiously at a walk, returning fire as it goes (a moving man shoots about a third as well). Routes weigh recent contacts; the attacker also accounts for likely defensive ground |
+| Sneak | N | Crawls there, flat all the way: a third of walking speed, hard to see and to hit, no firing on the way, and it keeps harder still to the covered route. It stays low and holds fire when it arrives until released |
 | Rush | R | Runs there by the shortest way. No firing on the run, and a running man is easy to see |
 | Defend | D | Goes there, takes cover and faces a direction (press and drag to choose it). On a building: mans its windows |
-| Ambush | A | Defend, holding fire until an enemy is within 60 m or the team is fired on. A still, silent ambush is half as easy to spot |
+| Ambush | A | Defend with persistent Ambush discipline: wait for a visible target in the forward sector and trigger range. A still, silent ambush is half as easy to spot |
 | Fire | F | Fires on an enemy, or on a place: with nothing in sight there the rounds land about the point and keep heads down. For the mortar it is a fire mission; a rocket team puts a rocket into it |
 | Smoke | S | Rifle squads and commandos throw smoke grenades (to 35 m); the mortar fires a smoke mission |
 | Hold | H | Stops where it is |
@@ -128,6 +211,9 @@ A team does not always obey, and says why: a **broken** team takes no orders unt
 will not advance on an enemy it can see (it may still crawl away or sideways); an immobilised tank cannot move;
 and some places cannot be reached.
 
+A refused order leaves the team's current movement, formation, cover placement and fire discipline intact.
+Trying an order preview also leaves the live route and its movement cache unchanged.
+
 ![The order preview: routes, where each man would stand and how long it would take](docs/screenshots/order-preview.jpg)
 
 **Before an order is given the map shows what it would do:** each unit's route, a ring where each man would stand
@@ -135,10 +221,113 @@ and some places cannot be reached.
 a unit that would refuse, why. Above, three units sent to the Mid Hedge: four minutes for two of them, seven for the
 third.
 
+## Reading the battle
+
+Unit cards separate urgent status, the current task, and actual cover occupancy. Pinned and broken states
+take priority, while a silent team still shows its Hold fire or Ambush discipline. A moving team is not labelled
+as settled in a trench merely because it has reserved places there. Cover nearby and concealment are distinct.
+Hover the bars for morale and suppression percentages, or select a team for a compact explanation and next steps.
+Recent refusals stay visible briefly on the card and in the selected-team guide. Group selections show how many
+teams are pinned, broken, silent or lost. A selection containing only lost units cannot receive movement orders.
+
+Selected teams show short arcs and inward chevrons for the approximate compass directions of recent incoming
+small-arms fire. Red cues warn of fire from the flank/rear or widely separated bearings (**Crossfire**).
+The card and team guide explain the warning; pinned and broken states still take priority, and silence remains
+visible. Group summaries count crossfire warnings. Use supporting fire or smoke to screen an approach before
+moving. These are coarse directions from rounds that actually suppressed the team, not enemy markers: no
+attacker identity, position or distance is revealed. Blasts alone give no shooter bearing. Cues fade and expire
+within eight game seconds after the last fire in that direction; pausing holds them while you plan.
+
+## Recruit tactics
+
+The scripted commander now uses prepared positions during its initial deployment: the second launcher
+covers the western foxholes, while spare infantry can occupy available trenches. It keeps the three main
+objective garrisons and respects custom starting placements. Mid-battle stand-ins move units normally;
+they cannot redeploy them instantly. Reserves leave their quiet posts when an objective needs help.
+
+Attacking snipers approach under Hold fire, crawl the final 25 m, then take up their firing positions and
+release their weapons. A scout under fire stops to take cover and engage. Defensive snipers and launchers
+wait in ambush; recapture teams and assault support use Fire at will. Orders stay stable between reviews,
+while changes in facing and interruptions after a rally are handled explicitly. Decisions use public terrain
+and the side's contact reports.
+
+## Sightlines and masked movement
+
+Select a team to shade the field from its lead observer's actual position and posture. A prone observer
+has a low eye line; window observers look out at window height. This is one observer's view, not the union
+of every man in the squad. Grey indicates blocked or partial sight, amber indicates concealment through
+foliage or smoke. The field shading is approximate; the Sight ruler uses the same ray test as combat.
+
+Turn on **Sight (L)** and choose a standing, crouching or prone target to compare exposure. The ruler shows
+distance, geometry, exposed body fraction, and both postures. Seeing a place does not guarantee spotting
+an enemy there: distance, concealment, movement and firing still affect detection. Cover can block your own
+observation too; use a gap, window, or higher position when the view is blocked.
+
+A distant glimpse marks an amber **Unconfirmed** area on the field and minimap. Beyond 180 m for infantry
+and 300 m for tanks, the side needs a second glimpse of the same target within three seconds to confirm it.
+Confirmed contacts can trigger automatic fire from teams with a clear shot.
+
+**Fire lanes (J)** helps plan overlapping fire during deployment or battle. Select rifle, commando or sniper
+teams (Shift-click cards to select several), then turn it on. Blue shows a potential lane from one team;
+gold shows two or more. Dotted grey means heavy foliage or smoke conceals the lane. Walls, buildings and
+terrain cut the field; waiting ambushes also respect their facing and trigger range. The dashed ambush wedge
+marks the trigger limit, while the coloured field tests the terrain inside it. Change the target posture
+to see where a crawling approach is masked.
+
+This is an 8 m planning estimate from each team's lead observer, at the highest firing posture suppression
+allows. Teams may rise from cover to shoot, exposing themselves. Moving, broken and Hold fire teams are
+excluded; tanks, launchers and mortars are outside this small-arms tool. Free-fire lanes extend to effective
+weapon range, and sprung ambushes engage normally. The view uses your own troops and public terrain; actual
+targets still have to be spotted. It updates with facing, casualties, suppression, smoke and terrain damage.
+Continuous smoke growth and drift refresh up to four times a second; other changes update immediately.
+Use the Sight ruler to check a narrow gap before relying on a lane.
+
+Move and Sneak for either side consider recent contact reports, using the last reported location once a
+contact is lost. Attackers also account for likely defensive ground around the objectives. Sneak uses a
+prone body profile and prefers concealed ground more strongly; Rush keeps its direct route. Amber stretches
+in a movement preview indicate likely exposure. These are estimates from known threats and public terrain.
+Unseen enemy movement cannot steer the route. New orders and previews update after breaches, craters and
+smoke changes; an existing order keeps its route until you issue another.
+
+Route smoothing obeys the same blocked-corner rule as path search, so a shortcut cannot clip a wreck or
+a tank-blocking building/wood corner. These routes describe the team's centre line. A wide formation can
+still put men outside a narrow ditch or screen: Sneak previews show the chosen formation's spread, based
+on surviving men, and flag wide formations. Use **Single file (I)** for a narrow covered approach; Arrow
+and Abreast remain useful when you need more weapons facing forward. The team keeps the formation you choose.
+
+## Fire discipline and contact reports
+
+The three fire-discipline buttons change infantry behaviour without stopping its movement:
+**Fire at will**, **Ambush**, and **Hold fire**. Hold (H) still means stop; it preserves fire discipline.
+Defending infantry starts in Ambush. A Sneak order sets Hold fire, which persists through arrival and
+later movement. Use Fire at will or an explicit Fire order to release it. Silent teams still observe and report.
+
+Ambush waits for a visible target in the displayed 120° sector. By default, rifles wait at 100 m, commandos at 80 m,
+snipers at 180 m, rocket teams at 90 m, and machine-gun teams at 220 m. The Trigger selector changes the range. A visible threat within
+15 m, a casualty, heavy suppression, or a close blast can spring it; light suppression does not. Once sprung,
+the team engages normally until Ambush is selected again. The bank of a trench stays in its built direction
+when the team changes facing. Hold fire stays silent even under attack.
+
+New infantry and tank sightings produce grouped, clickable reports and amber pulses on both maps. Clicking a
+report centres on the sighting location. Short radio cues are rate limited, and repeated sightings are reported
+only after the enemy has spent 20 game seconds out of sight. Pulses and reports retain the last reported
+position; they do not follow an enemy hidden by terrain.
+
+Friendly teams radio when they come under sustained fire or take a casualty. These calls share a nine-second cooldown
+and give way to existing radio traffic.
+
+Your teams report once when an armed ambush springs. Blue pulses mean the team opened fire on a visible
+target; red pulses mean casualties, heavy incoming fire or a close blast disrupted the ambush. The report
+states the reason, and clicking it selects the surviving team and centres on its position when it reported.
+Both maps mark your team's position; they never reveal an unseen attacker. Reports share the contact radio
+cue's rate limit. The reason remains in the selected-team guide until fire discipline is changed or the
+ambush is rearmed. Your own ambush reports also appear in the debrief timeline.
+
 ## Formations
 
-How the men of a team stand to one another, on the move and halted in the open (the Arrow, Abreast and File buttons,
-or V, B, I). The mark beside a unit's id on its card shows its formation.
+A formation shapes how the men of a team stand and move together in the open. Choose Arrow, Abreast or File in
+**All orders** during battle or **Unit setup** during deployment. The keyboard shortcuts are V, B and I. The mark
+beside a unit's id on its card shows its formation.
 
 - **Arrow** (the default): one man at the point, the others back on either side, 2.6 m apart.
 - **Abreast:** every weapon bears to the front, and it is the widest, 18 m for seven men: the one for a firing line
@@ -166,7 +355,7 @@ leaves a marker where it was last seen for a minute (hollow on the minimap).
 - **An enemy tank** coming into sight, or back into sight after 20 s, is called in the feed and over the radio.
 - **Observers differ:** snipers see half as well again as riflemen, commandos a fifth better, the tank about half as
   well and only to 600 m. A pinned man sees little; a broken team reports nothing.
-- **Sight aids:** selecting one unit shades the ground it cannot see; the Sight ruler (L) checks any line; Relief (C)
+- **Sight aids:** selecting one unit shades the field from its lead observer; the Sight ruler (L) checks any line; Relief (C)
   shows the hills.
 
 ## Fire
@@ -179,6 +368,7 @@ weapon accuracy × 0.22 × range × shooter × exposure
 ```
 
 - **Range:** full at the muzzle, down to 55% at the weapon's effective range, then away to nothing at its maximum.
+  Standard rifles have an additional falloff in accuracy and suppression beyond their 200 m effective range.
 - **Shooter:** steadier the lower he is (standing 0.85, kneeling 1, prone 1.15); worse the more suppressed he is; a
   third as good on the move; 15% worse in a shaken team, 30% in a pinned one. A halted man fires from as low as
   still gives him a line.
@@ -247,6 +437,11 @@ allows: a team at half strength tops out at 70, so a mauled squad stays brittle 
 
 - **Cover is the ground itself:** hedges, stone walls, craters, rubble, wrecks and the crests of hills. On arriving,
   and again when fired on, each man picks the best spot near his place in the formation.
+- **Covered firing positions:** Defend and Ambush also favour useful sightlines in the chosen facing. Teams
+  prefer clearer windows, low cover they can fire over, or concealed wood edges over similarly protected blind
+  places. They search within the usual 4 m, using the posture suppression allows. Sneak and Hold fire continue
+  to favour concealment. Fixed trench and foxhole places stay fixed. Inspect Sight or Fire lanes when a tall
+  wall or dense vegetation blocks your chosen post; the team cannot create an opening where none exists.
 - **Garrisons:** a team ordered onto a building mans its windows (a seven-man squad puts a second rank behind
   them). Inside, a man shows about a third of himself, takes 40% of the suppression, is very hard to see until he
   fires, and the team's morale recovers twice as fast.
@@ -259,6 +454,8 @@ allows: a team at half strength tops out at 70, so a mauled squad stays brittle 
 
 ## The tank, and what kills it
 
+- **Moving cover:** the hull can screen infantry from sight and small-arms fire. The protection follows the
+  tank as it moves and depends on the angle and height of the shot. Use **Sight** to check a line past a visible tank.
 - **Guns:** the cannon fires high explosive (8 m blast) at men and buildings and armour-piercing effect at the
   other tank, to 1000 m; the coaxial machine gun suppresses out to 700 m. It shoots less than half as well on the
   move. It goes for the enemy tank first, then a place it was ordered to fire on, then men: rocket teams and
@@ -288,7 +485,7 @@ allows: a team at half strength tops out at 70, so a mauled squad stays brittle 
 - **Rocket teams** carry 6 rockets, effective to 120 m. They fire at the enemy tank whenever they can see it, at a
   place they are ordered to fire on, or at a garrison in sight (keeping the last two rockets for the tank). A moving tank is harder to hit. With the loader
   gone the launcher fires half as often; with the rockets gone the man fights with a rifle. A defender's rocket
-  teams start the battle in ambush: on a plain Hold the loader's rifle gives the launcher away at long range.
+  teams start the battle in ambush. Hold preserves that discipline; use Fire at will to release it.
 - **The wreck** burns for the rest of the battle and stays as an obstacle.
 
 ## Grenades and smoke
@@ -299,6 +496,17 @@ allows: a team at half strength tops out at 70, so a mauled squad stays brittle 
   a radius of 9 m in 5 seconds, lasts about 50, thins over its last 10 and drifts on the wind. Neither side
   sees or shoots well through it: ten metres of smoke is as good as a wall.
 - **Mortar smoke** is three rounds, each a 13 m cloud that lasts 75 seconds.
+
+Arm **Smoke (S)** and point at the map, or press and drag on a touchscreen to inspect the throw before
+releasing. The inner dotted ring estimates landing scatter; the outer dashed circle shows the eventual
+cloud footprint, including its initial wind drift. A **SHORT** label means the intended point is beyond
+the nearest fit man's 35 m reach. The preview marks where the grenade can actually land instead.
+The label gives the time from throwing to full cloud size, including flight and five seconds of growth.
+Scatter can move the landing point; the circle is an estimate, not a guaranteed screen. Smoke conceals
+both sides, so check your supporting teams' fire lanes before covering a retreat or crossing.
+Throwing a grenade preserves movement and fire discipline; a mortar smoke mission still stops the tube
+to fire. Mortars retain their separate range and scatter reticle. There is no smoke ammunition cost for
+aiming, dragging, cancelling or pinching to zoom.
 
 ## Mortar and artillery
 
@@ -385,15 +593,29 @@ right are along the line from the tube to the target); the words are `VOICE` in 
 
 - **Select:** tap a unit or its card; long-press (or Shift) to add to the selection; Tab for the next unit;
   double-tap a card to go to it.
-- **Order:** tap the ground or an enemy for the order menu; or arm an order with its button or key and tap the
-  place. Right-click is Move, or Fire on an enemy. Keys: M move, N sneak, R rush, D defend, A ambush, F fire,
-  S smoke, H hold, G artillery, V B I formation.
+- Tap the ground or an enemy for **quick orders**. **All orders** shows the names of the commands available to the
+  selection, including fire discipline and formation. On a keyboard, press O to open the menu at the pointer
+  or the center of the view, Tab to preview an action, and Enter to give the order. Escape closes the menu.
+  Use **Aim on map** to drag out a facing or aim a shot or smoke throw. **Artillery** appears
+  in the top bar when a mission is available. Right-click is Move, or Fire on an enemy.
+  Keys for direct orders are M move, N sneak, R rush, D defend, A set ambush, F fire, S smoke, H stop,
+  G artillery, and V B I formation.
 - **View:** drag to pan, scroll or pinch to zoom; tap a flag's name at the top to go to it. The minimap (bottom
   right; the Map button or Z hides it) shows the flags in their owners' colours, your units, the enemy units your
   men see or saw lately, fire missions and the outline of the main view; press or drag on it to move the view.
-- **Clock:** Space pauses; 1, 2, 3 set the speed. C relief, L sight ruler.
+- **Clock:** Space pauses; 1, 2, 3 set the speed. C relief, L sight ruler, J fire lanes.
+- **Run until contact** advances at 4×. A new sighting or a friendly team coming under fire returns play to 1×.
+  Tap the report beside the minimap to jump to the sighting or see the affected team and its current destination.
+  Choose a speed or pause to cancel the run early.
+- **Power use:** The **30 FPS** button caps drawing during play while the simulation keeps its normal tick rate.
 - **Light:** dawn (a low sun and mist in the low ground), midday, afternoon, dusk or overcast, or leave it to the
   battle. Cloud shadows drift over the map. It changes how the battle looks, not how it is fought.
+
+## Debrief
+
+Choose a turning point and switch between **Your view** and **Red’s view** to compare the teams each side
+could see or had seen recently. An intercept appears beside its original plan and orders once it was heard
+in the match. **Retry this deployment** starts the same lineup, positions, and mines again.
 
 ## Run it
 
@@ -407,6 +629,17 @@ Open it in Chrome or Edge on a desktop. For an iPad (Safari 26 or later), WebGPU
 ```
 node serve.mjs --https     # prints https://<this machine's address>:8443; accept the self-signed certificate on the iPad
 ```
+
+Open `/?perf=1` on that server for the terrain comparison. **Run comparison** sweeps wide, tactical
+and close views with baseline and enhanced terrain at the same render resolution. **Send report**
+saves the frame timings, render size and available GPU timings on the local server in
+`.perf-reports/<receipt>.json`. **Copy report** is available for sharing the same metrics by hand.
+The **Terrain detail** button switches between the two versions at the current camera position.
+Use `/?scenario=mill-crossing&perf=1` for a sweep over the river, ford and both bridges.
+Use `/?scenario=market-ward&perf=1` for the whole ward, Tram Gate, Market Court and the depot siding.
+Open `/?perf=firefight` and tap **Run firefight** to compare the same 15 seconds at Mill Bridge
+with moving units, smoke and terrain impacts. Each pass starts with a short warmup and uses
+the same camera path and render resolution. **Send report** uploads the results as usual.
 
 The enemy commander's keys are read from `.env` by the server and never reach the browser: `CF_AIG_TOKEN` and
 `CLOUDFLARE_API_ACCOUNT` (Claude is called through the `pixel-ops` Cloudflare AI Gateway, which holds the Anthropic
@@ -440,8 +673,9 @@ node dev/shot.mjs "http://localhost:8080/?autoplay=1&speed=30&reveal=1" out.png 
 
 URL parameters: `autoplay=1` (both sides scripted), `role=attack|defend`, `tier=recruit|regular|veteran|elite`,
 `seed=N`, `speed=N`, `reveal=1`, `sky=dawn|midday|afternoon|dusk|overcast`, `deploy=0` (with `role`: skip the
-deployment phase), `force=4,2,1,2,1,1` (your rifle squads, commandos, snipers, rocket teams, mortars, tanks; needs
-`role` or `autoplay`), `names=0` (with `role`: the built-in names, no call to the model).
+deployment phase), `force=2,1,1,2,1,1,1` (rifle squads, commandos, snipers, rocket teams, mortars, tanks, machine-gun
+teams, engineers, flamethrower teams, APCs, Humvees. Trailing counts are optional. Machine-gun teams are for defenders). `force` requires `role` or `autoplay`. `names=0` uses the
+built-in names with `role`.
 
 The battle pictures on this page were taken with `dev/shot.mjs` from scripted matches
 (`?autoplay=1&role=attack&seed=N&sky=…`), with the view set through the `window.nextCombat` handle.
@@ -451,11 +685,16 @@ The battle pictures on this page were taken with `dev/shot.mjs` from scripted ma
 All cached under `tools/.cache/`; re-running makes no new requests.
 
 ```
-python3 tools/gen_textures.py       # terrain and roof materials (Gemini)
+python3 tools/gen_textures.py --model @cf/black-forest-labs/flux-2-klein-4b meadow dirt cobble roof_thatch stone_wall
+python3 tools/gen_textures.py --farm-wood   # Cloudflare wood grain for the farm props
+python3 tools/gen_textures.py --tank-materials   # Cloudflare steel and track wear
 python3 tools/render_sprites.py     # sprite atlas (procedural)
-python3 tools/repaint_sprites.py    # painted detail on tanks, trees, soldiers (Gemini)
+python3 tools/repaint_sprites.py    # painted detail on trees and soldiers (Gemini)
+python3 tools/repaint_sprites.py --klein   # constrained edits of the APC and Humvee hulls (Cloudflare)
 python3 tools/gen_title.py          # title art (Gemini)
-node tools/gen_sfx.mjs              # sound effects and the mortar team's radio lines (ElevenLabs)
+node tools/gen_sfx.mjs              # sound effects and friendly radio lines (ElevenLabs)
+node tools/gen_sfx.mjs --only engine_apc engine_humvee --force engine_apc engine_humvee   # dedicated diesel loops (ElevenLabs)
+node tools/gen_sfx.mjs --derive-engines   # fill missing vehicle loops from the existing ElevenLabs tank recording
 ```
 
 Credits and licences: `assets/CREDITS.md`, `assets/sfx/CREDITS.md`. The sound effects and the spoken radio lines were made on

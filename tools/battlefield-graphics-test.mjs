@@ -1,0 +1,251 @@
+import assert from 'node:assert/strict';
+import { readFileSync } from 'node:fs';
+import { Scene, spriteNames } from '../src/gpu/scene.js';
+import { Gfx } from '../src/gpu/gfx.js';
+import { IFLOATS, Renderer } from '../src/gpu/renderer.js';
+import { buildRoadIndex, ROAD_TILE, ROAD_SEGMENT_WORDS } from '../src/gpu/road-index.js';
+import { surfaceTones, groundCover } from '../src/gpu/ground-detail.js';
+import { TerrainPerf } from '../src/ui/terrain-perf.js';
+import { stampVehicleTracks, vehicleDamage, vehicleSurface } from '../src/gpu/vehicle-effects.js';
+import { DK, K } from '../src/kinds.js';
+import { damageBuilding, damageVehicle } from '../src/sim/combat.js';
+import { Game } from '../src/sim/game.js';
+import { MINES } from '../src/sim/mines.js';
+import { F } from '../src/world/terrain.js';
+import { TANK } from '../src/sim/data.js';
+
+const g = new Game({ seed: 2 }), map = g.map;
+const readJSON = p => JSON.parse(readFileSync(new URL(p, import.meta.url), 'utf8'));
+const spriteMan = readJSON('../assets/atlas/manifest.json');
+assert.ok(spriteNames().every(name => spriteMan.sprites[name]), 'all renderer sprites are packed');
+
+assert.equal(map.props.filter(p => p.kind === 'grave').length, 9);
+assert.equal(map.props.filter(p => p.kind === 'fruit').length, 3);
+assert.ok(map.props.every(p => !(g.T.flagsAt(p.x, p.y) & (F.BUILDING | F.PREPARED | F.WALL | F.HEDGE))));
+assert.ok(map.trees.some(t => t.orchard && t.crownY !== t.y));
+assert.equal(g.T.splat[g.T.idx(746, 426) * 4 + 2] > 110, true, 'orchard lane has worn ground');
+
+const road = (x, y) => ({ w: 4, pts: [[x, y], [x + 16, y]] });
+const manyRoads = Array.from({ length: 64 }, (_, i) => road((i % 8) * 64, Math.floor(i / 8) * 64));
+manyRoads.push({ w: 8, profile: 1, pts: [[511, 613], [544, 647], [580, 647]] });
+const roadIndex = buildRoadIndex(640, 700, manyRoads);
+const segmentsAt = (x, y) => {
+  const tile = Math.floor(y / ROAD_TILE) * roadIndex[0] + Math.floor(x / ROAD_TILE);
+  const range = roadIndex[3] + tile * 2;
+  return roadIndex.slice(roadIndex[range], roadIndex[range] + roadIndex[range + 1]);
+};
+assert.equal(roadIndex[2], 66, 'the index accepts more segments than the baseline uniform held');
+assert.ok(segmentsAt(512, 640).includes(64) && segmentsAt(545, 646).includes(65), 'a bend is indexed across tile boundaries');
+assert.ok(!segmentsAt(40, 41).includes(64));
+const indexedFloats = new Float32Array(roadIndex.buffer);
+assert.ok(indexedFloats[4 + 65 * ROAD_SEGMENT_WORDS + 5] > 47, 'road wear follows cumulative distance');
+const tones = surfaceTones(map);
+const toneAt = (x, y) => tones.data[Math.floor(y / 4) * tones.nx + Math.floor(x / 4)];
+assert.equal(toneAt(15, 15), 128);
+assert.notEqual(toneAt(320, 675), toneAt(450, 675), 'neighbouring fields have distinct tones');
+const cover = groundCover(map);
+assert.deepEqual(cover, groundCover(map), 'ground cover is reproducible across map loads');
+const coverPoints = [...cover.values()].flat();
+assert.equal(new Set(coverPoints.map(p => p.type)).size, 4);
+assert.ok(coverPoints.every(p => !(g.T.flagsAt(p.x, p.y) & (F.BUILDING | F.ROAD | F.WALL | F.HEDGE | F.PREPARED))));
+
+const styles = [[425, 450], [200, 340], [745, 429], [546, 460], [250, 463], [450, 685]].map(([x, y]) => vehicleSurface(map, x, y));
+assert.equal(new Set(styles.map(s => s.id)).size, styles.length, 'grass, field, dirt, cobbles, mud and stubble differ');
+assert.ok(styles[1].opacity > styles[3].opacity && styles[4].muddy);
+assert.ok(styles[1].dust[3] > styles[3].dust[3]);
+const marks = [], r = { spriteMan, addDecal: (...args) => marks.push(args) };
+const trail = { x: null }, vehicle = { x: 250, y: 470 };
+stampVehicleTracks(r, map, vehicle, trail);
+assert.equal(marks.length, 0, 'first sample only locates the tank');
+vehicle.y = 459;
+stampVehicleTracks(r, map, vehicle, trail);
+assert.ok(marks.length >= 4 && marks.every(m => m[0] === DK.TRACK && Math.floor(m[6]) === styles[4].id));
+const count = marks.length;
+vehicle.y = 420;
+stampVehicleTracks(r, map, vehicle, trail);
+assert.equal(marks.length, count, 'relocating a unit cannot leave a spurious trail');
+
+const tank = g.unit(0, 'T1'), tank2 = g.unit(1, 'T1');
+Object.assign(tank, { x: 253, px: 253, y: 447, py: 447, dir: 0, pdir: 0, hp: 205 });
+damageVehicle(g, tank, MINES.at, tank.x, tank.y - 2, null, false);
+assert.deepEqual(vehicleDamage(tank), { wear: 1 - tank.hp / 300, track: -1, smoking: true });
+damageVehicle(g, tank2, MINES.at, tank2.x, tank2.y + 2, null, false);
+assert.equal(tank2.trackSide, Math.cos(tank2.dir) < 0 ? -1 : 1);
+assert.equal(vehicleDamage(tank2).smoking, tank2.hp <= 120);
+
+const barn = g.buildings.find(b => b.name === 'Barn'), shed = g.buildings.find(b => b.name === 'Gate Shed');
+damageBuilding(g, barn, barn.hp0 / 2, null);
+damageBuilding(g, shed, shed.hp0, null);
+const scene = new Scene(r);
+scene.setMap(map);
+const gateRect = [218, 430, 281, 490];
+const gateView = { cam: { x: 250, y: 460, zoom: 24 }, px: 1 };
+const hasFarmProp = () => Array.from({ length: scene.alpha.n }, (_, i) => scene.alpha.data[i * IFLOATS + 5]).includes(K.SCENERY_PROP);
+scene.build(g, gateView, gateRect);
+assert.ok(scene.groundCount > 0 && scene.groundCount < 300, 'drawing close ground cover is bounded by the visible tiles');
+assert.ok(hasFarmProp());
+scene.build(g, { ...gateView, terrainDetail: false }, gateRect);
+assert.equal(scene.groundCount, 0, 'baseline disables enhanced scenery');
+assert.ok(!hasFarmProp());
+scene.build(g, { ...gateView, cam: { ...gateView.cam, zoom: 3 } }, gateRect);
+assert.equal(scene.groundCount, 0, 'subpixel ground cover is culled in the tactical view');
+scene.build(g, { cam: { x: 250, y: 440, zoom: 4 }, dt: 0.1, side: 0 }, [190, 370, 310, 480]);
+const instances = Array.from({ length: scene.alpha.n }, (_, i) => scene.alpha.data.subarray(i * IFLOATS, (i + 1) * IFLOATS));
+const tankSprite = instances.find(v => v[0] === tank.x && v[1] === tank.y && v[5] === K.ATLAS && v[6] < -0.6 && v[7] === -2.25);
+const tankAtlas = spriteMan.sprites.tank_blue_hull;
+assert.ok(tankSprite);
+assert.ok(Math.abs(tankSprite[2] / tankAtlas.half[0] * tankAtlas.len - TANK.hullLength) < 1e-4, 'close view uses the enlarged hull length');
+assert.ok(Math.abs(tankSprite[3] / tankAtlas.half[1] * tankAtlas.wid - TANK.hullWidth) < 1e-4, 'the tank sprite width matches gameplay cover');
+assert.ok(scene.fx.p.some(p => p.kind === K.SMOKE && p.c[3] >= 0.5), 'critical damage emits dark smoke');
+assert.ok(instances.some(v => v[0] === barn.x && v[1] === barn.y && v[5] === K.ROOF && v[6] === 0.5));
+assert.ok(instances.some(v => v[0] === shed.x && v[1] === shed.y && v[5] === K.ROOF && v[2] > shed.w / 2 + 2 && v[14] === 2));
+
+const church = g.buildings.find(b => b.name === 'Church');
+const fire = { kind: 'flame', x: church.x, y: church.y, bld: church.id, r: 6, start: 0.25, until: 16.25 };
+g.fires.push(fire);
+const rect = [475, 390, 600, 500], view = { cam: { x: 540, y: 450, zoom: 4 }, dt: 0.3, side: 0 };
+scene.fx.handle({ type: 'flame', x: 520, y: 445, tx: 535, ty: 445, building: true }, g);
+const spritesOf = kind => Array.from({ length: scene.add.n }, (_, i) => scene.add.data.subarray(i * IFLOATS, (i + 1) * IFLOATS)).filter(i => i[5] === kind);
+g.t = 0.3;
+scene.build(g, view, rect);
+const [jet] = spritesOf(K.FLAME_JET);
+assert.equal(jet[2], 7.5, 'the continuous jet spans the muzzle-to-impact distance');
+assert.equal(jet[12], 1, 'the stream reaches the target');
+g.t = 3;
+scene.build(g, { ...view, dt: 2.7 }, rect);
+assert.equal(spritesOf(K.FLAME_JET).length, 0, 'the stream drains away while the target keeps burning');
+assert.ok(spritesOf(K.FIRE).length >= 5, 'multiple flames burn across the ignited footprint');
+assert.ok(scene.fx.p.some(p => p.kind === K.SMOKE && p.c[0] < 0.09), 'an ignited site generates dark smoke');
+assert.ok(scene.lights(g, rect, 8).some(light => light.x === church.x && light.y === church.y && light.i > 0.9));
+g.t = fire.until + 1;
+scene.build(g, { ...view, dt: 0 }, rect);
+assert.ok(!scene.lights(g, rect, 8).some(light => light.x === church.x && light.y === church.y && light.i > 0));
+
+// Keep the Church caster when only its dusk shadow intersects the view.
+const gfx = new Gfx({ ...r, canvas: { width: 486, height: 900 }, syncTerrain() {}, setVis() {}, render() {} }, g);
+const camera = { x: 601.5, y: 455, zoom: 18 };
+const churchCasts = () => {
+  const { n, data } = gfx.scene.shadows;
+  for (let i = 0; i < n * IFLOATS; i += IFLOATS) if (data[i] === church.x && data[i + 1] === church.y) return true;
+  return false;
+};
+gfx.setSky('dusk');
+gfx.frame({ cam: camera });
+assert.ok(churchCasts());
+gfx.setSky('midday');
+gfx.frame({ cam: camera });
+assert.ok(!churchCasts());
+
+// Every pass takes 1 ms in this fake device, including each step in both mip chains.
+const clock = new BigUint64Array(8);
+let passTime = 0n, written = new Set();
+const stamp = index => { if (index !== undefined) { written.add(index); clock[index] = passTime; } };
+const enc = {
+  beginRenderPass({ timestampWrites }) {
+    stamp(timestampWrites?.beginningOfPassWriteIndex);
+    return {
+      setPipeline() {}, setBindGroup() {}, setVertexBuffer() {}, draw() {},
+      end() { passTime += 1_000_000n; stamp(timestampWrites?.endOfPassWriteIndex); },
+    };
+  },
+  resolveQuerySet(_, start, count) {
+    assert.deepEqual([...written].sort(), Array.from({ length: count }, (_, i) => start + i), 'every resolved query was written');
+    written = new Set();
+  },
+  copyBufferToBuffer() {}, finish() {},
+};
+globalThis.GPUMapMode = { READ: 1 };
+const renderer = Object.assign(Object.create(Renderer.prototype), {
+  device: { queue: { writeBuffer() {}, submit() {} }, createCommandEncoder: () => enc },
+  canvas: { width: 1200, height: 800 }, ctx: { getCurrentTexture: () => ({ createView() {} }) },
+  bindGroup: {}, ensureShadowTex() {}, map, uniformData: new Float32Array(176), tiles: new Float32Array(16),
+  pendingDecals: [{ x: 20, y: 30, hw: 1, hh: 1, k: 0 }], decalCap: 32, decalSun: [0, 0],
+  mapJustSet: true, terrMipsDirty: true, decalMipsDirty: true,
+  terrMips: { steps: [{}, {}] }, decalMips: { steps: [{}, {}] },
+  qset: {}, qread: { mapAsync: async () => {}, getMappedRange: () => clock.buffer, unmap() {} }, nextTimingAt: 0,
+});
+const env = { sun: [0, 0, 1], tint: [1, 1, 1], lights: [], ambient: 1 };
+renderer.render(camera, env, { n: 0 }, { n: 0 }, { n: 0 });
+await Promise.resolve();
+assert.deepEqual([renderer.gpuSample.decals, renderer.gpuSample.mips, renderer.gpuSample.shadow, renderer.gpuSample.main, renderer.gpuSample.total], [1, 4, 1, 1, 7]);
+renderer.nextTimingAt = 0;
+renderer.render(camera, env, { n: 0 }, { n: 0 }, { n: 0 });
+await Promise.resolve();
+assert.deepEqual([renderer.gpuSample.decals, renderer.gpuSample.mips, renderer.gpuSample.total], [0, 0, 2]);
+
+globalThis.GPUTextureUsage = { TEXTURE_BINDING: 1, COPY_DST: 2 };
+let uploads = 0;
+renderer.device.createTexture = ({ size: [width, height] }) => ({ width, height });
+renderer.device.queue.writeTexture = ({ texture }, data) => { texture.pixels = data.slice(); uploads++; };
+renderer.makeBindGroups = () => {};
+const mask = (rev, blendAt = null, blendUntil = null) => ({ rev, nx: 1, ny: 1, channels: 2, data: new Uint8Array([rev, 255]), blendAt, blendUntil });
+renderer.setVis(mask(1), 0);
+const old = renderer.visTex;
+const next = mask(2, 1, 1.125);
+renderer.setVis(next, 1);
+assert.equal(renderer.previousVisTex, old);
+assert.equal(old.pixels[0], 1);
+assert.equal(renderer.visTex.pixels[0], 2);
+renderer.setVis(next, 1.0625);
+assert.equal(renderer.visMix, .5);
+renderer.setVis(next, 1.125);
+assert.equal(renderer.visMix, 1);
+assert.equal(uploads, 2, 'interpolation does not re-upload either view');
+renderer.setVis(mask(3, 2, 2.125), 2);
+assert.equal(renderer.visTex, old, 'the next transition reuses the older texture');
+
+const controls = new Map();
+const panel = { querySelector(selector) {
+  const control = { hidden: true, addEventListener() {}, setAttribute() {} };
+  controls.set(selector, control);
+  return control;
+} };
+const testApp = {
+  game: g, screen: 'battle', gfx: { r: { roadCount: 15 }, skyName: 'midday', scene: { groundCount: 8 } },
+  cam: { x: 220, y: 467, zoom: 3 }, paused: false, terrainDetail: true, time: 7,
+  viewW: 1024, viewH: 768, dpr: 2, scale: 1, lowPower: false, gl: { width: 1024, height: 768 },
+  frameStats: { worldMs: 3, overlayMs: 1 }, minZoom: () => 768 / 1120, viewRevision: 0,
+};
+const perf = new TerrainPerf(testApp, panel);
+perf.begin();
+const start = perf.run.since;
+for (let i = 0; i < 6; i++) {
+  const phase = start + i * 3601;
+  assert.ok(perf.frame(phase + 900));
+  assert.equal(testApp.terrainDetail, i % 2 === 1);
+  perf.draw(phase + 900);
+  perf.draw(phase + 920);
+  perf.frame(phase + 3601);
+}
+const report = controls.get('#perf-output').value.split('\n');
+assert.equal(report.length, 8);
+assert.equal(JSON.parse(report[1]).gpu_timestamps, false);
+assert.equal(JSON.parse(report[2]).fps, 50);
+assert.equal(JSON.parse(report[7]).mode, 'enhanced');
+assert.deepEqual(testApp.cam, { x: 220, y: 467, zoom: 3 });
+assert.equal(testApp.paused, false);
+
+const fetchPerf = globalThis.fetch;
+const send = controls.get('#perf-send');
+try {
+  assert.equal(send.hidden, false);
+  globalThis.fetch = async () => new Response(null, { status: 503 });
+  await perf.sendReport();
+  assert.equal(send.disabled, false, 'a failed upload can be retried');
+  assert.equal(controls.get('#perf-copy').hidden, false, 'copy remains available after a failed upload');
+  globalThis.fetch = async (url, request) => {
+    assert.equal(url, '/perf-report');
+    assert.equal(request.method, 'POST');
+    const submission = JSON.parse(request.body);
+    assert.deepEqual(submission.meta, JSON.parse(report[1]));
+    assert.deepEqual(submission.results, report.slice(2).map(line => JSON.parse(line)));
+    return Response.json({ id: '2e58c5feffe37d77' });
+  };
+  await perf.sendReport();
+  assert.equal(send.disabled, true);
+  assert.match(controls.get('#perf-status').textContent, /2e58c5feffe37d77/);
+} finally {
+  globalThis.fetch = fetchPerf;
+}
+
+console.log('Battlefield graphics: scenery, terrain damage, flame rendering, per-pass GPU timing and terrain comparison passed.');

@@ -21,8 +21,8 @@ const sunOf = (s) => { const a = s.az * Math.PI / 180, e = s.el * Math.PI / 180;
 export class Gfx {
   // Device, pipelines, the game's map, materials and the sprite atlas (assets/atlas). Throws an Error with a
   // readable message if WebGPU is missing or the atlas cannot be loaded.
-  static async create(canvas, game) {
-    const r = await Renderer.create(canvas);
+  static async create(canvas, game, { timing = false } = {}) {
+    const r = await Renderer.create(canvas, { timing });
     r.setMap(game.map);
     const sprites = async () => { try { await r.loadSprites(ASSETS + 'atlas/'); } catch (e) { throw new Error('Could not load the sprite atlas (' + e.message + ').'); } };
     await Promise.all([
@@ -46,10 +46,10 @@ export class Gfx {
   get spriteNames() { return spriteNames(); }
 
   // a new match: fresh terrain upload, decals cleared, particles cleared, static lists rebuilt
-  setGame(game) {
+  setGame(game, effectsSeed = null) {
     this.game = game;
     this.r.setMap(game.map);
-    this.scene.setMap(game.map);
+    this.scene.setMap(game.map, effectsSeed);
     this.amp = 0; this.shake.x = this.shake.y = 0;
   }
   // canvas backing-store size in device pixels
@@ -69,7 +69,7 @@ export class Gfx {
     const cam = view.cam, W = r.canvas.width, H = r.canvas.height;
     // the shake decays in real time, so it also settles while the game is paused
     const now = performance.now(), real = Math.min(0.1, (now - this.lastT) / 1000); this.lastT = now;
-    if (this.amp > 0.3) {
+    if (this.amp > 0.3 && !view.fixedCamera) {
       this.shake.x = (Math.random() - 0.5) * 2 * this.amp / cam.zoom; this.shake.y = (Math.random() - 0.5) * 2 * this.amp / cam.zoom;
       this.amp *= Math.exp(-real * 7);
     } else { this.amp = 0; this.shake.x = this.shake.y = 0; }
@@ -77,10 +77,10 @@ export class Gfx {
     const cx = cam.x + this.shake.x, cy = cam.y + this.shake.y, vw = W / cam.zoom, vh = H / cam.zoom;
     const rect = [cx - vw / 2, cy - vh / 2, cx + vw / 2, cy + vh / 2];
     r.syncTerrain(g.T);
-    r.setVis(view.vis || null);
-    this.scene.build(g, view, rect);
     const sky = this.sky;
-    const env = { time: view.time || 0, tint: sky.tint, ambient: sky.ambient, sun: sky.sun, shadow: sky.shadow, sky, contours: view.contours ? 1 : 0, lights: this.scene.lights(g, rect, MAX_LIGHTS) };
+    r.setVis(view.vis || null, view.time);
+    this.scene.build(g, view, rect, sky.sun);
+    const env = { time: view.time || 0, tint: sky.tint, ambient: sky.ambient, sun: sky.sun, shadow: sky.shadow, sky, contours: view.contours ? 1 : 0, terrainDetail: view.terrainDetail, lights: this.scene.lights(g, rect, MAX_LIGHTS) };
     r.render({ x: cx, y: cy, zoom: cam.zoom }, env, this.scene.alpha, this.scene.add, this.scene.shadows);
   }
 }

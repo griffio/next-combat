@@ -17,7 +17,7 @@ window.addEventListener('unhandledrejection', (e) => fail(e.reason));
 
 let g = new Game({ seed: num('seed', 1), blueRole: P.get('role') || 'attack' });
 let cmd = [new ScriptedCommander(g, 0), new ScriptedCommander(g, 1)];
-const gfx = await Gfx.create(canvas, g);
+const gfx = await Gfx.create(canvas, g, { timing: true });
 window.gfx = gfx; window.game = g;
 
 const cam = { x: num('x', 500), y: num('y', 500), zoom: num('zoom', 1) };
@@ -41,7 +41,7 @@ function viewshed() {
   vis = { data, nx, ny, rev: (vis ? vis.rev : 0) + 1 };
 }
 
-const view = () => ({ cam, k: 1, side: 0, selected, dt: 0, time: performance.now() / 1000, reveal, contours, vis: showVis && selUnit ? vis : null });
+const view = () => ({ cam, px: dpr, k: 1, side: 0, selected, dt: 0, time: performance.now() / 1000, reveal, contours, terrainDetail: P.get('terrain') !== '0', vis: showVis && selUnit ? vis : null });
 const step = (events) => {
   cmd[0].tick(RULES.dt); cmd[1].tick(RULES.dt); g.step();
   if (events) for (const e of g.events) gfx.event(e);

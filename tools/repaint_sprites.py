@@ -38,7 +38,7 @@ import argparse, hashlib, json, os, sys, time
 import numpy as np
 from PIL import Image, ImageDraw
 import render_sprites
-from gen_textures import FLASH, PRO, REQUEST_LOG, gemini_image, is_cached
+from gen_textures import FLASH, PRO, KLEIN, REQUEST_LOG, gemini_image, is_cached, klein_image
 
 ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 SPRITES = os.path.join(ROOT, 'assets', 'atlas')
@@ -94,6 +94,13 @@ COMMANDO = {'blue': 'dark navy-blue special-forces fatigues, a dark blue cloth b
 
 def prompt_for(name):
     p = name.split('_')
+    if p[0] in ('apc', 'humvee'):
+        paint, _ = TANK[p[1]]
+        what, details = {
+            'apc': ('the hull of a six-wheel armoured personnel carrier', 'the troop hatches, closed rear ramp, dark tyre treads, engine vents and little glass vision blocks'),
+            'humvee': ('the hull of an armoured Humvee with an empty circular roof mount', 'the split windscreen, hood grilles, rubber tyres, hinges and the spare tyre on the rear shelf'),
+        }[p[0]]
+        return VEHICLE.format(key='green', what=what, detail=f'{paint}. Refine {details}. Add worn fasteners, subtle mud, paint chips and dust around the existing features. ')
     if name.startswith('tank_'):
         paint, turret = TANK[p[1]]
         if p[2] == 'hull':
@@ -397,7 +404,8 @@ def pristine(names):
     sp = []
     if 'tank' in groups: sp += render_sprites.tanks()
     if 'tree' in groups: sp += render_sprites.trees()
-    if 'soldier' in groups: sp += render_sprites.soldiers()
+    if any(n.startswith(('apc_', 'humvee_')) for n in names): sp += render_sprites.light_vehicles()
+    if any(n.startswith(('sol_', 'legs_')) for n in names): sp += render_sprites.soldiers()
     return {s.name: s for s in sp}
 
 
@@ -406,6 +414,7 @@ def main():
     ap = argparse.ArgumentParser(description=__doc__.split('\n\n')[0])
     ap.add_argument('--only', nargs='+', help='sprite names (default: PLAN, in order)')
     ap.add_argument('--soldiers', action='store_true', help='also repaint the other soldier bodies and the casualties (once the pilot has been judged)')
+    ap.add_argument('--klein', action='store_true', help='edit the APC and Humvee hulls with Flux.2 Klein on Cloudflare Workers AI')
     ap.add_argument('--force', action='store_true', help='repaint even if the sprite has been decided')
     ap.add_argument('--attempts', type=int, default=3, help='takes per sprite before keeping the best')
     ap.add_argument('--first-take', type=int, default=0, help='start from this take number (to ask again when a take passed the outline check but was rejected on inspection)')
@@ -435,7 +444,8 @@ def main():
     if args.selftest:
         src = pristine(probe); selftest([src[n] for n in probe]); return
     man = load_manifest()
-    names = args.only or (PLAN + [n for n in SOLDIERS if n not in PLAN] if args.soldiers else PLAN)
+    light_hulls = [f'{kind}_{side}_hull' for kind in ('apc', 'humvee') for side in ('blue', 'red')]
+    names = args.only or (light_hulls if args.klein else PLAN + [n for n in SOLDIERS if n not in PLAN] if args.soldiers else PLAN)
     for nme in names:
         if nme not in man['sprites']: sys.exit(f'unknown sprite: {nme}')
     todo = [n for n in names if args.force or n not in meta]
@@ -459,14 +469,18 @@ def main():
         inmask = key_mask(np.asarray(canvas), key)
         prompt = prompt_for(name)
         best = None
-        for model, variant in [(FLASH, args.first_take + i) for i in range(args.attempts)] + ([] if args.no_pro else [(PRO, args.first_take)]):
+        models = [(KLEIN if args.klein else FLASH, args.first_take + i) for i in range(args.attempts)]
+        if not args.klein and not args.no_pro: models.append((PRO, args.first_take))
+        for model, variant in models:
             opts = dict(image=canvas, aspect=aspect, size='1K', variant=variant)
-            if not is_cached(prompt, model, **opts) and repaint_requests() >= args.budget: out_of_budget = True; break
+            if model != KLEIN and not is_cached(prompt, model, **opts) and repaint_requests() >= args.budget: out_of_budget = True; break
             t0 = time.time()
-            try: take, cached = gemini_image(prompt, model, tag='repaint:' + name, **opts)
+            try:
+                if model == KLEIN: take, cached = klein_image(prompt, seed=7 + variant, image=canvas, size=canvas.size)
+                else: take, cached = gemini_image(prompt, model, tag='repaint:' + name, **opts)
             except RuntimeError as e:
                 print(f'{name}: {model} take {variant} failed: {e}'); continue
-            take.save(os.path.join(CACHE, f'{name}.{model}.{variant}.jpg'), quality=92)
+            take.save(os.path.join(CACHE, f'{name}.{model.rsplit("/", 1)[-1]}.{variant}.jpg'), quality=92)
             raw_size = take.size
             score = outline_match(canvas.size, take, inmask, key)
             note = ''
@@ -479,6 +493,7 @@ def main():
             if best is None or score > best[0]: best = (score, model, variant, take)
             if score >= args.min_match: break
         if best is None and out_of_budget: break
+        if best is None and args.klein: failed.append(name); continue
         if best is None or best[0] < args.min_match:
             why = f'best outline match {best[0]:.3f} is under {args.min_match:.2f}' if best else 'no take from the model'
             print(f'{name}: no usable take ({why}); keeping the modelled paint')
@@ -497,6 +512,7 @@ def main():
         if out_of_budget: break
 
     if args.dry: return
+    if args.klein and not done and failed: return 1
     if out_of_budget: print(f'request budget of {args.budget} used: stopped')
     print(f'repainted {len(done)}: {" ".join(done)}; before/after sheets in tools/.cache/repaint/compare_<name>.jpg')
     print(f'repaint requests so far: {repaint_requests()} of {args.budget}')

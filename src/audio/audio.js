@@ -1,11 +1,12 @@
-// WebAudio engine: positional SFX relative to the camera, an engine loop for each live tank, an ambience bed (wind
-// and birds, and a distant battle that swells with the firing), interface sounds, the radio net (the player's mortar
-// team speaks its reports: VOICE), synthesised stand-ins.
+// WebAudio engine: positional SFX relative to the camera, engine loops for live vehicles, an ambience bed (wind
+// and birds, and a distant battle that swells with the firing), interface sounds, friendly radio calls, and
+// synthesised stand-ins.
 // Weapons and explosions get several takes, an outdoor reverb send that grows with distance, speed-of-sound
 // delay, a sub-bass thump, falling debris and, when close, a brief "shell-shock" muffle (see PROFILE).
 // The page uses one facade, Sound: create() -> unlock() inside a gesture -> event() per sim event, frame() per frame.
 // The clips and their takes are named by assets/sfx/manifest.json (written by tools/gen_sfx.mjs), each mastered to a
 // fixed level for its category (guns -14 dBFS peak-RMS, explosions -8, impacts -22, UI -20, loops -24 mean).
+import { VEHICLES } from '../sim/data.js';
 
 // gain: level in the mix; rev: reverb send; thump: sub-bass layer; debris: falling debris after the blast;
 // shock: muffle + camera shake when close; poly: voices of it at once; cat: the level a stand-in is synthesised at.
@@ -15,9 +16,12 @@ const PROFILE = {
   rifle_burst: { cat: 'gun', gain: 0.8, rev: 0.2, poly: 6 },
   sniper_shot: { cat: 'gun', gain: 1.1, rev: 0.34, thump: 0.1, poly: 3 },
   mg_burst: { cat: 'gun', gain: 0.9, rev: 0.24, thump: 0.08, poly: 4 },
+  hmg_burst: { cat: 'gun', gain: 1.05, rev: 0.24, thump: 0.16, poly: 4 },
   rocket_launch: { cat: 'gun', gain: 1, rev: 0.26, thump: 0.15, poly: 3 },
   tank_cannon: { cat: 'gun', gain: 1.7, rev: 0.4, thump: 0.6, shock: 0.3, poly: 3 },
   mortar_fire: { cat: 'gun', gain: 1.1, rev: 0.3, thump: 0.3, poly: 3 },
+  mk19_fire: { cat: 'gun', gain: 0.75, rev: 0.2, thump: 0.12, poly: 5 },
+  flame_burst: { cat: 'gun', gain: 0.75, rev: 0.14, poly: 2 },
   explosion_small: { cat: 'explosion', gain: 0.8, rev: 0.36, thump: 0.5, debris: 0.25, shock: 0.4 },
   explosion_medium: { cat: 'explosion', gain: 1, rev: 0.44, thump: 0.75, debris: 0.45, shock: 0.65 },
   explosion_large: { cat: 'explosion', gain: 1.25, rev: 0.52, thump: 1, debris: 0.75, shock: 1 },
@@ -28,18 +32,20 @@ const PROFILE = {
   metal_clang: { cat: 'impact', gain: 2.4, rev: 0.25, thump: 0.2 },
   crunch: { cat: 'impact', gain: 1.6, poly: 3 },
   debris: { cat: 'impact', gain: 1.5 },
-  engine_tank: { cat: 'loop', gain: 1.1 }, ambience: { cat: 'loop', gain: 1 }, battle: { cat: 'loop', gain: 2.2 }, fire: { cat: 'loop', gain: 0.7 },
+  engine_tank: { cat: 'loop', gain: 1.1 }, engine_apc: { cat: 'loop', gain: 0.9 }, engine_humvee: { cat: 'loop', gain: 0.85 },
+  ambience: { cat: 'loop', gain: 1 }, battle: { cat: 'loop', gain: 2.2 }, fire: { cat: 'loop', gain: 0.7 },
   ui_select: { cat: 'ui', gain: 0.45 }, ui_order: { cat: 'ui', gain: 0.45 }, ui_deny: { cat: 'ui', gain: 0.6 }, ui_radio: { cat: 'ui', gain: 0.6 },
   ui_flag_won: { cat: 'ui', gain: 1.2 }, ui_flag_lost: { cat: 'ui', gain: 1.2 }, ui_win: { cat: 'ui', gain: 1.4 }, ui_lose: { cat: 'ui', gain: 1.4 },
   voice: { cat: 'voice', gain: 1 },      // every spoken line (v_*): over the interface bus, not positioned
 };
 // ui(name) -> clip; 'arty' is the radio squelch and the order beep together
 const UI = { select: 'ui_select', order: 'ui_order', deny: 'ui_deny', radio: 'ui_radio', flag_won: 'ui_flag_won', flag_lost: 'ui_flag_lost', win: 'ui_win', lose: 'ui_lose' };
-// The lines spoken over the player's net: the mortar team's reports (mortar.js reports each as a 'mortar' event whose
-// `what` is the key less its v_) and the sighting of the enemy tank (game.js's 'spotted'). The text is what the clip
-// says (tools/gen_sfx.mjs makes the clips from it) and what the browser's own speech says while the clip is missing.
+// Spoken lines for the player's radio net, shared by the clip generator and browser speech fallback.
 export const VOICE = {
   v_tank_spotted: 'Enemy tank spotted!',
+  v_under_fire: 'We are taking fire!',
+  v_wounded: 'We have a wounded man!',
+  v_man_down: 'Man down!',
   v_mission_obs: 'Fire mission. We have eyes on the target. Ranging, over.',
   v_mission_blind: 'Fire mission. Nobody has eyes on the target. Firing blind, over.',
   v_mission_reg: 'Fire mission, registered target. Fire for effect, over.',
@@ -203,9 +209,14 @@ export class Sound {
       case 'rifle_burst': b = burst(3, 0.09, 38, 0.55); break;
       case 'sniper_shot': b = shot(1.6, 4.5, 0.4); break;
       case 'mg_burst': b = burst(8, 0.095, 30, 0.42); break;
+      case 'hmg_burst': b = burst(11, 0.095, 27, 0.38); break;
       case 'rocket_launch': b = mk(1.4, (t) => { lp += (noise() - lp) * 0.3; return lp * (Math.exp(-t * 28) * 2.2 + Math.exp(-t * 2.4) * Math.min(1, t * 12) * 0.7); }); break;
       case 'tank_cannon': b = boom(1.8, 3.4); break;
       case 'mortar_fire': b = mk(0.7, (t) => { lp += (noise() - lp) * 0.12; return (Math.sin(TAU * (95 - 40 * t) * t) * 1.4 + lp * 1.2) * Math.exp(-t * 9); }); break;      // a hollow thump
+      case 'flame_burst': b = mk(1.1, (t) => {
+        lp += (noise() - lp) * 0.2;
+        return lp * Math.min(t * 16, 1) * Math.min((1.1 - t) * 5, 1) * (0.85 + 0.15 * Math.sin(TAU * 17 * t));
+      }); break;
       case 'explosion_small': b = boom(1.4, 4.2); break;
       case 'explosion_medium': b = boom(2.2, 2.6); break;
       case 'explosion_large': b = boom(3.2, 1.6); break;
@@ -215,6 +226,7 @@ export class Sound {
       case 'debris': b = grit(1.6, 90, 0.35, 2); break;
       case 'crunch': b = grit(0.9, 140, 0.6, 3); break;
       case 'bullet_crack': b = shot(0.12, 60, 0.9); break;
+      case 'mk19_fire': b = shot(0.28, 85, 0.62); break;
       case 'ricochet': b = mk(0.6, (t) => Math.sin(TAU * (3200 * t - 2200 * t * t)) * Math.exp(-t * 7)); break;
       case 'metal_clang': b = mk(1.2, (t) => (Math.sin(TAU * 310 * t) + 0.7 * Math.sin(TAU * 523 * t) + 0.5 * Math.sin(TAU * 847 * t) + 0.35 * Math.sin(TAU * 1370 * t)) * Math.exp(-t * 5) + noise() * Math.exp(-t * 60)); break;
       case 'engine_tank': b = mk(2, (t) => Math.sin(TAU * 48 * t) * (0.7 + 0.3 * Math.sin(TAU * 7 * t)) + 0.5 * Math.sin(TAU * 96 * t) + noise() * 0.12); break;
@@ -244,7 +256,7 @@ export class Sound {
   spatial(x, y) {
     if (x === undefined) return { g: 1, pan: 0, d: 0, D: 0 };
     const L = this.listener, dx = x - L.x, d = Math.hypot(dx, y - L.y), D = Math.hypot(d, L.h);
-    return { g: 1 / (1 + Math.pow(D / REF, 1.2)), pan: clamp(dx * L.zoom / (L.viewW * 0.5), -1, 1) * 0.8, d, D };
+    return { g: 1 / (1 + Math.pow(D / REF, 1.2)), pan: clamp((L.viewSign || 1) * dx * L.zoom / (L.viewW * 0.5), -1, 1) * 0.8, d, D };
   }
   // a decoded take of the sound, never the one that played last; a synthesised stand-in while it has none
   take(id) {
@@ -342,7 +354,7 @@ export class Sound {
   // a squelch on the net: one of the player's teams in trouble (not more than one every 2.5 s)
   radio(rate) {
     const now = this.ctx.currentTime;
-    if (now - (this.last.radio ?? -99) < 2.5) return;
+    if (now < this.netUntil || now - (this.last.radio ?? -99) < 2.5) return;
     this.last.radio = now; this.blip('ui_radio', 1, rate);
   }
   // the off-map battery answering a call: a few dull thumps from far off, a couple of seconds after it
@@ -372,7 +384,7 @@ export class Sound {
     const now = this.ctx.currentTime;
     if (miss > 35 || now - (this.last.crack ?? -99) < 0.12) return;
     this.last.crack = now;
-    const n = id === 'mg_burst' ? 3 : id === 'sniper_shot' ? 1 : 1 + (Math.random() < 0.5 ? 1 : 0);
+    const n = id === 'hmg_burst' || id === 'mg_burst' ? 3 : id === 'sniper_shot' ? 1 : 1 + (Math.random() < 0.5 ? 1 : 0);
     for (let k = 0; k < n; k++) {
       const strike = t >= 0.98 && !e.hit && Math.random() < 0.3;
       this.play(strike ? 'ricochet' : 'bullet_crack', px + rnd(-3, 3), py + rnd(-3, 3), { vol: (0.6 + 0.6 * (1 - miss / 35)) * (id === 'sniper_shot' ? 1.3 : 1), rate: rnd(0.88, 1.15), delay: len * t / 850 / this.speed + k * rnd(0.07, 0.11) });
@@ -380,14 +392,13 @@ export class Sound {
   }
 
   // ------------------------------------------------ the sim's events
-  // One sim event -> its sound(s), positioned at e.x, e.y. casualty makes no sound; the voices in the game are the
-  // player's net: the mortar team's reports (mortar) and the enemy tank sighted (spotted).
+  // World events are positioned at e.x, e.y. Friendly radio calls use the interface bus.
   event(e, game) {
     if (!e || !this.ctx) return;
     const now = this.ctx.currentTime;
     switch (e.type) {
       case 'shot': {
-        const id = e.w === 'sniper rifle' ? 'sniper_shot' : e.w === 'coaxial MG' || e.w === 'machine gun' ? 'mg_burst' : 'rifle_burst', n = e.n || 1;
+        const id = e.w === 'heavy machine gun' ? 'hmg_burst' : e.w === 'sniper rifle' ? 'sniper_shot' : e.w === 'coaxial MG' || e.w === 'machine gun' ? 'mg_burst' : 'rifle_burst', n = e.n || 1;
         // the two sides' weapons sit a little apart in pitch, and no two bursts are quite alike
         const rate = (e.side === this.player ? 1.03 : 0.95) * rnd(0.96, 1.04);
         this.play(id, e.x, e.y, { rate });
@@ -398,7 +409,8 @@ export class Sound {
         break;
       }
       case 'launch':
-        this.play(e.w === 'tank gun' ? 'tank_cannon' : e.w === 'mortar' ? 'mortar_fire' : 'rocket_launch', e.x, e.y, { rate: rnd(0.95, 1.05) });
+        this.play(e.w === 'tank gun' ? 'tank_cannon' : e.w === 'mortar' ? 'mortar_fire' : e.w === 'MK19 grenade launcher' ? 'mk19_fire' : 'rocket_launch',
+          e.x, e.y, { rate: rnd(0.95, 1.05) });
         this.warm(0.06, e.x, e.y);
         break;
       case 'explosion':
@@ -410,6 +422,8 @@ export class Sound {
         // the whistle ends as the shell bursts, 1.4 s of game time from now
         this.play('shell_incoming', e.x, e.y, { fit: 1.4 / this.speed, rate: rnd(0.95, 1.05), bend: 0.3 });
         break;
+      case 'flame': this.play('flame_burst', e.x, e.y, { rate: rnd(0.96, 1.04) }); break;
+      case 'breach': this.play('explosion_small', e.x, e.y, { vol: 0.52, rate: 1.25 }); break;
       case 'collapse':
         this.play('collapse', e.x, e.y, { vol: clamp(0.7 + (e.w || 10) * (e.h || 10) / 400, 0.8, 1.3), rate: rnd(0.9, 1.05) });
         this.play('debris', e.x, e.y, { vol: 0.8, rate: rnd(0.7, 0.9), delay: rnd(0.8, 1.4) });
@@ -435,23 +449,30 @@ export class Sound {
       case 'artycall': if (e.side === this.player) this.battery(); break;
       case 'state': if (e.side === this.player && (e.state === 'pinned' || e.state === 'broken')) this.radio(e.state === 'broken' ? 0.85 : 1); break;
       case 'wiped': if (e.side === this.player) this.radio(0.75); break;
+      case 'underfire': if (e.side === this.player) this.battleVoice('v_under_fire', 26); break;
+      case 'casualty': if (e.side === this.player) this.battleVoice(e.dead ? 'v_man_down' : 'v_wounded', 22); break;
       case 'spotted': if (e.side === this.player && e.kind === 'tank') this.voice('v_tank_spotted', 45); break;      // (not again within 45 s: a tank in and out of sight)
       case 'mortar': if (e.side === this.player) this.voice('v_' + e.what); break;
-      case 'end': this.ui(e.winner === this.player ? 'win' : 'lose'); break;
+      case 'end': if (e.winner !== null) this.ui(e.winner === this.player ? 'win' : 'lose'); break;
     }
   }
 
   // ------------------------------------------------ the radio net
-  // A line from the player's mortar team: the key goes down (a squelch), the line, the key comes up. Lines wait their
+  // The key goes down (a squelch), the line plays, and the key comes up. Radio lines wait their
   // turn on the net, and one that would wait more than a few seconds is dropped, stale; gap: seconds within which the
   // same line is not said again. While a line has no clip the browser's own speech says its words: a stand-in, as the
   // synthesised clips are. Not positioned, not paused.
-  voice(id, gap = 0) {
+  battleVoice(id, gap) {
+    const now = this.ctx.currentTime;
+    if (now - (this.last.battleVoice ?? -Infinity) >= 9 && this.voice(id, gap, 0.35)) this.last.battleVoice = now;
+  }
+
+  voice(id, gap = 0, maxWait = 4) {
     const c = this.ctx, text = VOICE[id];
     if (!c || this._muted || !text || c.state !== 'running') return;
     const now = c.currentTime, s = this.snd[id], b = s && s.bufs.length ? this.take(id) : null;
     const at = Math.max(now + 0.08, this.netUntil);
-    if (at - now > 4 || (gap && now - (this.last[id] ?? -99) < gap)) return;
+    if (at - now > maxWait || (gap && now - (this.last[id] ?? -99) < gap)) return;
     this.last[id] = now;
     const len = b ? b.duration : 0.25 + text.length * 0.065;
     this.blip('ui_radio', 0.7, 1.25, at - now);                                 // key down
@@ -461,6 +482,7 @@ export class Sound {
     }
     this.blip('ui_radio', 0.5, 1.4, at - now + 0.2 + len + 0.08);              // key up
     this.netUntil = at + 0.2 + len + 0.6;
+    return true;
   }
 
   // ------------------------------------------------ loops
@@ -496,10 +518,10 @@ export class Sound {
   }
   // Each frame. cam: {x, y, zoom} = the listener (zoom in device px per metre: 0.7 far .. 32 close); game: the sim,
   // or null on a menu; paused ducks the world; speed: game seconds per second (sound travels in game time).
-  frame({ cam, game, paused = false, speed = 1, viewW, viewH } = {}) {
+  frame({ cam, game, viewSign = 1, paused = false, speed = 1, viewW, viewH } = {}) {
     if (cam) {
       const L = this.listener, vw = viewW || (typeof innerWidth === 'number' ? innerWidth * (globalThis.devicePixelRatio || 1) : 1600), vh = viewH || vw * 0.6;
-      L.x = cam.x; L.y = cam.y; L.zoom = cam.zoom || 1; L.viewW = vw;
+      L.viewSign = viewSign; L.x = cam.x; L.y = cam.y; L.zoom = cam.zoom || 1; L.viewW = vw;
       L.h = clamp(0.22 * Math.min(vw, vh) / L.zoom, 10, 180); L.far = (L.h - 10) / 170;
     }
     this.speed = clamp(+speed || 1, 0.25, 8);
@@ -514,20 +536,32 @@ export class Sound {
     const far = this.listener.far, heat = Math.min(1, this.heat), over = !!(game && game.over);
     this.loop('amb', 'ambience', (1 - 0.55 * heat) * (0.85 + 0.3 * far), { bus: this.ambBus });
     this.loop('battle', 'battle', over || !game ? 0 : heat * (0.7 + 0.5 * far), { bus: this.ambBus });
-    // an engine for each live tank, following its speed: idling it mutters, low and dull; at speed the revs and
-    // the track clatter come up. An enemy tank that nobody sees is not heard either.
+    // The engine pitch follows speed. Enemy engines are heard only after the vehicle is spotted.
     const want = {};
     for (const u of (game && game.units) || []) {
-      if (u.kind !== 'tank' || !u.alive) continue;
+      const spec = VEHICLES[u.kind];
+      if (!spec || !u.alive) continue;
       if (u.side !== this.player && typeof u.visT === 'number' && typeof game.t === 'number' && !(u.visT > game.t)) continue;
-      const sp = this.spatial(u.x, u.y), k = clamp(Math.abs(u.speed || 0) / 7, 0, 1), key = 'eng' + (u.uid ?? u.side + '-' + u.id);
+      const sp = this.spatial(u.x, u.y), k = clamp(Math.abs(u.speed || 0) / spec.road, 0, 1);
+      const clip = 'engine_' + u.kind, recorded = u.kind === 'tank' || this.snd[clip]?.bufs.length;
+      const id = recorded ? clip : 'engine_tank';
+      const key = 'eng' + (u.uid ?? u.side + '-' + u.id) + ':' + clip + ':' + id;
+      // If a dedicated recording is unavailable, isolate the diesel rumble in the existing ElevenLabs loop.
+      const pitch = recorded ? 1 : u.kind === 'humvee' ? 1.26 : 0.91;
+      const filter = recorded ? 900 + 15000 * k : 370 + (u.kind === 'apc' ? 1200 : 710) * k;
       want[key] = 1;
-      this.loop(key, 'engine_tank', sp.g * (0.35 + 0.65 * k), { rate: 0.78 + 0.5 * k, pan: sp.pan, cut: Math.min(cutoff(sp.D), 900 + 15000 * k) });
+      this.loop(key, id, sp.g * (0.35 + 0.65 * k) * (u.kind === 'tank' ? 1 : 0.78),
+        { rate: pitch * (0.78 + 0.5 * k), pan: sp.pan, cut: Math.min(cutoff(sp.D), filter) });
     }
     for (const key in this.loops) if (key.startsWith('eng') && !want[key]) this.drop(key);
     // the nearest burning wreck crackles (synthesised)
     let fire = null;
-    for (const f of (game && game.fires) || []) { const sp = this.spatial(f.x, f.y); if (!fire || sp.g > fire.g) fire = sp; }
+    for (const f of (game && game.fires) || []) {
+      if (f.kind === 'flame' && game.t < f.start) continue;
+      const sp = this.spatial(f.x, f.y);
+      if (f.kind === 'flame') sp.g *= clamp((f.until - game.t) / 4, 0, 1);
+      if (!fire || sp.g > fire.g) fire = sp;
+    }
     this.loop('fire', 'fire', fire ? fire.g : 0, { pan: fire ? fire.pan : 0, cut: fire ? cutoff(fire.D) : 20000 });
   }
 }

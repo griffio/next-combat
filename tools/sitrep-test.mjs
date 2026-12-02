@@ -355,8 +355,8 @@ const ok = (cond, what) => { if (!cond) { failed++; console.log('FAIL', what); }
   // the rules of the builder
   ok(['attack', 'defend'].every(r => checkForce(DEFAULT_FORCE[r], r) === null && PRESETS[r].every(f => checkForce(f, r) === null && forceCost(f) > BUDGET[r] * 0.85)), 'the standard and computer forces are legal and spend most of their points');
   ok(/over/.test(checkForce({ rifle: 8, commando: 4 }, 'defend')) && /no more than/.test(checkForce({ rifle: 1, tank: 2 }, 'attack')) && /rifle squad or commandos/.test(checkForce({ sniper: 2, tank: 1 }, 'attack'))
-    && checkForce({ rifle: 1.5 }, 'attack') !== null && checkForce({ rifle: -1, commando: 1 }, 'attack') !== null && /units/.test(checkForce({ rifle: 8, sniper: 3, rocket: 2 }, 'attack') || '') && checkForce({ commando: 1 }, 'defend') === null,
-    'over budget, over a limit, no infantry, fractions, negatives and more than twelve units are refused; one unit is a force');
+    && checkForce({ rifle: 1.5 }, 'attack') !== null && checkForce({ rifle: -1, commando: 1 }, 'attack') !== null && /units/.test(checkForce({ rifle: 8, sniper: 3, rocket: 4, mortar: 1 }, 'attack') || '') && checkForce({ commando: 1 }, 'defend') === null,
+    'over budget, over the unit cap, no infantry, fractions and negatives are refused; one unit is a force');
   ok(JSON.stringify(forceUnits({ rifle: 2, commando: 1, tank: 1 })) === '[["R1","rifle"],["R2","rifle"],["C1","commando"],["T1","tank"]]', 'ids are the kind\'s letter and a number');
   // a full force of every kind, in both roles: everyone on the map, nobody on top of anybody
   const big = { rifle: 8, commando: 4 }, odd = { rifle: 1, commando: 1, sniper: 3, rocket: 4, mortar: 2, tank: 1 };
@@ -418,8 +418,8 @@ const ok = (cond, what) => { if (!cond) { failed++; console.log('FAIL', what); }
   ok(!one && g6.over && g6.over.winner === 1, 'a force of three fights on with one unit gone and is broken with two gone');
   // what the commander is told
   const g7 = new Game({ seed: 12, blueRole: 'attack' }), sr = buildSitrep(g7, 1, {}), sb = buildSitrep(g7, 0, {}), br = briefing('defend');
-  ok(sr.units.length === 8 && sb.units.length === 11 && sb.units.filter(u => u.kind === 'commando').length === 2 && sb.units.find(u => u.id === 'C1').frags === UNITS.commando.frags && sb.units.find(u => u.id === 'R1').of === 7, 'the report lists the force that was picked, commandos with their grenades');
-  ok(/Commandos \(C1, C2/.test(br) && br.includes(`${BUDGET.attack} points`) && br.includes(`${BUDGET.defend}`) && br.includes(`up to ${MAX_UNITS} units`) && /not told what the enemy picked/.test(br) && !/The enemy (attack|defend)s with:/.test(br) && /half as often/.test(br), 'the briefing describes the kinds of unit and the budgets, not the enemy\'s force');
+  ok(sr.units.length === forceUnits(DEFAULT_FORCE.defend).length && sb.units.length === forceUnits(DEFAULT_FORCE.attack).length && sr.units.some(u => u.kind === 'mg') && sb.units.filter(u => u.kind === 'commando').length === 2 && sb.units.find(u => u.id === 'C1').frags === UNITS.commando.frags && sb.units.find(u => u.id === 'R1').of === 7, 'the report lists the force that was picked, commandos with their grenades');
+  ok(/Commandos \(C1, C2/.test(br) && br.includes(`${BUDGET.attack} points`) && br.includes(`${BUDGET.defend} points`) && Object.values(MAX_UNITS).every(n => br.includes(`up to ${n} units`)) && /not told what the enemy picked/.test(br) && !/The enemy (attack|defend)s with:/.test(br) && /half as often/.test(br), 'the briefing describes the kinds of unit and the budgets, not the enemy\'s force');
   console.log('forces: ok');
 }
 
@@ -463,6 +463,9 @@ const ok = (cond, what) => { if (!cond) { failed++; console.log('FAIL', what); }
   ok([W7, L7, F7].every(q => q.head < R.reach + 2.5), `the foremost man ends at the place ordered, in any formation (${[W7, L7, F7].map(q => q.head.toFixed(1)).join(', ')} m from it)`);
   ok(L7.near && F7.near && W7.near, `halted in the open, each man is within ${R.reach} m of his place`);
   ok(L7.halt.across > 12 && L7.halt.across > L7.halt.along * 1.5 && F7.halt.along > 12 && F7.halt.along > F7.halt.across * 1.5, `halted, abreast is still wide (${fmt(L7.halt)}) and a file still long (${fmt(F7.halt)})`);
+  // Check marching cadence without tactical detours whose bends depend on the map layout.
+  // Covered routes and their sightlines are exercised by the terrain tests.
+  g.routeOpts = () => ({});
   // on the march the men keep step: nobody stops and starts, or bobs up and down
   for (const [kind, form] of [['move', 'wedge'], ['rush', 'line'], ['sneak', 'file']]) {
     place(u, 500, 940); g.setFormation(0, 'R1', form); g.order(0, 'R1', { type: 'hold' }); run(g, 8);
@@ -523,7 +526,7 @@ const ok = (cond, what) => { if (!cond) { failed++; console.log('FAIL', what); }
   const play = (q) => { const cmd = [new ScriptedCommander(q, 0), new ScriptedCommander(q, 1)]; while (!q.over && q.t < 420) { cmd[0].tick(RULES.dt); cmd[1].tick(RULES.dt); q.step(); q.events.length = 0; } return q; };
   play(g); play(plain);
   ok(g.hash() === plain.hash() && g.log.length === plain.log.length, 'the same battle is fought whatever the men are called');
-  const cas = g.log.filter(e => e.type === 'casualty'), st = g.log.filter(e => e.type === 'state'), RANK = '(Capt|Lt|Sgt|Cpl|Pvt)', UNIT = '(Rifle Sq|Commando|Sniper|Rocket|Mortar) \\d+';
+  const cas = g.log.filter(e => e.type === 'casualty'), st = g.log.filter(e => e.type === 'state'), RANK = '(Capt|Lt|Sgt|Cpl|Pvt)', UNIT = '(Rifle Sq|Commando|Sniper|Rocket|Mortar|MG Team) \\d+';
   ok(cas.length > 3 && cas.every(e => new RegExp(`^${RANK} [\\p{L}' -]+ \\(${UNIT}\\) (killed|wounded) (by|in) `, 'u').test(e.text)), `a casualty is reported by name: "${cas[0] && cas[0].text}"`);
   ok(st.length > 0 && st.every(e => new RegExp(`^${UNIT} \\(${RANK} [\\p{L}' -]+\\) is (steady|shaken|pinned|broken)$`, 'u').test(e.text)) && st.filter(e => / broken$/.test(e.text)).length === st.filter(e => /broken/.test(e.text)).length, `a unit's state is reported with its leader: "${st[0] && st[0].text}"`);
   ok(cas.some(e => cas.filter(o => o.text.split(' (')[0] === e.text.split(' (')[0]).length === 1), 'a man is a casualty once');
@@ -598,7 +601,7 @@ const ok = (cond, what) => { if (!cond) { failed++; console.log('FAIL', what); }
     const u = g.unit(0, 'R1'), x = (z[0] + z[2]) / 2 + 37, y = role === 'attack' ? z[1] + 12 : z[3] - 14, h0 = g.hash();
     const c = g.deployCheck(0, 'R1', x, y);
     ok(c.ok && g.hash() === h0 && (c.bld >= 0 || c.places.length === 7), `${role}: a check says how the unit would stand, and moves nothing`);
-    ok(g.deploy(0, 'R1', x, y).ok && Math.hypot(u.x - x, u.y - y) < 0.01 && u.home.x === x && !u.path && u.order.type === 'hold'
+    ok(g.deploy(0, 'R1', x, y).ok && Math.hypot(u.x - x, u.y - y) < 0.01 && u.home.x === x && !u.path && u.order.type === (role === 'defend' ? 'defend' : 'hold')
       && u.men.every(m => Math.hypot(m.x - x, m.y - y) < 16 && m.x === m.sx && m.px === m.x), `${role}: the unit is put there, its men in their places at once`);
     const th = g.defaultThreat(0), toward = Math.atan2(th.y - y, th.x - x);
     ok(Math.abs(Math.atan2(Math.sin(u.facing - toward), Math.cos(u.facing - toward))) < 0.01, `${role}: it faces where the enemy is expected`);
@@ -733,16 +736,16 @@ const ok = (cond, what) => { if (!cond) { failed++; console.log('FAIL', what); }
 
   // the defender's rocket teams start in ambush
   const gd = fixed(5, 'defend'), mine = gd.units.filter(u => u.side === 0), k = gd.unit(0, 'K1');
-  ok(mine.filter(u => u.kind === 'rocket').length === 2 && mine.every(u => u.kind === 'rocket' ? u.order.type === 'defend' && u.order.ambush : u.order.type === 'hold' && !u.order.ambush)
-    && gd.units.filter(u => u.side === 1).every(u => u.order.type === 'hold'), 'the defender\'s rocket teams start in ambush; everyone else, and the attacker\'s, on hold');
+  ok(mine.filter(u => u.kind === 'rocket').length === 2 && mine.every(u => u.kind !== 'tank' && u.kind !== 'mortar' ? u.order.type === 'defend' && u.order.ambush : u.order.type === 'hold' && !u.order.ambush)
+    && gd.units.filter(u => u.side === 1).every(u => u.order.type === 'hold'), 'the defender\'s infantry starts in ambush; tank, mortar and attacking units hold');
   ok(buildSitrep(gd, 0, {}).units.find(u => u.id === 'K1').order === 'ambush' && gd.deploy(0, 'K1', 470, 420).ok && k.order.ambush && k.order.type === 'defend', 'the report says so, and a team placed in the deployment phase is still in ambush');
   // (why: with an enemy in plain view 115 m off, the team in ambush keeps silent; told to hold, its rifleman opens fire)
   const quietFoe = (gq) => { gq.checkEnd = () => {}; const foe = gq.unit(1, 'R1'); for (const u of gq.units) if (u.side === 1 && u !== foe) { u.alive = false; for (const m of u.men) m.state = 1; }
     foe.x = foe.px = 500; foe.y = foe.py = 600; foe.order = { type: 'hold', x: 500, y: 600, fx: null, fy: null, ambush: false, t: 0 };
     foe.men.forEach((m, i) => { m.x = m.px = m.sx = 494 + i * 2; m.y = m.py = m.sy = 600; m.cd = 1e9; m.visT = 1e9; }); return gq.unit(0, 'K1'); };
   const gq1 = fixed(5, 'defend'), ka = quietFoe(gq1); run(gq1, 20);
-  const gq2 = fixed(5, 'defend'), kh = quietFoe(gq2); gq2.order(0, 'K1', { type: 'hold' }); run(gq2, 20);
-  ok(ka.firedAt < 0 && kh.firedAt > 0, `in ambush the team holds its fire at 115 m (fired: ${ka.firedAt > 0}); on hold it does not (fired: ${kh.firedAt > 0})`);
+  const gq2 = fixed(5, 'defend'), kh = quietFoe(gq2); gq2.order(0, 'K1', { type: 'hold' }); gq2.setFireMode(0, 'K1', 'free'); run(gq2, 20);
+  ok(ka.firedAt < 0 && kh.firedAt > 0, `in ambush the team holds its fire at 115 m (fired: ${ka.firedAt > 0}); after weapons free it does not (fired: ${kh.firedAt > 0})`);
 
   // a contact carries how long it has stood where it is
   const gs = fixed(5, 'attack'); noRed(gs);

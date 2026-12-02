@@ -1,23 +1,32 @@
 // The simulation. No browser or GPU imports: it runs headless in Node (tools/sim-test.mjs) and in the page alike.
-// One Game is one match: two sides of eight units on the Crossroads map, stepped at a fixed 20 Hz from a seeded RNG.
+// One Game is one match, stepped at a fixed 20 Hz from a seeded RNG.
 // Orders come in through order() and callArtillery() from the player, the scripted commander or the LLM commander.
 import { makeRng, clamp, dist } from '../util.js';
+import { TacticalRoutes } from './routing.js';
+import { manObserver } from './sight.js';
+import { FIRE_MODES, supportsFireControl } from './fire-control.js';
+import { firingPositionTargets, firingPositionQuality } from './firing-position.js';
 import { F } from '../world/terrain.js';
-import { makeCrossroads } from '../world/crossroads.js';
-import { Nav, MC } from './nav.js';
-import { UNITS, TANK, DEFAULT_FORCE, forceUnits, FORMS, formSlots, RULES, STANCE_H, STANCE_EYE, STANCE_SPOT, STAND, CROUCH, PRONE, OK, DEAD } from './data.js';
+import { Nav, MC, vehicleNavClass } from './nav.js';
+import { UNITS, VEHICLES, isVehicle, contactLabel, DEFAULT_FORCE, forceUnits, FORMS, formSlots, RULES, STANCE_H, STANCE_EYE, STANCE_SPOT, STAND, CROUCH, PRONE, OK, DEAD } from './data.js';
 import { stepCombat, stepShells, stepArtillery, callArtillery, throwSmoke, stepSmoke } from './combat.js';
 import { stepMorale } from './morale.js';
-import { stepTank, tankOrder } from './vehicles.js';
+import { stepVehicle, vehicleOrder, grenadeVolleyOrder, grenadeVolleyPlan } from './vehicles.js';
+import { loadCheck, loadRifle, unloadPlan, unloadRifle, syncPassengers } from './transport.js';
 import { cleanNames, builtinNames } from './names.js';
 import { mortarMission, stepMortar, stepRounds } from './mortar.js';
+import { stepMines } from './mines.js';
+import { battleLOS } from './vehicle-cover.js';
+import { SPECIAL, specialPlan, orderSpecial, stepSpecial, stepFlameFires, detectMines } from './specialists.js';
+import { makeScenarioMap, SCENARIOS } from './scenarios.js';
 
 const GOLD = 2.39996;
 const num = (v) => typeof v === 'number' && Number.isFinite(v);      // null, '' and undefined are not coordinates (+null is 0)
 const STOOD = 12;      // a unit seen within this many metres of where it was first seen standing has not moved (contacts' still)
 const SPOT_EVERY = Math.round(RULES.spot.interval / RULES.dt), MORALE_EVERY = 5;      // in ticks: an accumulated float drifts a tick late
-let EXPOSURE = null;    // per nav cell, the share of the flags' defensive positions that can see a man there (static; built once)
-export const ORDER_TYPES = ['move', 'sneak', 'rush', 'defend', 'fire', 'hold'];
+const movementDestinationError = (flags, vehicle) => flags & F.WATER ? 'deep water: use a crossing'
+  : vehicle && (flags & F.FOOT_ONLY) ? 'infantry crossing: use a road bridge' : null;
+export const ORDER_TYPES = ['move', 'sneak', 'rush', 'defend', 'fire', 'hold', 'load', 'unload', ...Object.keys(SPECIAL)];
 
 // a path with its last metres cut off (never all of it: the unit still turns the way it was sent)
 function shorten(path, cut) {
@@ -36,24 +45,49 @@ export class Game {
   // forces: [Blue's, Red's], each a count of every unit kind ({ rifle: 4, commando: 2, ... }); the standard force
   // for the role when not given (data.js). names: a roster for the men, [{ first, last }] or "First Surname"
   // strings, handed out in the order they take the field; the built-in names for whoever it does not reach.
-  constructor({ seed = 1, blueRole = 'attack', forces = null, names = null } = {}) {
+  constructor({ seed = 1, blueRole = 'attack', forces = null, names = null, scenario = null } = {}) {
     this.seed = seed; this.rng = makeRng(seed);
-    this.map = makeCrossroads(7);            // the map is always the same; the seed only drives the dice
+    const setup = SCENARIOS.get(scenario);
+    this.map = makeScenarioMap(scenario);     // the match seed only drives the dice
+    this.scenario = setup ? scenario : null;
+    this.control = setup?.objective === 'control';
+    this.matchTime = setup?.matchTime ?? RULES.matchTime;
+    if (setup) {
+      blueRole = 'attack';
+      forces = setup.forces;
+      if (setup.attack && setup.defend) {
+        this.map.spawns = {
+          attack: { ...setup.attack, face: this.map.spawns.attack.face },
+          defend: { ...setup.defend, face: this.map.spawns.defend.face },
+        };
+      }
+      this.map.minePlan = setup.minePlan ?? [];
+    }
+    if (setup?.objective === 'farm') {
+      this.map.flags = this.map.flags.filter(f => f.id === 'A');
+      this.map.landmarks.push({ name: 'South Gate', x: 250, y: 470, kind: 'road' });
+    }
     this.T = this.map.terrain; this.nav = new Nav(this.T);
-    this.t = 0; this.tickN = 0; this.over = null;
+    this.t = 0; this.tickN = 0; this.started = false; this.over = null;
     const redRole = blueRole === 'attack' ? 'defend' : 'attack';
     const A = RULES.arty;
-    this.sides = [blueRole, redRole].map((role, id) => ({ id, name: id ? 'Red' : 'Blue', role, force: (forces && forces[id]) || DEFAULT_FORCE[role], arty: { left: A[role], readyAt: 0, reg: [] }, lost: 0, kills: 0 }));      // reg: the spots its artillery has ranged in on
+    this.sides = [blueRole, redRole].map((role, id) => {
+      const force = { ...(forces?.[id] || DEFAULT_FORCE[role]) };
+      for (const k of Object.keys(force)) if (UNITS[k]?.role && UNITS[k].role !== role) delete force[k];
+      return { id, name: id ? 'Red' : 'Blue', role, force, arty: { left: setup ? 0 : A[role], readyAt: 0, reg: [] }, lost: 0, kills: 0 };
+    });
     this.attacker = blueRole === 'attack' ? 0 : 1; this.defender = 1 - this.attacker;
-    this.flags = this.map.flags.map(f => ({ ...f, r: RULES.flag.r, owner: this.defender, prog: 0, capBy: -1 }));
+    this.flags = this.map.flags.map(f => ({ ...f, r: RULES.flag.r, owner: this.control ? -1 : this.defender, prog: 0, capBy: -1 }));
+    this.church = scenario === 'church' ? this.flags.find(f => f.id === 'B') : null;
+    this.churchHoldUntil = null;
     this.buildings = this.map.buildings;
-    this.units = []; this.men = [];
-    this.shells = []; this.missions = []; this.fires = [];
+    this.units = []; this.men = []; this.vehicles = [];
+    this.shells = []; this.missions = []; this.fires = []; this.mines = [];
     this.rounds = [];                 // mortar rounds in the air: {t (when it lands), x, y, kind, side, by}
     this.smokes = this.T.smokes;      // smoke clouds: the terrain's line of sight reads the same list
     this.events = [];    // transient, for sound and effects: the page drains it every frame
     this.log = [];       // the match's history: {t, side (who knows it, -1 both), type, text, x, y}
-    this.exposure = EXPOSURE || (EXPOSURE = this.buildExposure());
+    this.routes = new TacticalRoutes(this);
     const need = this.sides.reduce((n, s) => n + forceUnits(s.force).reduce((k, [, kind]) => k + Math.max(1, UNITS[kind].men.length), 0), 0);      // a tank has its commander
     const given = cleanNames(names || [], need);
     this.roster = given.concat(builtinNames(seed, need - given.length, new Set(given.map(n => n.last.toLowerCase())))); this.rosterI = 0;
@@ -66,14 +100,12 @@ export class Game {
       }
     }
     // everyone starts in place: in their windows or behind their cover, not walking to it in plain view
-    for (const u of this.units) if (u.kind !== 'tank') { this.settle(u); for (const m of u.men) { m.x = m.px = m.sx; m.y = m.py = m.sy; m.inB = u.bld >= 0 && this.T.bldAt(m.x, m.y) === u.bld; } }
+    for (const u of this.units) if (!isVehicle(u.kind)) { this.settle(u); for (const m of u.men) { m.x = m.px = m.sx; m.y = m.py = m.sy; m.inB = u.bld >= 0 && this.T.bldAt(m.x, m.y) === u.bld; } }
   }
 
-  // The order a unit starts the battle with: it holds where it stands, except a defender's rocket team, which lies
-  // in ambush. On a plain hold its rifleman opened fire at 300 m and gave the launcher away to the tank it was
-  // waiting for, which shelled it from beyond a rocket's reach.
+  // Defenders begin in ambush. Deployment keeps any fire discipline already chosen by the player.
   startOrder(u) {
-    const ambush = u.kind === 'rocket' && this.sides[u.side].role === 'defend';
+    const ambush = u.fireMode === 'ambush'; u.sprung = false; u.ambushReport = null;
     return { type: ambush ? 'defend' : 'hold', x: u.x, y: u.y, fx: null, fy: null, ambush, t: 0 };
   }
 
@@ -88,11 +120,16 @@ export class Game {
       form: 'wedge',      // its formation: wedge | line | file (data.js); x, y are the middle of it
       kills: 0,           // enemy men (and tanks) it has put out of the fight
       pathD: null, pathRef: null,      // the distance along its path to each point of it
-      bld: -1, visT: -1, lastSeen: null, refused: null, fleeing: false, fleeAt: -99, sprung: false, rockets: spec.rockets || 0, frags: spec.frags || 0, smokes: spec.smokes || 0, grenT: 0, low: false,
+      fireMode: supportsFireControl({ kind }) && (this.control || this.sides[side].role === 'defend') ? 'ambush' : 'free', ambushRange: RULES.ambushRanges[kind] || RULES.ambushRange, position: -1, bld: -1, visT: -1, lastSeen: null, refused: null, fleeing: false, fleeAt: -99, sprung: false, rockets: spec.rockets || 0, frags: spec.frags || 0, smokes: spec.smokes || 0, grenT: 0, low: false,
+      charges: spec.charges || 0, fuel: spec.fuel || 0, flameReadyAt: 0, special: null,
       he: spec.he || 0, smk: spec.smk || 0, mission: null, readyAt: 0, reg: [],      // the mortar: rounds, its fire mission, when it is set up, the spots it has ranged
     };
-    if (kind === 'tank') u.cmdr = `${spec.ranks[0]} ${this.roster[this.rosterI++].last}`;
-    if (kind === 'tank') Object.assign(u, { dir: facing, pdir: facing, tdir: facing, ptdir: facing, speed: 0, hp: TANK.hp, immob: false, cdMain: 2, cdCoax: 1, target: null, aimT: 0, shockT: -99, duelT: -99, firedT: -99, wreck: false, recoil: 0 });
+    if (isVehicle(kind)) {
+      u.cmdr = `${spec.ranks[0]} ${this.roster[this.rosterI++].last}`;
+      Object.assign(u, { dir: facing, pdir: facing, tdir: facing, ptdir: facing, speed: 0, hp: VEHICLES[kind].hp, immob: false, cdMain: kind === 'tank' ? 2 : 0, cdCoax: 1,
+        target: null, aimT: 0, shockT: -99, duelT: -99, firedT: -99, wreck: false, recoil: 0 });
+      this.vehicles.push(u);
+    }
     this.units.push(u);
     spec.men.forEach((w, i) => {
       const a = i * GOLD, r = i ? 2.5 : 0;
@@ -107,31 +144,16 @@ export class Game {
     return u;
   }
 
-  // How exposed each nav cell is to the places a defender is likely to be: eyes at the upper windows of each flag's
-  // defensive positions. A cautious attacker's route weighs it (RULES.coverRoute), so "move" finds the gully, the
-  // hedges and the woods on its own. Built on every other cell and copied to its neighbours.
-  buildExposure() {
-    const T = this.T, nav = this.nav, out = new Float32Array(nav.nx * nav.ny), eyes = [];
-    for (const f of this.map.flags) for (const d of f.def) eyes.push([d[0], d[1], T.groundAt(d[0], d[1]) + 4.5]);
-    for (let cy = 0; cy < nav.ny; cy += 2) for (let cx = 0; cx < nav.nx; cx += 2) {
-      const x = (cx + 1) * nav.cell, y = (cy + 1) * nav.cell, b = T.groundAt(x, y);
-      let n = 0;
-      for (const e of eyes) { const L = T.los(e[0], e[1], e[2], x, y, b, b + 1.2, 8, 1.2); if (L.frac > 0.3 && L.conceal < 1.2) n++; }
-      const v = n / eyes.length;
-      for (let j = 0; j < 2; j++) for (let i = 0; i < 2; i++) if (cx + i < nav.nx && cy + j < nav.ny) out[(cy + j) * nav.nx + cx + i] = v;
-    }
-    return out;
-  }
-  // the options a unit's route is found with
-  routeOpts(side, type) { return this.sides[side].role === 'attack' && type !== 'rush' ? { danger: this.exposure, dangerW: RULES.coverRoute * (type === 'sneak' ? RULES.sneakRoute : 1) } : {}; }
+  routeOpts(side, type, kind = 'rifle') { return this.routes.options(side, type, kind); }
 
+  get tanks() { return this.vehicles.filter(u => u.kind === 'tank'); }
   unit(side, id) { return this.units.find(u => u.side === side && u.id === id) || null; }
   // who speaks for a unit: its senior man still on his feet (they are in order of rank), or a tank's commander
-  leaderName(u) { return u.kind === 'tank' ? u.cmdr : (u.men.find(m => m.state === OK) || u.men[0]).name; }
+  leaderName(u) { return u.cmdr || (u.men.find(m => m.state === OK) || u.men[0]).name; }
   say(side, type, text, x, y) { this.log.push({ t: +this.t.toFixed(1), side, type, text, x: x === undefined ? null : Math.round(x), y: y === undefined ? null : Math.round(y) }); }
   ev(e) { this.events.push(e); }
   // the direction a side expects its enemy from, when it knows nothing better
-  defaultThreat(side) { return { x: 500, y: this.sides[side].role === 'attack' ? 300 : 900 }; }
+  defaultThreat(side) { return this.map.threats?.[side] ?? { x: 500, y: this.sides[side].role === 'attack' ? 300 : 900 }; }
   nearestLandmark(x, y) { let best = null, bd = 1e9; for (const l of this.map.landmarks) { const d = dist(x, y, l.x, l.y); if (d < bd) { bd = d; best = l; } } return { name: best.name, d: Math.round(bd) }; }
   // a standing (not collapsed) building whose footprint is within pad metres of the point
   buildingNear(x, y, pad = 0) {
@@ -168,7 +190,7 @@ export class Game {
   // for the mortar, which cannot fire from indoors.
   garrisonNear(side, id, x, y, first = null, r = 60) {
     const u = this.unit(side, id);
-    if (!u || !u.alive || u.kind === 'tank' || u.kind === 'mortar') return null;
+    if (!u || !u.alive || u.carrierUid != null || isVehicle(u.kind) || u.kind === 'mortar') return null;
     const own = u.bld >= 0 ? this.buildings[u.bld] : null;
     const at = this.map.landmarks.find(l => l.x === x && l.y === y);
     if (own && own.state < 2 && (dist(own.x, own.y, x, y) <= r || (at && at.name === this.nearestLandmark(u.x, u.y).name))) return { x: u.x, y: u.y, bld: own.id, stays: true };
@@ -176,6 +198,19 @@ export class Game {
     const pref = (first || []).map(p => this.buildingNear(p[0], p[1], 0)).filter(b => b && near.includes(b));
     const b = [...pref, ...near].find(c => this.roomIn(c, u));
     return b ? { x: b.x, y: b.y, bld: b.id, stays: false } : null;
+  }
+
+  setFireMode(side, id, mode, range = null) {
+    const u = this.unit(side, id);
+    if (!u || !u.alive) return { ok: false, why: 'no such unit' };
+    if (u.carrierUid != null) return { ok: false, why: 'unload the squad first' };
+    if (!supportsFireControl(u)) return { ok: false, why: 'fire discipline is for infantry teams' };
+    if (!FIRE_MODES.includes(mode)) return { ok: false, why: 'unknown fire discipline' };
+    if (range !== null && (!num(range) || range < 30 || range > 250)) return { ok: false, why: 'ambush range must be 30–250 m' };
+    u.fireMode = mode; u.sprung = false; u.ambushReport = null; u.order.ambush = mode === 'ambush';
+    if (range !== null) u.ambushRange = range;
+    for (const m of u.men) { m.target = null; m.pickT = 0; }
+    return { ok: true };
   }
 
   // ---- orders ------------------------------------------------------------------------------------------------
@@ -188,28 +223,55 @@ export class Game {
     if (!u || !u.alive) return { ok: false, why: 'no such unit' };
     if (!o || !ORDER_TYPES.includes(o.type)) return { ok: false, why: 'unknown order' };
     const refuse = (why) => { u.refused = { why, t: this.t, type: o.type }; return { ok: false, why }; };
+    if (u.carrierUid != null) return refuse('unload the squad first');
     if (u.state === 'broken') return refuse('broken: takes no orders until it rallies');
+    if (o.type === 'load' || o.type === 'unload') {
+      const result = o.type === 'load' ? loadRifle(this, u, this.unit(side, o.squad)) : unloadRifle(this, u);
+      if (!result.ok) return refuse(result.why);
+      u.refused = null;
+      return result;
+    }
+    if (u.kind === 'humvee' && o.type === 'fire') {
+      const result = grenadeVolleyOrder(this, u, 'he', o.x, o.y);
+      return result.ok ? result : refuse(result.why);
+    }
+    if (Object.hasOwn(SPECIAL, o.type)) {
+      const result = orderSpecial(this, u, o.type, o.x, o.y);
+      return result.ok ? result : refuse(result.why);
+    }
     const x = clamp(num(o.x) ? o.x : u.x, 4, this.map.w - 4), y = clamp(num(o.y) ? o.y : u.y, 4, this.map.h - 4), face = num(o.fx) && num(o.fy);
     const ord = { type: o.type, x, y, fx: face ? o.fx : null, fy: face ? o.fy : null, ambush: !!o.ambush && o.type === 'defend', t: this.t };
     if (u.kind === 'mortar' && ord.type === 'fire') { const r = mortarMission(this, u, 'he', x, y); return r.ok ? r : refuse(r.why); }      // a fire mission
     if (ord.type === 'fire') { ord.fx = x; ord.fy = y; ord.x = u.x; ord.y = u.y; ord.until = this.t + 45; }
-    if (u.kind === 'tank') return tankOrder(this, u, ord, refuse);
-    if (FORMS.includes(o.form) && o.form !== u.form) { u.form = o.form; if (u.bld < 0) u.settled = false; }      // an order may change the formation as well
+    if (ord.type !== 'fire' && ord.type !== 'hold') {
+      const blocked = movementDestinationError(this.T.flagsAt(x, y), isVehicle(u.kind));
+      if (blocked) return refuse(blocked);
+    }
+    const prepared = ['move', 'sneak', 'rush', 'defend'].includes(ord.type) ? this.positionPlan(u, x, y) : null;
+    if (prepared && !prepared.ok) return refuse(prepared.why);
+    if (isVehicle(u.kind)) return vehicleOrder(this, u, ord, refuse);
+    const form = FORMS.includes(o.form) ? o.form : u.form;
     // Told to go where it already is, or where its foremost man already stands, the team stays.
-    const head = u.bld >= 0 || !u.fit ? [u.x, u.y] : this.slot(u, 0, u.fit, !!u.path);
+    const head = this.orderHead(u, form);
     const goes = (ord.type === 'move' || ord.type === 'sneak' || ord.type === 'rush' || ord.type === 'defend') && dist(u.x, u.y, x, y) > 6 && dist(head[0], head[1], x, y) > 6;
+    let path = null;
     if (goes) {
       const th = u.threat;
       if (u.state === 'pinned' && th && dist(x, y, th.x, th.y) < dist(u.x, u.y, th.x, th.y) - 5) return refuse('pinned: will not advance on an enemy it can see');
-      let path = this.nav.find(MC.INF, u.x, u.y, x, y, this.routeOpts(side, ord.type));
+      path = this.nav.find(MC.INF, u.x, u.y, x, y, this.routeOpts(side, ord.type, u.kind));
       if (!path || path.length < 2) return refuse('no way there');
       const end = path[path.length - 1]; ord.x = end[0]; ord.y = end[1];
       // The unit's position is the middle of its formation, so it stops short by as much as its foremost man is
       // ahead of the middle: he, not the middle of a file, ends at the place ordered. Not at a building: there the
       // team goes right up to it and inside.
-      const lead = u.fit ? formSlots(u.form, u.fit)[0][0] * RULES.form.gap[u.form] : 0;
-      if (lead > 0.5 && !this.buildingNear(end[0], end[1], 6)) path = shorten(path, lead);
-      u.path = path; u.pathI = 1; u.settled = false; u.bld = -1; u.haltUntil = 0; u.nextHalt = this.t + 4;
+      const lead = u.fit ? formSlots(form, u.fit)[0][0] * RULES.form.gap[form] : 0;
+      if (lead > 0.5 && !this.buildingNear(end[0], end[1], 6) && !this.positionNear(end[0], end[1])) path = shorten(path, lead);
+    }
+    // Commit formation and movement together only after every refusal check has passed.
+    if (form !== u.form) { u.form = form; if (u.bld < 0) u.settled = false; }
+    if (this.T.water !== null) for (const m of u.men) m.crossingPath = null;
+    if (goes) {
+      u.path = path; u.pathI = 1; u.settled = false; u.bld = -1; u.position = -1; u.haltUntil = 0; u.nextHalt = this.t + 4;
       for (const m of u.men) m.inB = false;
       if (path.length > 1) u.facing = Math.atan2(path[1][1] - u.y, path[1][0] - u.x);
       this.fallIn(u, u.men.filter(m => m.state === OK), true);
@@ -217,30 +279,54 @@ export class Game {
       u.path = null;
       if (ord.type !== 'fire') { u.settled = false; ord.x = u.x; ord.y = u.y; if (ord.type !== 'defend') ord.type = 'hold'; }
     }
-    u.order = ord; u.refused = null; u.sprung = false; u.fleeing = false; u.low = o.type === 'sneak'; u.mission = null;
+    const mode = ord.type === 'fire' ? 'free' : o.type === 'sneak' ? 'hold' : o.ambush ? 'ambush' : u.fireMode;
+    u.order = ord; u.refused = null; u.special = null;
+    if (supportsFireControl(u) && (mode !== u.fireMode || o.ambush || ord.type === 'fire' || o.type === 'sneak')) this.setFireMode(side, id, mode);
+    ord.ambush = u.fireMode === 'ambush';
+    u.fleeing = false; u.low = o.type === 'sneak'; u.mission = null;
     if (!u.path && !u.settled && ord.type !== 'fire') this.settle(u);
     return { ok: true };
   }
 
-  // ---- deployment: until the first step a side's units may be put anywhere in its zone (map.zones, by role) ----
+  positionNear(x, y) {
+    return this.map.positions.find(p => dist(x, y, p.x, p.y) <= 4 || p.slots.some(s => dist(x, y, ...s) <= 2.5)) || null;
+  }
+  positionPlan(u, x, y, includeHidden = false) {
+    const p = this.positionNear(x, y);
+    if (!p) return null;
+    if (isVehicle(u.kind) || u.kind === 'mortar') return { ok: false, why: `${p.name}: infantry only` };
+    const taken = this.units.filter(o => o !== u && o.alive && !o.path && !o.fleeing && o.position === p.id && (includeHidden || o.side === u.side || o.visT > this.t))
+      .flatMap(o => o.men.filter(m => m.state === OK).map(m => [m.sx, m.sy]));
+    const slots = p.slots.filter(s => !taken.some(t => dist(...s, ...t) < 0.8));
+    const n = u.men.filter(m => m.state === OK).length;
+    if (slots.length < n) return { ok: false, why: `${p.name}: ${slots.length} places free; team needs ${n}` };
+    return { ok: true, position: p.id, places: slots.slice(0, n).map(s => [...s]), facing: p.facing };
+  }
+
+  // ---- deployment: a side's units may be put anywhere in its zone before the battle starts ------------------
   zone(side) { return this.map.zones[this.sides[side].role]; }
+  startBattle() { this.started = true; }
   // Whether a unit could start at a place, and how it would stand there, without moving it: { ok: false, why }, or
   // { ok: true, bld (the building it would man, else -1), places (where its men would stand, in the open), facing }.
   deployCheck(side, id, x, y) {
     const u = this.unit(side, id);
     if (!u || !u.alive) return { ok: false, why: 'no such unit' };
-    if (this.tickN > 0) return { ok: false, why: 'the battle has begun' };
+    if (this.started || this.tickN > 0) return { ok: false, why: 'the battle has begun' };
+    if (u.carrierUid != null) return { ok: false, why: 'unload the squad first' };
     if (!num(x) || !num(y)) return { ok: false, why: 'no place given' };
-    const z = this.zone(side), tank = u.kind === 'tank', n = u.men.length;
+    const z = this.zone(side), vehicle = isVehicle(u.kind), n = u.men.length;
     if (x < z[0] || x > z[2] || y < z[1] || y > z[3]) return { ok: false, why: 'outside the deployment zone' };
-    if (!(this.nav.cost(tank ? MC.TRACK : MC.INF, this.nav.idx(x, y)) > 0)) return { ok: false, why: tank ? 'a tank cannot stand there' : 'no standing there' };
-    const b = tank ? null : this.buildingNear(x, y, 6);
+    if (!this.nav.passable(vehicle ? vehicleNavClass(u.kind) : MC.INF, x, y)) return { ok: false, why: vehicle ? `a ${UNITS[u.kind].short.toLowerCase()} cannot stand there` : 'no standing there' };
+    const prepared = this.positionPlan(u, x, y);
+    if (prepared && !prepared.ok) return prepared;
+    const b = vehicle ? null : this.buildingNear(x, y, 6);
     for (const o of this.units) {      // not on top of another unit, unless they share a building
-      if (o === u || o.side !== side || !o.alive || (b && o.bld === b.id)) continue;
-      if (dist(o.x, o.y, x, y) < (tank || o.kind === 'tank' ? 9 : 5)) return { ok: false, why: `too close to ${o.id}` };
+      if (o === u || o.side !== side || !o.alive || o.carrierUid != null || (b && o.bld === b.id) || (prepared && o.position === prepared.position)) continue;
+      if (dist(o.x, o.y, x, y) < (vehicle || isVehicle(o.kind) ? 9 : 5)) return { ok: false, why: `too close to ${o.id}` };
     }
     const th = this.defaultThreat(side), out = { ok: true, bld: -1, places: [], facing: Math.atan2(th.y - y, th.x - x) };
-    if (tank) return out;
+    if (prepared) return { ...out, ...prepared };
+    if (vehicle) return out;
     if (b) {
       let taken = 0; for (const m of this.men) if (m.unit !== u && m.unit.bld === b.id) taken++;
       const free = b.slots.length - taken;
@@ -258,8 +344,12 @@ export class Game {
     const u = this.unit(side, id);
     u.x = u.px = x; u.y = u.py = y; u.home = { x, y }; u.path = null; u.facing = c.facing;
     u.order = this.startOrder(u);
-    if (u.kind === 'tank') { u.dir = u.pdir = u.tdir = u.ptdir = c.facing; return { ok: true }; }
-    u.bld = -1; for (const m of u.men) m.inB = false;
+    if (isVehicle(u.kind)) {
+      u.dir = u.pdir = u.tdir = u.ptdir = c.facing;
+      syncPassengers(this, u);
+      return { ok: true };
+    }
+    u.bld = -1; for (const m of u.men) { m.inB = false; m.crossingPath = null; }
     this.settle(u);
     for (const m of u.men) { m.x = m.px = m.sx; m.y = m.py = m.sy; m.dir = u.facing; m.inB = u.bld >= 0 && this.T.bldAt(m.x, m.y) === u.bld; }
     return { ok: true };
@@ -273,30 +363,43 @@ export class Game {
     const u = this.unit(side, id);
     if (!u || !u.alive) return { ok: false, why: 'no such unit' };
     if (!o || !ORDER_TYPES.includes(o.type)) return { ok: false, why: 'unknown order' };
+    if (u.carrierUid != null) return { ok: false, why: 'unload the squad first' };
+    if (o.type === 'load') return loadCheck(this, u, this.unit(side, o.squad));
+    if (o.type === 'unload') return unloadPlan(this, u);
+    if (o.type === 'fire' && u.kind === 'humvee') return grenadeVolleyPlan(this, u, 'he', o.x, o.y);
+    if (o.type === 'fire' && u.kind === 'apc') return { ok: false, why: 'the APC is unarmed' };
+    if (Object.hasOwn(SPECIAL, o.type)) return specialPlan(this, u, o.type, o.x, o.y);
     if (u.state === 'broken') return { ok: false, why: 'broken: takes no orders until it rallies' };
-    const x = clamp(num(o.x) ? o.x : u.x, 4, this.map.w - 4), y = clamp(num(o.y) ? o.y : u.y, 4, this.map.h - 4), tank = u.kind === 'tank', n = u.fit;
+    const x = clamp(num(o.x) ? o.x : u.x, 4, this.map.w - 4), y = clamp(num(o.y) ? o.y : u.y, 4, this.map.h - 4), vehicle = VEHICLES[u.kind], n = u.fit;
     const out = { ok: true, path: [], end: [u.x, u.y], places: [], bld: -1, facing: u.facing, eta: 0 };
     if (o.type === 'fire' || o.type === 'hold') return out;
+    const blocked = movementDestinationError(this.T.flagsAt(x, y), vehicle);
+    if (blocked) return { ok: false, why: blocked };
+    const prepared = this.positionPlan(u, x, y);
+    if (prepared && !prepared.ok) return prepared;
     const form = FORMS.includes(o.form) ? o.form : u.form;
-    const head = tank || u.bld >= 0 || !n ? [u.x, u.y] : this.slot(u, 0, n, !!u.path);
-    if (dist(u.x, u.y, x, y) > (tank ? 8 : 6) && (tank || dist(head[0], head[1], x, y) > 6)) {
-      if (tank && u.immob) return { ok: false, why: 'immobilised: cannot move' };
+    out.form = form;
+    const head = this.orderHead(u, form);
+    if (dist(u.x, u.y, x, y) > (vehicle ? 8 : 6) && (vehicle || dist(head[0], head[1], x, y) > 6)) {
+      if (vehicle && u.immob) return { ok: false, why: 'immobilised: cannot move' };
       const th = u.threat;
-      if (!tank && u.state === 'pinned' && th && dist(x, y, th.x, th.y) < dist(u.x, u.y, th.x, th.y) - 5) return { ok: false, why: 'pinned: will not advance on an enemy it can see' };
-      const cls = tank ? MC.TRACK : MC.INF;
-      let path = this.nav.find(cls, u.x, u.y, x, y, this.routeOpts(side, o.type));
-      if (!path || path.length < 2) return { ok: false, why: tank ? 'no way there for a tank' : 'no way there' };
-      const end = path[path.length - 1], lead = tank || !n ? 0 : formSlots(form, n)[0][0] * RULES.form.gap[form];
-      if (lead > 0.5 && !this.buildingNear(end[0], end[1], 6)) path = shorten(path, lead);
+      if (!vehicle && u.state === 'pinned' && th && dist(x, y, th.x, th.y) < dist(u.x, u.y, th.x, th.y) - 5) return { ok: false, why: 'pinned: will not advance on an enemy it can see' };
+      const cls = vehicle ? vehicleNavClass(u.kind) : MC.INF;
+      let path = this.nav.find(cls, u.x, u.y, x, y, this.routeOpts(side, o.type, u.kind));
+      if (!path || path.length < 2) return { ok: false, why: !vehicle ? 'no way there' : u.kind === 'tank' ? 'no way there for a tank' : 'no way there for a wheeled vehicle' };
+      const end = path[path.length - 1], lead = vehicle || !n ? 0 : formSlots(form, n)[0][0] * RULES.form.gap[form];
+      if (lead > 0.5 && !this.buildingNear(end[0], end[1], 6) && !this.positionNear(end[0], end[1])) path = shorten(path, lead);
       path[0] = [u.x, u.y];
-      const speed = tank ? TANK.cross : RULES.speed[o.type === 'defend' ? 'move' : o.type] * (UNITS[u.kind].speed || 1);
+      const speed = vehicle ? vehicle.cross : RULES.speed[o.type === 'defend' ? 'move' : o.type] * (UNITS[u.kind].speed || 1);
       for (let i = 1; i < path.length; i++) {
         const mx = (path[i - 1][0] + path[i][0]) / 2, my = (path[i - 1][1] + path[i][1]) / 2;
         out.eta += dist(path[i - 1][0], path[i - 1][1], path[i][0], path[i][1]) * Math.min(3, this.nav.cost(cls, this.nav.idx(mx, my)) || 3) / speed;
       }
       out.path = path; out.end = path[path.length - 1];
     }
-    if (tank) return out;
+    if (out.path.length) out.route = this.routes.describe(side, o.type, u.kind, out.path);
+    if (prepared) return { ...out, ...prepared, facing: num(o.fx) && num(o.fy) ? Math.atan2(o.fy - out.end[1], o.fx - out.end[0]) : prepared.facing };
+    if (vehicle) return out;
     // where it would settle: the windows of a building at hand, or its formation in the open, facing as settle() will
     const b = this.buildingNear(out.end[0], out.end[1], 6);
     if (b) {
@@ -307,16 +410,27 @@ export class Game {
     const th = num(o.fx) && num(o.fy) ? { x: o.fx, y: o.fy } : (u.threat || this.defaultThreat(side));
     out.facing = Math.atan2(th.y - out.end[1], th.x - out.end[0]);
     const gap = RULES.form.gap[form], ca = Math.cos(out.facing), sa = Math.sin(out.facing);
-    out.places = formSlots(form, n).map(s => [out.end[0] + (s[0] * ca - s[1] * sa) * gap, out.end[1] + (s[0] * sa + s[1] * ca) * gap]);
+    out.places = formSlots(form, n).map(s => {
+      const place = [out.end[0] + (s[0] * ca - s[1] * sa) * gap, out.end[1] + (s[0] * sa + s[1] * ca) * gap];
+      return this.T.water !== null && (this.T.flagsAt(...place) & F.WATER) ? [...out.end] : place;
+    });
     return out;
   }
+  // The candidate formation's foremost place, without letting slot()/pathDist() touch a live route or its cache.
+  orderHead(u, form = u.form) {
+    if (isVehicle(u.kind) || u.bld >= 0 || !u.fit) return [u.x, u.y];
+    const candidate = { ...u, form, path: u.path ? u.path.map(p => [...p]) : null, pathRef: null };
+    return this.slot(candidate, 0, u.fit, !!candidate.path);
+  }
+
   // wedge | line | file. The unit keeps its order: men on the move take their new places as they go, men halted in
   // the open take them where they are. Returns { ok } or { ok: false, why }.
   setFormation(side, id, form) {
     const u = this.unit(side, id);
     if (!u || !u.alive) return { ok: false, why: 'no such unit' };
     if (!FORMS.includes(form)) return { ok: false, why: 'unknown formation' };
-    if (u.kind === 'tank') return { ok: false, why: 'a tank has no formation' };
+    if (isVehicle(u.kind)) return { ok: false, why: u.kind === 'tank' ? 'a tank has no formation' : 'vehicles have no formation' };
+    if (u.carrierUid != null) return { ok: false, why: 'unload the squad first' };
     if (u.state === 'broken') return { ok: false, why: 'broken: takes no orders until it rallies' };
     if (u.form !== form) { u.form = form; if (u.bld < 0) u.settled = false; }
     return { ok: true };
@@ -331,7 +445,11 @@ export class Game {
     const P = u.path, D = this.pathDist(u), i = Math.min(Math.max(u.pathI, 1), P.length - 1), a = D[i - 1] + dist(P[i - 1][0], P[i - 1][1], u.x, u.y) + s[0] * gap;
     let j = 0; if (a >= D[P.length - 1]) j = P.length - 2; else while (j < P.length - 2 && D[j + 1] < a) j++;
     const L = (D[j + 1] - D[j]) || 1, dx = (P[j + 1][0] - P[j][0]) / L, dy = (P[j + 1][1] - P[j][1]) / L, t = a - D[j];      // before the path's start and past its end: straight on
-    return [P[j][0] + dx * t - dy * s[1] * gap, P[j][1] + dy * t + dx * s[1] * gap];
+    const x = P[j][0] + dx * t, y = P[j][1] + dy * t;
+    const slot = [x - dy * s[1] * gap, y + dx * s[1] * gap];
+    // Keep formation wings on the crossing as the path squeezes against the river.
+    if (this.T.water !== null && (this.T.flagsAt(...slot) & F.WATER)) return [x, y];
+    return slot;
   }
   pathDist(u) {
     if (u.pathRef === u.path) return u.pathD;
@@ -352,7 +470,13 @@ export class Game {
   }
   callArtillery(side, x, y) { return callArtillery(this, side, x, y); }
   // a unit throws one smoke grenade toward a point; it keeps its order. Returns { ok } or { ok: false, why }
-  throwSmoke(side, id, x, y) { return throwSmoke(this, side, id, x, y); }
+  throwSmoke(side, id, x, y) {
+    const u = this.unit(side, id);
+    if (u?.kind !== 'humvee') return throwSmoke(this, side, id, x, y);
+    const result = grenadeVolleyOrder(this, u, 'smoke', x, y);
+    if (!result.ok) u.refused = { why: result.why, t: this.t, type: 'smoke' };
+    return result;
+  }
 
   // ---- taking cover ------------------------------------------------------------------------------------------
   // The team stops here: in or beside a standing building its men take the windows that face the threat; anywhere
@@ -362,13 +486,23 @@ export class Game {
     const T = this.T, o = u.order;
     const th = (o.fx !== null && o.type !== 'fire') ? { x: o.fx, y: o.fy } : (u.threat || this.defaultThreat(u.side));
     const fit = u.men.filter(m => m.state === OK);
-    u.settled = true; u.facing = Math.atan2(th.y - u.y, th.x - u.x);
+    u.settled = true; u.position = -1; u.facing = Math.atan2(th.y - u.y, th.x - u.x);
+    const prepared = this.positionPlan(u, u.x, u.y, true);
+    if (prepared && prepared.ok) {
+      u.position = prepared.position; u.bld = -1;
+      // Face may be changed deliberately; the earth bank stays in its built direction.
+      if (o.fx === null) u.facing = prepared.facing;
+      fit.forEach((m, i) => { [m.sx, m.sy] = prepared.places[i]; });
+      return;
+    }
+    const firingTargets = firingPositionTargets(T, u, th);
     const b = this.buildingNear(u.x, u.y, o.type === 'defend' || o.type === 'hold' ? 6 : 0);
     if (b) {
       const taken = new Set();
       for (const m of this.men) if (m.state === OK && m.unit !== u && m.unit.bld === b.id) taken.add(Math.round(m.sx) + ',' + Math.round(m.sy));
       const dx = th.x - b.x, dy = th.y - b.y, dl = Math.hypot(dx, dy) || 1;
-      const slots = b.slots.filter(s => !taken.has(Math.round(s[0]) + ',' + Math.round(s[1]))).map(s => ({ s, v: (s[2] * dx + s[3] * dy) / dl + this.rng() * 0.3 })).sort((a, c) => c.v - a.v);
+      const slots = b.slots.filter(s => !taken.has(Math.round(s[0]) + ',' + Math.round(s[1]))).map(s => ({ s,
+        v: (s[2] * dx + s[3] * dy) / dl + this.rng() * 0.3 + (fit.length ? RULES.firingPosition.window * firingPositionQuality(T, fit[0], s[0], s[1], firingTargets, true) : 0) })).sort((a, c) => c.v - a.v);
       // a window each while they last; the rest of a big squad stand a pace behind a window, inside, as its reserve
       if (slots.length * 2 >= fit.length && slots.length >= Math.min(4, fit.length)) {
         u.bld = b.id;
@@ -389,8 +523,11 @@ export class Game {
         const r = k ? 1 + (reach - 1) * Math.sqrt((k - 0.5) / 13) : 0, a = k * GOLD + i * 1.3;
         const cx = clamp(ax + Math.cos(a) * r, 2, this.map.w - 2), cy = clamp(ay + Math.sin(a) * r, 2, this.map.h - 2);
         const fl = T.flagsAt(cx, cy);
-        if (fl & (F.BUILDING | F.WRECK)) continue;
-        let s = Math.min(T.coverToward(cx, cy, th.x, th.y), 1.8) * 1.2 + Math.min(T.coverAny(cx, cy), 1.2) * 0.5 + T.vegAt(cx, cy) * 0.7 - r * 0.04;
+        if (fl & (F.BUILDING | F.WRECK | F.PREPARED | F.WATER)) continue;
+        const frontCover = Math.min(T.coverToward(cx, cy, th.x, th.y), 1.8), localCover = Math.min(T.coverAny(cx, cy), 1.2), vegetation = T.vegAt(cx, cy);
+        let s = frontCover * 1.2 + localCover * 0.5 + vegetation * 0.7 - r * 0.04;
+        // A clearer lane breaks ties between covered places, without rewarding a bare patch in the open.
+        if (frontCover >= .3 || localCover >= .25 || vegetation >= .25) s += RULES.firingPosition.cover * firingPositionQuality(T, m, cx, cy, firingTargets);
         if (fl & (F.HEDGE | F.WALL)) s -= 1.5;      // behind it, not in it
         for (const p of used) if (dist(cx, cy, p[0], p[1]) < 2.4) s -= 2;
         if (s > bs) { bs = s; best = [cx, cy]; }
@@ -442,15 +579,27 @@ export class Game {
     const run = RULES.speed[u.fleeing ? 'flee' : low ? 'sneak' : (o.type === 'rush' && u.path) ? 'rush' : 'move'] * (UNITS[u.kind].speed || 1) * 1.25;
     let cx = 0, cy = 0;
     for (const m of fit) {
-      const d = dist(m.x, m.y, m.sx, m.sy), held = m.supp >= RULES.supp.pinned && !u.fleeing && !low;      // a man with his head down can still crawl
+      const crossing = m.crossingPath;
+      if (crossing?.length && dist(m.x, m.y, ...crossing[0]) < 0.25) crossing.shift();
+      const waypoint = crossing?.[0], tx = waypoint?.[0] ?? m.sx, ty = waypoint?.[1] ?? m.sy;
+      const d = dist(m.x, m.y, tx, ty), held = m.supp >= RULES.supp.pinned && !u.fleeing && !low;      // a man with his head down can still crawl
       // A man out of his place walks to it and stops when he is within a pace of it. A man in his place in a team
       // on the move keeps step with the team: his place moves a little every tick and he goes with it. (Left to
       // stop a pace short and start again he did so ten times a second, and was up and down as often.)
-      m.moving = (d > 0.4 || (u.moving && d > 1e-4)) && !held;
+      m.moving = (d > 0.4 || ((u.moving || waypoint) && d > 1e-4)) && !held;
       if (m.moving) {
         const s = Math.min(d, run * (m.supp >= RULES.supp.suppressed && !u.fleeing ? 0.75 : 1) * dt);
-        if (d > 0.02) m.dir = Math.atan2(m.sy - m.y, m.sx - m.x);      // closer than that the bearing is noise
-        m.x += (m.sx - m.x) / d * s; m.y += (m.sy - m.y) / d * s; m.anim += s * 1.4;
+        if (d > 0.02) m.dir = Math.atan2(ty - m.y, tx - m.x);      // closer than that the bearing is noise
+        const x = m.x + (tx - m.x) / d * s, y = m.y + (ty - m.y) / d * s;
+        if (this.T.water === null || !(this.T.flagsAt(x, y) & F.WATER)) {
+          m.x = x; m.y = y; m.anim += s * 1.4;
+        } else {
+          // A formation can clip a bank on a bend even when its centre has a clear route.
+          // Rejoin over the crossing instead of trying to walk straight to the new slot.
+          const wet = this.T.flagsAt(m.sx, m.sy) & F.WATER;
+          m.crossingPath = this.nav.find(MC.INF, m.x, m.y, wet ? u.x : m.sx, wet ? u.y : m.sy);
+          m.moving = false;
+        }
       } else if (!m.target && this.t - m.firedT > 2 && u.bld < 0) {      // halted with nothing to shoot at, he turns to face the way his team faces
         const turn = Math.atan2(Math.sin(u.facing - m.dir), Math.cos(u.facing - m.dir));
         m.dir += clamp(turn, -3 * dt, 3 * dt);
@@ -480,37 +629,61 @@ export class Game {
   eyes(side) {
     const out = [];
     for (const u of this.units) {
-      if (u.side !== side || !u.alive) continue;
-      if (u.kind === 'tank') out.push({ x: u.x, y: u.y, z: this.T.groundAt(u.x, u.y) + TANK.height, q: UNITS.tank.eyeQ, R: TANK.sight, ig: 1.2 });
+      if (u.side !== side || !u.alive || u.carrierUid != null) continue;
+      const vehicle = VEHICLES[u.kind];
+      if (vehicle) out.push({ x: u.x, y: u.y, z: this.T.groundAt(u.x, u.y) + vehicle.height, q: UNITS[u.kind].eyeQ, R: vehicle.sight, ig: 1.2, tank: u });
       else for (const m of u.men) if (m.state === OK && !(u.state === 'broken'))
-        out.push({ x: m.x, y: m.y, z: this.T.groundAt(m.x, m.y) + STANCE_EYE[Math.min(m.stance, CROUCH)], q: UNITS[u.kind].eyeQ * (m.supp >= RULES.supp.pinned ? 0.4 : 1), R: RULES.spot.R, ig: m.inB ? RULES.building.ignore : 1.2 });
+        out.push({ x: m.x, y: m.y, z: this.T.groundAt(m.x, m.y) + manObserver(this.T, m).eyeH, q: UNITS[u.kind].eyeQ * (m.supp >= RULES.supp.pinned ? 0.4 : 1), R: RULES.spot.R, ig: m.inB ? RULES.building.ignore : 1.2 });
     }
     return out;
   }
-  spotChance(eyes, x, y, base, top, mult, ig, still) {
+  spotChance(eyes, x, y, base, top, mult, ig, still, target, sight) {
     let best = 0;
     for (const e of eyes) {
       const d = dist(e.x, e.y, x, y); if (d > e.R) continue;
       const pb = clamp(1.15 - d / e.R, 0.04, 1) * e.q * mult * (still && d > 60 ? clamp(1.3 - d / 250, 0.1, 1) : 1);   // a still, silent target is hard to pick out at range
       if (pb <= best && d >= 25) continue;
-      const L = this.T.los(e.x, e.y, e.z, x, y, base, top, e.ig, ig);
+      const L = battleLOS(this, e.x, e.y, e.z, x, y, base, top, e.ig, ig, e.tank, target);
       if (L.frac <= 0) continue;
       let p = pb * Math.pow(L.frac, 0.6) * Math.exp(-1.6 * L.conceal);
       if (d < 25 && L.smoke < 1) p = Math.max(p, 0.8);      // this close he is seen, unless smoke lies between
-      if (p > best) best = p;
+      if (p > best) {
+        best = p;
+        if (sight) sight.distance = d;
+      }
     }
     return best;
   }
+  observeTarget(eyes, sight, unit, target, height, mult, ignore, still) {
+    const S = RULES.spot, t = this.t, { x, y } = target, vehicle = target === unit;
+    const base = this.T.groundAt(x, y), near = vehicle ? S.confirmTank : S.confirmInfantry;
+    if (this.rng() >= this.spotChance(eyes, x, y, base, base + height, mult, ignore, still, vehicle ? unit : null, sight)) return;
+    if (sight.distance <= near || target.visT > t || t - (target.glimpseAt ?? -Infinity) <= S.confirmWithin) {
+      target.visT = t + S.hold;
+      target.glimpseAt = null;
+      return;
+    }
+    // A single distant glimpse reports a patch of ground. Only another glimpse of the same target can confirm it.
+    target.glimpseAt = t;
+    if (unit.roughContact?.t === t) return;
+    const grid = S.roughGrid;
+    unit.roughContact = {
+      x: Math.min(this.map.w, (Math.floor(x / grid) + .5) * grid),
+      y: Math.min(this.map.h, (Math.floor(y / grid) + .5) * grid),
+      t,
+    };
+  }
   stepSpotting() {
-    const S = RULES.spot, B = RULES.building, t = this.t;
+    const S = RULES.spot, B = RULES.building, t = this.t, sight = { distance: Infinity };
     for (let side = 0; side < 2; side++) {
       const eyes = this.eyes(1 - side);      // the other side looks at this side's units
       for (const u of this.units) {
-        if (u.side !== side || !u.alive) continue;
+        if (u.side !== side || !u.alive || u.carrierUid != null) continue;
+        const vehicle = VEHICLES[u.kind];
         let seen = false, vt = -1;
-        if (u.kind === 'tank') {
-          const g = this.T.groundAt(u.x, u.y), mult = 1.6 * (Math.abs(u.speed) > 0.3 ? 1.6 : 1) * (t - u.firedT < S.fired ? 3 : 1);
-          if (this.rng() < this.spotChance(eyes, u.x, u.y, g, g + TANK.height, mult, 1.2, false)) u.visT = t + S.hold;
+        if (vehicle) {
+          const mult = (u.kind === 'tank' ? 1.6 : 1.3) * (Math.abs(u.speed) > 0.3 ? 1.6 : 1) * (t - u.firedT < S.fired ? 3 : 1);
+          this.observeTarget(eyes, sight, u, u, vehicle.height, mult, 1.2, false);
           seen = u.visT > t;
         } else {
           for (const m of u.men) {
@@ -518,25 +691,34 @@ export class Game {
             const firing = t - m.firedT < S.fired;
             let mult = STANCE_SPOT[m.stance] * (m.moving ? (u.low ? RULES.sneakSpot : 1.6) : 1) * (firing ? 3 : 1);
             if (m.inB) mult *= firing ? B.spotFiring : B.spot;
-            if (u.order.ambush && !firing && !m.moving) mult *= 0.5;
-            const g = this.T.groundAt(m.x, m.y);
-            if (this.rng() < this.spotChance(eyes, m.x, m.y, g, g + STANCE_H[m.stance], mult, m.inB ? B.ignore : 1.2, !firing && (!m.moving || u.low))) m.visT = t + S.hold;
+            if ((u.fireMode === 'hold' || u.fireMode === 'ambush') && !firing && !m.moving) mult *= 0.5;
+            this.observeTarget(eyes, sight, u, m, STANCE_H[m.stance], mult, m.inB ? B.ignore : 1.2, !firing && (!m.moving || u.low));
             if (m.visT > vt) vt = m.visT;
           }
           u.visT = vt; seen = vt > t;      // the team is in sight for as long as any of its men is
         }
         if (seen) {
+          u.roughContact = null;
           if (!u.lastSeen || t - u.lastSeen.t > 20) {      // first seen, or seen again after a while out of sight
-            this.ev({ type: 'spotted', side: 1 - side, x: u.x, y: u.y, kind: u.kind });
-            if (u.kind === 'tank') this.say(1 - side, 'spotted', `Enemy tank spotted at ${this.nearestLandmark(u.x, u.y).name}`, u.x, u.y);      // the one sighting called on the net
+            const at = this.nearestLandmark(u.x, u.y).name;
+            this.ev({ type: 'spotted', side: 1 - side, uid: u.uid, x: u.x, y: u.y, kind: u.kind, at });
+            this.say(1 - side, 'spotted', `Enemy ${contactLabel(u.kind)} spotted at ${at}`, u.x, u.y);
           }
           if (!u.stood || dist(u.stood.x, u.stood.y, u.x, u.y) > STOOD) u.stood = { x: u.x, y: u.y, t };      // where, and since when, the enemy has seen it standing where it stands
-          u.lastSeen = { x: u.x, y: u.y, t, men: u.kind === 'tank' ? 0 : u.men.filter(m => m.state === OK && m.visT > t).length };
+          u.lastSeen = { x: u.x, y: u.y, t, men: vehicle ? 0 : u.men.filter(m => m.state === OK && m.visT > t).length };
         }
       }
       // the fallen are seen where they fell once anyone looks closely
       for (const m of this.men) if (m.side === side && m.state !== OK && !m.bodySeen) for (const e of eyes) if (dist(e.x, e.y, m.x, m.y) < 45) { m.bodySeen = true; break; }
     }
+  }
+  roughContacts(side) {
+    const out = [];
+    for (const u of this.units) {
+      const c = u.roughContact;
+      if (u.side !== side && c && u.visT <= this.t && this.t - c.t < RULES.spot.roughLife) out.push({ ...c, uid: u.uid });
+    }
+    return out;
   }
   // what a side knows of the enemy: units in sight now (age 0) and those seen within the last minute. still: the
   // seconds the unit had stood within a few metres of that place when it was last seen
@@ -544,7 +726,7 @@ export class Game {
     const out = [], t = this.t;
     for (const u of this.units) {
       if (u.side === side || !u.lastSeen || !u.alive) continue;
-      const vis = u.visT > t, age = vis ? 0 : Math.round(t - u.lastSeen.t);
+      const vis = u.visT > t, age = vis ? 0 : Math.max(1, Math.round(t - u.lastSeen.t));
       if (age > RULES.spot.lastSeen) continue;
       out.push({ id: 'c' + u.uid, uid: u.uid, kind: u.kind, x: vis ? u.x : u.lastSeen.x, y: vis ? u.y : u.lastSeen.y, age, men: u.lastSeen.men, moving: vis && u.moving, firing: vis && t - u.firedAt < 3, inBuilding: vis && u.bld >= 0, still: u.stood ? Math.round(u.lastSeen.t - u.stood.t) : 0 });
     }
@@ -556,7 +738,7 @@ export class Game {
     const R = RULES.flag;
     for (const f of this.flags) {
       const n = [0, 0];
-      for (const m of this.men) if (m.state === OK && m.unit.state !== 'broken' && m.unit.state !== 'pinned' && dist(m.x, m.y, f.x, f.y) <= f.r) n[m.side]++;
+      for (const m of this.men) if (m.state === OK && m.unit.carrierUid == null && m.unit.state !== 'broken' && m.unit.state !== 'pinned' && dist(m.x, m.y, f.x, f.y) <= f.r) n[m.side]++;
       f.n = n;
       const taker = n[0] && !n[1] ? 0 : n[1] && !n[0] ? 1 : -1;
       if (taker >= 0 && taker !== f.owner) {
@@ -570,32 +752,75 @@ export class Game {
     }
   }
   held(side) { return this.flags.filter(f => f.owner === side).length; }
+  get deadline() { return this.churchHoldUntil ?? this.matchTime; }
   strength(side) { let n = 0; for (const u of this.units) if (u.side === side && u.alive && u.state !== 'broken') n++; return n; }
   checkEnd() {
     if (this.over) return;
     const A = this.attacker, D = this.defender;
-    const end = (winner, reason) => { this.over = { winner, reason, t: this.t, flags: [this.held(0), this.held(1)] }; this.say(-1, 'end', `${this.sides[winner].name} wins: ${reason}`); this.ev({ type: 'end', winner }); };
+    const end = (winner, reason) => {
+      this.over = { winner, reason, t: this.t, flags: [this.held(0), this.held(1)] };
+      this.say(-1, 'end', winner === null ? `Draw: ${reason}` : `${this.sides[winner].name} wins: ${reason}`);
+      this.ev({ type: 'end', winner });
+    };
+    if (this.control) {
+      const blue = this.strength(0), red = this.strength(1);
+      if (blue !== red && (!blue || !red)) return end(blue ? 0 : 1, 'the opposing force broke');
+      if ((!blue && !red) || this.t + 1e-8 >= this.matchTime) {
+        const lead = this.held(0) - this.held(1);
+        return lead ? end(lead > 0 ? 0 : 1, 'more crossings held') : end(null, 'crossing control was tied');
+      }
+      return;
+    }
+    if (this.church) {
+      if (this.churchHoldUntil === null && this.church.owner === A) {
+        this.churchHoldUntil = this.t + SCENARIOS.get('church').holdTime;
+        this.say(-1, 'churchhold', 'Church captured. Hold it when the three-minute countdown ends.', this.church.x, this.church.y);
+        this.ev({ type: 'churchhold' });
+      }
+      if (!this.units.some(u => u.side === A && u.alive)) return end(D, 'no Blue teams left');
+      if (this.t + 1e-8 >= this.deadline) {
+        if (this.churchHoldUntil === null) return end(D, 'the Church was never captured');
+        return this.church.owner === A ? end(A, 'Church held at the deadline') : end(D, 'Red retook the Church');
+      }
+      return;
+    }
+    if (SCENARIOS.get(this.scenario)?.objective === 'farm') {
+      if (this.held(A)) return end(A, 'Farm captured');
+      if (!this.units.some(u => u.side === A && u.alive)) return end(D, 'no teams left to take the Farm');
+      if (this.t >= this.matchTime) return end(D, 'the Farm held until time ran out');
+      return;
+    }
     if (this.held(A) === this.flags.length) return end(A, 'all three flags taken');
     for (const s of [A, D]) { const all = this.units.reduce((n, u) => n + (u.side === s ? 1 : 0), 0); if (all - this.strength(s) >= Math.ceil(all * RULES.breakShare)) return end(1 - s, `${this.sides[s].name} force broken`); }
-    if (this.t >= RULES.matchTime) return end(this.held(A) >= 2 ? A : D, this.held(A) >= 2 ? 'two flags held at the end' : 'the defence held');
+    if (this.t >= this.matchTime) return end(this.held(A) >= 2 ? A : D, this.held(A) >= 2 ? 'two flags held at the end' : 'the defence held');
   }
 
   // ---- one step ----------------------------------------------------------------------------------------------
   step(dt = RULES.dt) {
     if (this.over) return;
+    this.startBattle();
     this.t += dt; this.tickN++;
     for (const m of this.men) { m.px = m.x; m.py = m.y; }
-    for (const u of this.units) { u.px = u.x; u.py = u.y; if (u.kind === 'tank') { u.pdir = u.dir; u.ptdir = u.tdir; } }
+    for (const u of this.units) { u.px = u.x; u.py = u.y; }
+    for (const v of this.vehicles) { v.pdir = v.dir; v.ptdir = v.tdir; }
     // neither side always acts first: the order of the units flips every tick
     const us = this.units, n = us.length, fwd = (this.tickN & 1) === 0;
-    for (let i = 0; i < n; i++) { const u = us[fwd ? i : n - 1 - i]; if (!u.alive) continue; if (u.kind === 'tank') stepTank(this, u, dt); else { this.stepUnit(u, dt); if (u.mission && u.alive) stepMortar(this, u); } }
+    for (let i = 0; i < n; i++) {
+      const u = us[fwd ? i : n - 1 - i];
+      if (!u.alive || u.carrierUid != null) continue;
+      if (isVehicle(u.kind)) stepVehicle(this, u, dt);
+      else { this.stepUnit(u, dt); if (u.mission && u.alive) stepMortar(this, u); }
+    }
+    for (const v of this.vehicles) syncPassengers(this, v);
+    if (this.mines.length) stepMines(this);
     if (this.tickN % SPOT_EVERY === 0) this.stepSpotting();
     stepCombat(this, dt, fwd);
     stepShells(this, dt);
     stepArtillery(this, dt);
     stepRounds(this);
     stepSmoke(this, dt);
-    if (this.tickN % MORALE_EVERY === 0) stepMorale(this, MORALE_EVERY * dt);
+    if (this.tickN % MORALE_EVERY === 0) { stepFlameFires(this); stepMorale(this, MORALE_EVERY * dt); detectMines(this); }
+    for (const u of this.units) if (u.special) stepSpecial(this, u);
     this.stepFlags(dt);
     for (let i = this.fires.length - 1; i >= 0; i--) if (this.fires[i].until < this.t) this.fires.splice(i, 1);
     this.checkEnd();
@@ -606,8 +831,14 @@ export class Game {
     let h = 2166136261 >>> 0;
     const mix = (v) => { h ^= Math.round(v * 100) | 0; h = Math.imul(h, 16777619) >>> 0; };
     for (const m of this.men) { mix(m.x); mix(m.y); mix(m.state); mix(m.supp); }
-    for (const u of this.units) { mix(u.x); mix(u.y); mix(u.morale); if (u.kind === 'tank') mix(u.hp); }
+    for (const u of this.units) {
+      mix(u.x); mix(u.y); mix(u.morale);
+      if (isVehicle(u.kind)) mix(u.hp);
+      if (u.carrierUid != null) mix(u.carrierUid + 1);
+      if (u.kind === 'humvee') { mix(u.he); mix(u.smk); }
+    }
     for (const f of this.flags) mix(f.owner);
+    for (const m of this.mines) { mix(m.x); mix(m.y); mix(m.kind === 'ap' ? 1 : 2); mix(m.spent ? 1 : 0); }
     return h;
   }
 }

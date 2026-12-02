@@ -16,6 +16,7 @@ package-lock.json
 *.md
 *.log
 .wrangler
+.perf-reports
 dev
 assets/atlas/repaint
 docs
