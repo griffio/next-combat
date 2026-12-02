@@ -1,0 +1,17 @@
+default_permissions = "asset-generation"
+
+[features]
+network_proxy = true
+
+[permissions.asset-generation]
+extends = ":workspace"
+
+[permissions.asset-generation.network]
+enabled = true
+
+[permissions.asset-generation.network.domains]
+"api.elevenlabs.io" = "allow"
+"api.cloudflare.com" = "allow"
+"registry.npmjs.org" = "allow"
+"proxy.golang.org" = "allow"
+"github.com" = "allow"
