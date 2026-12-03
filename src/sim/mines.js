@@ -10,6 +10,7 @@ export const MINES = {
 };
 
 export function minesLeft(g, side, kind) {
+  if (g.map.allowMines === false) return 0;
   return MINES[kind].count - g.mines.filter(m => m.side === side && m.kind === kind).length;
 }
 

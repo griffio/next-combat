@@ -146,7 +146,7 @@ class App {
   startScenario(scenario) {
     const setup = SCENARIOS.get(scenario);
     if (!setup || this.starting) return;
-    this.start({ scenario, role: 'attack', tier: 'recruit', seed: setup.seed, sky: setup.sky });
+    this.start({ scenario, role: setup.blueRole ?? 'attack', tier: 'recruit', seed: setup.seed, sky: setup.sky });
   }
   retryDeployment() {
     if (this.screen === 'debrief' && this.deployment) this.start(this.startOpts, this.deployment);
@@ -178,21 +178,22 @@ class App {
     this.tier = tier; this.scripted = [(!setup || g.control) && Q.has('autoplay') && !this.perf?.firefight ? new ScriptedCommander(g, 0) : null, new ScriptedCommander(g, 1)];
     if (deployment) restoreDeployment(g, deployment);
     this.remote = null; this.downLog = []; this.intercepts = [];
-    this.deploying = !setup && !deployment && !this.perf && !Q.has('autoplay') && Q.get('deploy') !== '0'; this.mineMode = null; this.dragUnit = null; this.deploymentView = null;
+    this.deploying = (!setup || setup.manualDeployment === true) && !deployment && !this.perf && !Q.has('autoplay') && Q.get('deploy') !== '0'; this.mineMode = null; this.dragUnit = null; this.deploymentView = null;
     this.gfx.setSky(this.skies.includes(sky) ? sky : this.skies[Math.abs(Math.floor(seed)) % this.skies.length]);
     this.gfx.setGame(g); this.hud.newGame(g); this.minimap.setGame(g);
     this.selected.clear(); this.armed = null; this.acc = 0; this.paused = false; this.ended = false; this.fly = null;
     this.clearVis(); this.preview = this.previewJob = null;
-    const mine = g.units.filter(u => u.side === this.side);
-    this.cam.x = mine.reduce((s, u) => s + u.x, 0) / mine.length; this.cam.y = mine.reduce((s, u) => s + u.y, 0) / mine.length + (role === 'attack' ? -90 : 40);
-    this.cam.zoom = clamp(this.viewH / 420, this.minZoom(), 6);
     if (setup) {
       const { x, y, width, height } = setup.camera;
-      this.paused = !this.scripted[0];
+      this.paused = !this.deploying && !this.scripted[0];
       if (this.paused) this.speed = 1;
       this.cam.zoom = Math.min(this.viewW / width, this.viewH / height, 4);
       this.cam.x = x;
       this.cam.y = y;
+    } else {
+      const mine = g.units.filter(u => u.side === this.side);
+      this.cam.x = mine.reduce((s, u) => s + u.x, 0) / mine.length; this.cam.y = mine.reduce((s, u) => s + u.y, 0) / mine.length + (role === 'attack' ? -90 : 40);
+      this.cam.zoom = clamp(this.viewH / 420, this.minZoom(), 6);
     }
     if (deployment && !this.scripted[0]) {
       this.paused = true;

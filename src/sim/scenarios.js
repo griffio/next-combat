@@ -2,6 +2,7 @@ import { makeCrossroads } from '../world/crossroads.js';
 import { makeRelayRidge } from '../world/relay-ridge.js';
 import { makeMillCrossing } from '../world/mill-crossing.js';
 import { makeMarketWard } from '../world/market-ward.js';
+import { makeFobWadi } from '../world/fob-wadi.js';
 
 export const SCENARIOS = new Map([
   ['farm', {
@@ -49,6 +50,14 @@ export const SCENARIOS = new Map([
     forces: [{ rifle: 4, commando: 1, apc: 1 }, { rifle: 4, commando: 1, apc: 1 }],
     guide: ['TAKE THE PASSAGES', 'Stage a squad in an alley before using Ambush at the corner. The tram street is the wide approach. Hold more passages than Red at the deadline.'],
     briefing: 'Tram Gate, Market Court, and Laundry Yard start neutral. Use the sidings and back alleys to stage out of sight. Hold more passages than Red when the twelve-minute clock ends.',
+  }],
+  ['fob-wadi', {
+    seed: 41, sky: 'dusk', objective: 'hold', makeMap: makeFobWadi,
+    blueRole: 'defend', manualDeployment: true, sideNames: ['US Marines', 'Insurgents'],
+    camera: { x: 500, y: 420, width: 820, height: 680 },
+    forces: [{}, {}],
+    briefing: 'You command the US Marines (Blue). Hold the TOC against the Insurgents (Red).',
+    guide: ['HOLD THE WADI', 'Defend the TOC.'],
   }],
 ]);
 

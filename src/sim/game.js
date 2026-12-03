@@ -53,7 +53,7 @@ export class Game {
     this.control = setup?.objective === 'control';
     this.matchTime = setup?.matchTime ?? RULES.matchTime;
     if (setup) {
-      blueRole = 'attack';
+      blueRole = setup.blueRole ?? 'attack';
       forces = setup.forces;
       if (setup.attack && setup.defend) {
         this.map.spawns = {
@@ -74,7 +74,7 @@ export class Game {
     this.sides = [blueRole, redRole].map((role, id) => {
       const force = { ...(forces?.[id] || DEFAULT_FORCE[role]) };
       for (const k of Object.keys(force)) if (UNITS[k]?.role && UNITS[k].role !== role) delete force[k];
-      return { id, name: id ? 'Red' : 'Blue', role, force, arty: { left: setup ? 0 : A[role], readyAt: 0, reg: [] }, lost: 0, kills: 0 };
+      return { id, name: setup?.sideNames?.[id] ?? (id ? 'Red' : 'Blue'), role, force, arty: { left: setup ? 0 : A[role], readyAt: 0, reg: [] }, lost: 0, kills: 0 };
     });
     this.attacker = blueRole === 'attack' ? 0 : 1; this.defender = 1 - this.attacker;
     this.flags = this.map.flags.map(f => ({ ...f, r: RULES.flag.r, owner: this.control ? -1 : this.defender, prog: 0, capBy: -1 }));
@@ -784,7 +784,12 @@ export class Game {
       }
       return;
     }
-    if (SCENARIOS.get(this.scenario)?.objective === 'farm') {
+    const objective = SCENARIOS.get(this.scenario)?.objective;
+    if (objective === 'hold') {
+      if (this.t >= this.deadline) return end(this.flags[0].owner, 'TOC held at the deadline');
+      return;
+    }
+    if (objective === 'farm') {
       if (this.held(A)) return end(A, 'Farm captured');
       if (!this.units.some(u => u.side === A && u.alive)) return end(D, 'no teams left to take the Farm');
       if (this.t >= this.matchTime) return end(D, 'the Farm held until time ran out');

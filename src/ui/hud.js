@@ -125,7 +125,7 @@ export class Hud {
   deploying(on) { $('deploy').classList.toggle('hidden', !on); if (on) $('feed').innerHTML = ''; }
   drawMineControls() {
     const app = this.app, g = app.game, controls = $('mine-controls');
-    const show = app.deploying && g.defender === app.side;
+    const show = app.deploying && g.defender === app.side && g.map.allowMines !== false;
     controls.classList.toggle('hidden', !show);
     if (!show) return;
     for (const button of controls.querySelectorAll('button')) {
@@ -158,7 +158,8 @@ export class Hud {
   lobbyNote(text) { $('lobby-note').textContent = text; }
 
   newGame(g) {
-    $('deploy-copy').textContent = g.sides[this.app.side].role === 'defend'
+    const setup = SCENARIOS.get(g.scenario);
+    $('deploy-copy').textContent = setup?.manualDeployment ? setup.briefing : g.sides[this.app.side].role === 'defend'
       ? 'Drag teams into buildings, trenches or foxholes to preview sightlines. Choose a mine type and tap clear ground inside your zone. Friendly troops can pass over your mines.'
       : 'Drag a team inside the marked zone to preview sightlines before dropping it, or select a team and tap the ground. Fire lanes tests overlap with other selected teams.';
     this.drawMineControls();
@@ -220,7 +221,7 @@ export class Hud {
       if (churchLost) guideDetail = 'Take back the Church before the original countdown runs out.';
       else if (holdingChurch) guideDetail = 'Control the Church when the countdown ends.';
       else guideDetail = 'The first capture starts the three-minute countdown. Take the Farm and Orchard Hill to keep their defenders out of the counterattack.';
-    } else if (g.control) {
+    } else if (SCENARIOS.get(g.scenario)?.guide) {
       [guideTitle, guideDetail] = SCENARIOS.get(g.scenario).guide;
     } else if (g.scenario === 'farm-specialists') {
       guideTitle = 'TAKE THE FARM';

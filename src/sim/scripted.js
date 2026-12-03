@@ -81,6 +81,7 @@ export class ScriptedCommander {
   tick(dt) {
     if (this.g.over || (this.acc += dt) < 5) return;
     this.acc = 0;
+    if (!this.g.units.length) return;
     if (this.g.control) return this.contestCrossings();
     this.checkFire();
     if (this.role === 'attack') this.attack();
