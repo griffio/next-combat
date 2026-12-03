@@ -13,6 +13,8 @@ const WI = { rifle: 0, sniper: 1, rocket: 2, lmg: 3, hmg: 3 };
 const COMMANDO_TINT = [0.72, 0.74, 0.78];     // commandos wear dark kit: their legs (shared with everyone) are darkened to match
 const PROP_SPRITES = { crates: 'prop_farm_crates', barrels: 'prop_farm_barrels', grave: 'prop_church_grave', fruit: 'prop_orchard_spill' };
 const VEHICLE_PARTS = { tank: ['hull', 'turret'], apc: ['hull'], humvee: ['hull', 'turret'] };
+// Match the wheeled vehicles to the tank's current rendered length, then give the tank a 20% visual increase.
+const VEHICLE_RENDER_SCALE = { tank: 1.2, apc: 9.1 / 6.8, humvee: 9.1 / 4.9 };
 // every sprite name this renderer asks the atlas for
 export function spriteNames() {
   const out = [];
@@ -271,9 +273,10 @@ export class Scene {
       const st = this.st(u);
       if (!wreck && dt > 0) stampVehicleTracks(this.r, map, u, st);
       const x = lerp(u.px, u.x), y = lerp(u.py, u.y);
-      const dir = u.pdir + normAngle(u.dir - u.pdir) * ik, vs = Math.min(2.2, Math.max(1, 2.3 * pxm));
+      const dir = u.pdir + normAngle(u.dir - u.pdir) * ik, vs = Math.min(2.2, Math.max(1, 2.3 * pxm)) * VEHICLE_RENDER_SCALE[u.kind];
       const hw = spec.hullLength / 2 * vs, hh = spec.hullWidth / 2 * vs, height = (wreck ? spec.coverHeight - 0.1 : spec.height) * vs;
-      if (shadowInView(x, y, hw, hh, height)) SW.push(x, y, hw, hh, dir, 1, height, 1, 0, 0, 1, 0);
+      const penumbra = 0.3;
+      if (shadowInView(x, y, hw, hh, height, penumbra)) SW.push(x, y, hw, hh, dir, 1, height, 0.72, 0, 0, 0, penumbra);
       if (!inView(x, y, 14)) continue;
       const tdir = u.ptdir + normAngle(u.tdir - u.ptdir) * ik, ca = Math.cos(dir), sa = Math.sin(dir);
       const [hull, tur] = sp.vehicles[u.kind][u.side];
