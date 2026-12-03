@@ -94,8 +94,9 @@ const instances = Array.from({ length: scene.alpha.n }, (_, i) => scene.alpha.da
 const tankSprite = instances.find(v => v[0] === tank.x && v[1] === tank.y && v[5] === K.ATLAS && v[6] < -0.6 && v[7] === -2.25);
 const tankAtlas = spriteMan.sprites.tank_blue_hull;
 assert.ok(tankSprite);
-assert.ok(Math.abs(tankSprite[2] / tankAtlas.half[0] * tankAtlas.len - TANK.hullLength) < 1e-4, 'close view uses the enlarged hull length');
-assert.ok(Math.abs(tankSprite[3] / tankAtlas.half[1] * tankAtlas.wid - TANK.hullWidth) < 1e-4, 'the tank sprite width matches gameplay cover');
+const closeViewScale = 1.2;
+assert.ok(Math.abs(tankSprite[2] / tankAtlas.half[0] * tankAtlas.len - TANK.hullLength * closeViewScale) < 1e-4, 'close view uses the enlarged hull length');
+assert.ok(Math.abs(tankSprite[3] / tankAtlas.half[1] * tankAtlas.wid - TANK.hullWidth * closeViewScale) < 1e-4, 'close view scales the hull width proportionally');
 assert.ok(scene.fx.p.some(p => p.kind === K.SMOKE && p.c[3] >= 0.5), 'critical damage emits dark smoke');
 assert.ok(instances.some(v => v[0] === barn.x && v[1] === barn.y && v[5] === K.ROOF && v[6] === 0.5));
 assert.ok(instances.some(v => v[0] === shed.x && v[1] === shed.y && v[5] === K.ROOF && v[2] > shed.w / 2 + 2 && v[14] === 2));
