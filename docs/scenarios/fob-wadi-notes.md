@@ -77,3 +77,60 @@ The remaining planned owner decisions are conditional. T7.1 requires approval be
 On the pre-feature revision, the graphics test expects the rendered close-up tank hull to have gameplay dimensions. Commit `d2cf868` multiplied its rendered dimensions by 1.2 in `src/gpu/scene.js`. Running `node tools/battlefield-graphics-test.mjs` fails at the hull-length assertion on line 97. The owner approved committing this survey with that existing failure recorded. The formal baseline screenshot and measurement record belong to T0.2.
 
 T0.1 verification on this checkout: `npm test` exited 1 at that graphics assertion. Crossroads completed all 60 default matches with 37 attacker wins (62%), mean duration 11.3 minutes, and matching determinism checks. The three named-scenario tests and the camera, battle-review, transport, replay and perf-report tests passed when run individually. This task adds documentation only.
+
+## T0.2 pre-feature baseline
+
+Measured at `9020be2fb5602b82cb1e6b58447643c04c8131eb` with Node 26.13.1 and npm 11.20.0. `npm install` found the dependencies up to date and audited nine packages with zero reported vulnerabilities.
+
+### Headless results
+
+`npm test` ran `node tools/sim-test.mjs --seeds 30`. With standard Crossroads forces, match seeds 1–30 each ran once with Blue attacking and once with Blue defending, on terrain seed 7.
+
+| Measure | Baseline |
+| --- | --- |
+| Attacker wins | 37/60 (61.7%), inside the existing 35–65% band |
+| Mean match duration | 11.3 game minutes |
+| Mean infantry losses | Attacker 32.1 of 58, defender 17.3 of 28 |
+| Repeatability and force checks | Same-seed determinism passed. All eight extra odd-force matches finished. |
+
+The full command exited 1 at `tools/battlefield-graphics-test.mjs:97` on the known close-view tank hull-length assertion. All preceding test commands passed. The six commands after that assertion passed when run individually with `node tools/<name>-test.mjs` for `perf-report`, `firefight-replay`, `transport-vehicles`, `relay-ridge`, `mill-crossing` and `market-ward`.
+
+The three named control-scenario fixtures each play one scripted match at their registry seed. Their repeatable comparison points are first contact and completion time. Only the Crossroads harness above measures a win rate.
+
+| Scenario | Seed | First contact | Completion |
+| --- | ---: | ---: | ---: |
+| Relay Ridge | 37 | 131.0 s | 720 s |
+| Mill Crossing | 52 | 111.5 s | 720 s |
+| Market Ward | 73 | 123.0 s | 720 s |
+
+### Dusk reference
+
+[Relay Ridge at dusk, opening deployment](../screenshots/relay-ridge-dusk-baseline.png). The paused opening shows the objective flags, terrain, unit cards and minimap. Match and terrain seed are 37, simulation tick is 0, and the HUD reads 12:00. Camera centre is (505, 622) with zoom 2.1052631578947367. Viewport and render target are both 1600 × 1000 at DPR 1. The screenshot harness reported zero page warnings and errors.
+
+From the repo root, run `PORT=18242 node serve.mjs`. In another shell, capture the opening with the command below. The scenario starts paused with its authored afternoon sky. The capture sets the renderer to dusk and draws at visual time zero.
+
+```sh
+node dev/shot.mjs 'http://127.0.0.1:18242/?scenario=relay-ridge' \
+  /tmp/relay-ridge-dusk-comparison.png \
+  --w 1600 --h 1000 --dpr 1 --wait 1500 --wait2 800 --port 19337 \
+  --eval 'const app = window.nextCombat;
+    if (app.game.scenario !== "relay-ridge" || app.game.seed !== 37 ||
+        app.game.tickN !== 0 || !app.paused) throw Error("Unexpected opening state");
+    app.gfx.setSky("dusk");
+    app.time = 0;
+    app.drawView(false, true, 0);
+    return {sky: app.gfx.skyName, camera: app.cam, tick: app.game.tickN};'
+```
+
+This capture used macOS 15.7.9 and Chromium Headless Shell 149.0.7827.55 with SwiftShader. The session's regular Chrome startup and native Metal rendering failed. To reproduce the software backend, set `NODE_USE_ENV_PROXY=0` and point `CHROME` at a temporary launcher such as the following with `CHROMIUM_SHELL` set to the installed headless-shell binary. The launcher replaces the harness's Metal flag and uses its fresh temporary profile. Use matching browser and backend settings for pixel comparisons.
+
+```bash
+#!/bin/bash
+args=()
+for arg in "$@"; do
+  [[ "$arg" == --use-angle=* ]] || args+=("$arg")
+done
+exec "$CHROMIUM_SHELL" --single-process --in-process-gpu --no-sandbox \
+  --no-proxy-server --use-angle=swiftshader --enable-unsafe-swiftshader \
+  --use-webgpu-adapter=swiftshader --disable-features=SkiaGraphite "${args[@]}"
+```
