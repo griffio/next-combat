@@ -3,13 +3,22 @@ import { clamp, dist, normAngle, turnToward } from '../util.js';
 import { F } from '../world/terrain.js';
 import { MC, vehicleNavClass } from './nav.js';
 import { W, TANK, VEHICLES, UNITS, RULES, OK, STANCE_H, WADI_CANE } from './data.js';
-import { rangeFactor, tankCoax, tankCannon, fireShell } from './combat.js';
+import { rangeFactor, tankCoax, tankCannon, technicalMachineGun, fireShell } from './combat.js';
 import { battleLOS } from './vehicle-cover.js';
 
 const DUEL_GRACE = 3;      // seconds a tank halted to fight an enemy tank waits after losing sight of him before it drives on
 
+export function vehicleFireError(u) {
+  if (u.kind === 'apc') return 'the APC is unarmed';
+  if (u.crew && u.crew.gunner.state !== OK) return 'the gunner is out of action';
+  return null;
+}
+
 export function vehicleOrder(g, u, ord, refuse) {
-  if (u.kind === 'apc' && ord.type === 'fire') return refuse('the APC is unarmed');
+  if (ord.type === 'fire') {
+    const why = vehicleFireError(u);
+    if (why) return refuse(why);
+  }
   const goes = (ord.type === 'move' || ord.type === 'sneak' || ord.type === 'rush' || ord.type === 'defend') && dist(u.x, u.y, ord.x, ord.y) > 8;   // told to go where it already is: it stays
   if (goes) {
     if (u.immob) return refuse('immobilised: cannot move');
@@ -39,9 +48,9 @@ function crush(g, u) {
   }
 }
 
-function pickTarget(g, u) {
-  const T = g.T, w = W.cannon, t = g.t, ez = T.groundAt(u.x, u.y) + 2.1;
-  for (const tk of g.vehicles) {
+function pickTarget(g, u, w = W.cannon) {
+  const T = g.T, t = g.t, ez = T.groundAt(u.x, u.y) + (u.crew ? VEHICLES[u.kind].height : 2.1);
+  if (w.vsVeh) for (const tk of g.vehicles) {
     if (tk.side === u.side || !tk.alive || tk.visT <= t) continue;
     const d = dist(u.x, u.y, tk.x, tk.y), b = T.groundAt(tk.x, tk.y);
     if (d <= w.range && battleLOS(g, u.x, u.y, ez, tk.x, tk.y, b, b + VEHICLES[tk.kind].height, 3, 3, u, tk).frac > 0.3) return { tank: tk };
@@ -60,6 +69,33 @@ function pickTarget(g, u) {
     if (battleLOS(g, u.x, u.y, ez, e.x, e.y, b, b + (e.inB ? 1.6 : STANCE_H[e.stance]), 3, e.inB ? 3.2 : 1.2, u).frac > 0.1) return { man: e };
   }
   return null;
+}
+
+function stepTechnical(g, u, spec, dt) {
+  for (const member of Object.values(u.crew)) member.supp = Math.max(0, member.supp - RULES.supp.decay * dt);
+  u.cdMain = Math.max(0, u.cdMain - dt);
+  if (u.order.type === 'fire' && g.t > u.order.until) u.order.type = 'hold';
+  if (u.crew.gunner.state !== OK || u.crew.gunner.supp >= RULES.supp.pinned || u.moving) {
+    u.target = null; u.pickT = 0;
+    return;
+  }
+  const w = W[spec.weapon];
+  if ((u.pickT = (u.pickT || 0) - dt) <= 0) {
+    u.pickT = 0.7;
+    const target = pickTarget(g, u, w), previous = u.target;
+    if (target && (target.man !== previous?.man || target.x !== previous?.x || target.y !== previous?.y)) u.aimT = w.aim;
+    u.target = target;
+  }
+  const target = u.target;
+  if (!target) { u.tdir = turnToward(u.tdir, u.dir, spec.turret * dt); return; }
+  const man = target.man;
+  if (man && (man.state !== OK || man.visT <= g.t || man.unit.carrierUid != null)) { u.target = null; u.pickT = 0; return; }
+  const dx = (man?.x ?? target.x) - u.x, dy = (man?.y ?? target.y) - u.y;
+  const d = Math.hypot(dx, dy), angle = Math.atan2(dy, dx);
+  u.tdir = turnToward(u.tdir, angle, spec.turret * dt);
+  if (d > w.range || Math.abs(normAngle(angle - u.tdir)) > 0.2) return;
+  if (u.aimT > 0) { u.aimT -= dt; return; }
+  if (u.cdMain <= 0 && technicalMachineGun(g, u, w, target, d)) u.cdMain = w.rate;
 }
 
 function drive(g, u, spec, dt, duel = false) {
@@ -195,6 +231,7 @@ export function stepVehicle(g, u, dt) {
   if (u.kind === 'tank') { stepTank(g, u, dt); return; }
   const spec = VEHICLES[u.kind];
   drive(g, u, spec, dt);
+  if (u.crew) { stepTechnical(g, u, spec, dt); return; }
   if (u.kind !== 'humvee') return;
   u.cdMain = Math.max(0, u.cdMain - dt);
   if (!u.volley) { u.tdir = turnToward(u.tdir, u.dir, spec.turret * dt); return; }

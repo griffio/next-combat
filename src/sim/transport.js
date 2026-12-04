@@ -6,24 +6,28 @@ import { distanceToHull } from './vehicle-cover.js';
 const BLOCKED = F.BUILDING | F.WALL | F.HEDGE | F.WRECK | F.PREPARED | F.WATER | F.ROCK | F.WIRE;
 const fail = why => ({ ok: false, why });
 export const transportStopped = u => !u.path && Math.abs(u.speed) <= 0.3;
+const carrierName = u => u.kind === 'apc' ? 'APC' : 'technical';
 
 export function loadCheck(g, carrier, squad) {
-  if (g.over || carrier.kind !== 'apc' || !carrier.alive) return fail('select an operational APC');
-  if (carrier.passengerUid != null) return fail('the APC already carries a squad');
-  if (!transportStopped(carrier)) return fail('stop the APC before loading');
-  if (!squad?.alive || squad.side !== carrier.side || squad.kind !== 'rifle') return fail('select a friendly rifle squad');
+  const spec = VEHICLES[carrier.kind], name = carrierName(carrier);
+  if (g.over || !spec?.seats || !carrier.alive) return fail(`select an operational ${spec?.seats ? name : 'APC'}`);
+  if (carrier.passengerUid != null) return fail(`the ${name} already carries a squad`);
+  if (carrier.crew && carrier.immob) return fail('the technical is disabled');
+  if (!transportStopped(carrier)) return fail(`stop the ${name} before loading`);
+  const passengerKind = spec.passengerKind ?? 'rifle';
+  if (!squad?.alive || squad.side !== carrier.side || squad.kind !== passengerKind) return fail(`select a friendly ${passengerKind === 'fighter' ? 'fighter group' : 'rifle squad'}`);
   if (squad.carrierUid != null) return fail('the squad is already aboard');
   if (squad.state === 'broken' || squad.fleeing) return fail('the squad must rally before loading');
   const fit = squad.men.filter(m => m.state === OK);
-  if (!fit.length || fit.length > VEHICLES.apc.seats) return fail('the squad does not fit');
-  if (fit.some(m => distanceToHull(carrier, m.x, m.y) > RULES.transport.loadRange)) return fail(`bring the whole squad within ${RULES.transport.loadRange} m of the APC`);
+  if (!fit.length || fit.length > spec.seats) return fail('the squad does not fit');
+  if (fit.some(m => distanceToHull(carrier, m.x, m.y) > RULES.transport.loadRange)) return fail(`bring the whole squad within ${RULES.transport.loadRange} m of the ${name}`);
   for (const m of fit) {
     // Allow a team to come out of its own building. A different wall or building cuts off the approach.
     const d = dist(m.x, m.y, carrier.x, carrier.y);
     for (let i = 2; i < d; i += 1.5) {
       const x = m.x + (carrier.x - m.x) * i / d, y = m.y + (carrier.y - m.y) * i / d;
       const flags = g.T.flagsAt(x, y);
-      if ((flags & F.ROCK) || ((flags & (BLOCKED & ~F.PREPARED)) && !(m.inB && g.T.bldAt(x, y) === squad.bld))) return fail('the squad needs a clear path to the APC');
+      if ((flags & F.ROCK) || ((flags & (BLOCKED & ~F.PREPARED)) && !(m.inB && g.T.bldAt(x, y) === squad.bld))) return fail(`the squad needs a clear path to the ${name}`);
     }
   }
   return { ok: true, fit };
@@ -96,9 +100,10 @@ export function releaseRifle(g, carrier, squad, fit, places) {
 }
 
 export function unloadPlan(g, carrier) {
-  if (g.over || carrier.kind !== 'apc' || !carrier.alive) return fail('select an operational APC');
-  if (carrier.passengerUid == null) return fail('the APC is empty');
-  if (!transportStopped(carrier)) return fail('stop the APC before unloading');
+  const hasSeats = VEHICLES[carrier.kind]?.seats, name = carrierName(carrier);
+  if (g.over || !hasSeats || !carrier.alive) return fail(`select an operational ${hasSeats ? name : 'APC'}`);
+  if (carrier.passengerUid == null) return fail(`the ${name} is empty`);
+  if (!transportStopped(carrier)) return fail(`stop the ${name} before unloading`);
   const squad = g.units[carrier.passengerUid], fit = squad.men.filter(m => m.state === OK);
   const places = dismountPlaces(g, carrier, fit.length);
   if (places.length < fit.length) return fail('no room to unload here');

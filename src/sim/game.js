@@ -11,7 +11,7 @@ import { Nav, MC, vehicleNavClass } from './nav.js';
 import { UNITS, VEHICLES, isVehicle, contactLabel, DEFAULT_FORCE, checkMarineForce, forceUnits, FORMS, formSlots, RULES, STANCE_H, STANCE_EYE, STANCE_SPOT, STAND, CROUCH, PRONE, OK, DEAD, WADI_WIRE } from './data.js';
 import { stepCombat, stepShells, stepArtillery, callArtillery, throwSmoke, stepSmoke } from './combat.js';
 import { stepMorale } from './morale.js';
-import { stepVehicle, vehicleOrder, grenadeVolleyOrder, grenadeVolleyPlan } from './vehicles.js';
+import { stepVehicle, vehicleOrder, vehicleFireError, grenadeVolleyOrder, grenadeVolleyPlan } from './vehicles.js';
 import { loadCheck, loadRifle, unloadPlan, unloadRifle, syncPassengers } from './transport.js';
 import { cleanNames, builtinNames } from './names.js';
 import { mortarMission, stepMortar, stepRounds } from './mortar.js';
@@ -146,6 +146,7 @@ export class Game {
       u.cmdr = reinforcement ? u.label : `${spec.ranks[0]} ${this.roster[this.rosterI++].last}`;
       Object.assign(u, { dir: facing, pdir: facing, tdir: facing, ptdir: facing, speed: 0, hp: VEHICLES[kind].hp, immob: false, cdMain: kind === 'tank' ? 2 : 0, cdCoax: 1,
         target: null, aimT: 0, shockT: -99, duelT: -99, firedT: -99, wreck: false, recoil: 0 });
+      if (VEHICLES[kind].crew) u.crew = Object.fromEntries(VEHICLES[kind].crew.map(role => [role, { state: OK, supp: 0 }]));
       this.vehicles.push(u);
     }
     this.units.push(u);
@@ -422,7 +423,8 @@ export class Game {
     if (o.type === 'load') return loadCheck(this, u, this.unit(side, o.squad));
     if (o.type === 'unload') return unloadPlan(this, u);
     if (o.type === 'fire' && u.kind === 'humvee') return grenadeVolleyPlan(this, u, 'he', o.x, o.y);
-    if (o.type === 'fire' && u.kind === 'apc') return { ok: false, why: 'the APC is unarmed' };
+    const fireError = o.type === 'fire' && vehicleFireError(u);
+    if (fireError) return { ok: false, why: fireError };
     if (Object.hasOwn(SPECIAL, o.type)) return specialPlan(this, u, o.type, o.x, o.y);
     if (u.state === 'broken') return { ok: false, why: 'broken: takes no orders until it rallies' };
     const x = clamp(num(o.x) ? o.x : u.x, 4, this.map.w - 4), y = clamp(num(o.y) ? o.y : u.y, 4, this.map.h - 4), vehicle = VEHICLES[u.kind], n = u.fit;
@@ -927,6 +929,7 @@ export class Game {
     for (const u of this.units) {
       mix(u.x); mix(u.y); mix(u.morale);
       if (isVehicle(u.kind)) mix(u.hp);
+      if (u.crew) for (const member of Object.values(u.crew)) { mix(member.state); mix(member.supp); }
       if (u.carrierUid != null) mix(u.carrierUid + 1);
       if (u.kind === 'humvee') { mix(u.he); mix(u.smk); }
       if (u.flares !== undefined) mix(u.flares);

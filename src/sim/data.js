@@ -15,12 +15,12 @@ export const OK = 0, DOWN = 1, DEAD = 2;          // a man's state: fit, down (o
 // vsStruct: building hit points per hit.
 const ROCKET = { name: 'rocket launcher', eff: 120, range: 220, min: 12, rate: 8, burst: 1, acc: 0.75, sup: 0, aim: 1.5, proj: 95, he: { power: 1.6, r: 5 }, pen: 120, vsVeh: 130, vsStruct: 1 };
 export const W = {
-  rifle:  { name: 'assault rifle', eff: 200, range: 400, rate: 2.4, burst: 3, acc: 0.42, sup: 6, lethal: 0.5, aim: 0.6 },
+  rifle:  { name: 'assault rifle', eff: 200, range: 400, rate: 2.4, burst: 3, acc: 0.42, sup: 6, lethal: 0.5, aim: 0.6, softTarget: { chance: 0.20, crew: 0.10, hull: 0 } },
   lmg:    { name: 'machine gun', eff: 220, range: 450, rate: 2.0, burst: 6, acc: 0.34, sup: 9, lethal: 0.5, aim: 0.5 },      // the commandos' weapon: long bursts that keep heads down
-  hmg:    { name: 'heavy machine gun', eff: 340, range: 620, rate: 1.8, burst: 11, acc: 0.25, sup: 11, lethal: 0.5, aim: 0.7 },
-  sniper: { name: 'sniper rifle', eff: 500, range: 800, rate: 5, burst: 1, acc: 0.9, sup: 14, lethal: 0.75, aim: 2.2, fear: 5 },
+  hmg:    { name: 'heavy machine gun', eff: 340, range: 620, rate: 1.8, burst: 11, acc: 0.25, sup: 11, lethal: 0.5, aim: 0.7, softTarget: { chance: 0.24, crew: 0.22, hull: 14 } },
+  sniper: { name: 'sniper rifle', eff: 500, range: 800, rate: 5, burst: 1, acc: 0.9, sup: 14, lethal: 0.75, aim: 2.2, fear: 5, softTarget: { chance: 0.40, crew: 0.75, hull: 0 } },
   rocket: ROCKET,
-  rpg:    { ...ROCKET, pen: 0, vsVeh: 0 },
+  rpg:    { ...ROCKET, pen: 0, vsVeh: 0, softDamage: 45 },
   cannon: { name: 'tank gun', eff: 600, range: 1000, min: 20, rate: 6, burst: 1, acc: 0.85, sup: 0, aim: 1.2, proj: 420, he: { power: 2.4, r: 8 }, pen: 110, vsVeh: 120, vsStruct: 1.5 },
   coax:   { name: 'coaxial MG', eff: 400, range: 700, rate: 1.7, burst: 8, acc: 0.3, sup: 11, lethal: 0.5, aim: 0.4 },
   shell:  { name: 'artillery', he: { power: 2.4, r: 14 }, pen: 40, vsVeh: 90, vsStruct: 2 },
@@ -142,7 +142,8 @@ export const VEHICLES = {
   tank: TANK,
   apc: { len: 6.8, wid: 3, hullLength: 6.8, hullWidth: 3, height: 2.2, coverHeight: 1.9, road: 11, cross: 6, accel: 2.6, turn: 1.0, hp: 165, armor: [35, 25, 17], sight: 470, seats: 7 },
   humvee: HUMVEE,
-  technical: { ...HUMVEE, hp: 45, armor: [0, 0, 0], crew: ['driver', 'gunner'], weapon: 'hmg' },
+  technical: { ...HUMVEE, hp: 45, armor: [0, 0, 0], crew: ['driver', 'gunner'], weapon: 'hmg',
+    seats: UNITS.fighter.men.length, passengerKind: 'fighter', crewPressure: 0.45, bailoutRisk: 0.15 },
 };
 export const isVehicle = kind => Object.hasOwn(VEHICLES, kind);
 export const contactLabel = kind => !isVehicle(kind) ? 'infantry' : kind === 'tank' ? 'tank' : UNITS[kind].short;

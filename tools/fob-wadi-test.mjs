@@ -1,8 +1,9 @@
 import assert from 'node:assert/strict';
 import { explode } from '../src/sim/combat.js';
-import { checkForce, checkMarineForce, forceCost, forceUnits, KINDS, PRONE, RULES, STANCE_H, UNITS, VEHICLES, W, WADI_MARINES, WADI_WIRE } from '../src/sim/data.js';
+import { checkForce, checkMarineForce, DEAD, forceCost, forceUnits, KINDS, OK, PRONE, RULES, STANCE_H, UNITS, VEHICLES, W, WADI_MARINES, WADI_WIRE } from '../src/sim/data.js';
 import { Game } from '../src/sim/game.js';
-import { MC } from '../src/sim/nav.js';
+import { MC, Nav } from '../src/sim/nav.js';
+import { lightAt } from '../src/sim/light.js';
 import { builtinNames } from '../src/sim/names.js';
 import { SCENARIOS } from '../src/sim/scenarios.js';
 import { saveDeployment, restoreDeployment } from '../src/ui/battle-review.js';
@@ -11,7 +12,7 @@ import { deploymentPreview } from '../src/ui/deployment-preview.js';
 import { fireLanes, fireLaneSources } from '../src/ui/fire-lanes.js';
 import { unitFeedback } from '../src/ui/unit-feedback.js';
 import { mapCoordinate, viewSignForRole, worldProjection } from '../src/ui/camera.js';
-import { F } from '../src/world/terrain.js';
+import { F, Terrain } from '../src/world/terrain.js';
 import { emptyWadi } from './fob-wadi-fixture.mjs';
 
 const scenario = 'fob-wadi';
@@ -316,9 +317,11 @@ for (let i = 0; i < 6 / RULES.dt; i++) {
 assert.ok(technical.y < oldY - 5 && technical.alive, 'the technical drives as a wheeled vehicle');
 assert.equal(rpg.rockets, 2, 'the RPG team can fire through the ordinary order and combat paths');
 assert.ok(rpgLaunch);
-const hull = technical.hp;
-explode(reinforcements, technical.x, technical.y, W.rpg, rpg);
-assert.equal(technical.hp, hull, 'the RPG round has no hull damage');
+reinforcements.roster.push(...builtinNames(setup.seed, 1));
+const armoured = reinforcements.spawn(reinforcements.defender, 'T1', 'tank', 505, 230, 0);
+const hull = armoured.hp;
+explode(reinforcements, armoured.x, armoured.y, W.rpg, rpg);
+assert.equal(armoured.hp, hull, 'the RPG round does not damage armour');
 const bastion = reinforcements.buildings.find(b => b.kind === 'bastion');
 const bastionHP = bastion.hp;
 explode(reinforcements, bastion.x, bastion.y, W.rpg, rpg);
@@ -398,4 +401,98 @@ assert.deepEqual([gun.x, gun.y], [westNest.x, westNest.y]);
 assert.ok(gun.men.every(man => westNest.slots.some(([x, y]) => man.x === x && man.y === y)));
 assert.deepEqual(gun.home, { x: gateNest.x, y: gateNest.y }, 'live moves preserve the initial deployment');
 
-console.log('Hold the Wadi passed: terrain, deployment, entry and gate movement, opening fog, scripted units, and Marine MG re-siting.');
+function technicalFixture(seed, kind) {
+  const game = emptyWadi(seed), terrain = new Terrain(200, 200);
+  game.T = terrain;
+  Object.assign(game.map, { terrain, w: terrain.w, h: terrain.h, buildings: [], positions: [], trees: [] });
+  game.buildings = game.map.buildings;
+  game.nav = new Nav(terrain);
+  game.roster.push(...builtinNames(seed, 7));
+  game.t = 1140;
+  game.startBattle();
+  const infantry = game.spawn(0, 'test', kind, 60, 100, 0);
+  infantry.settled = true;
+  infantry.fireMode = 'free';
+  const truck = game.spawn(1, 'V1', 'technical', 120, 100, Math.PI);
+  // Control the contacts directly so the damage comparison uses the same view in both cases.
+  truck.visT = Infinity;
+  game.stepSpotting = () => {};
+  return { game, truck, infantry };
+}
+
+const outcomes = {};
+let rifleWound = false;
+for (const kind of ['mg', 'rifle']) {
+  outcomes[kind] = [];
+  for (let seed = 1; seed <= 10; seed++) {
+    const { game, truck } = technicalFixture(seed, kind);
+    for (let i = 0; i < 6 / RULES.dt && truck.alive; i++) game.step();
+    outcomes[kind].push(truck);
+    if (kind === 'rifle' && game.log.some(event => event.type === 'casualty' && event.text.endsWith(' wounded'))) rifleWound = true;
+  }
+}
+assert.ok(outcomes.mg.filter(truck => truck.wreck).length >= 8, 'the MG usually knocks out the technical in the short fixture');
+assert.ok(outcomes.rifle.filter(truck => truck.wreck).length <= 3, 'rifles usually leave the technical operational in the same fixture');
+assert.ok(outcomes.rifle.filter(truck => truck.alive).every(truck => truck.hp === VEHICLES.technical.hp));
+assert.ok(outcomes.rifle.some(truck => Object.values(truck.crew).some(member => member.supp > 0)));
+assert.ok(rifleWound, 'rifles can wound crew before the vehicle is written off');
+
+const mounted = technicalFixture(10, 'rifle');
+const { game: gunGame, truck: gunTruck, infantry } = mounted;
+infantry.fireMode = 'hold';
+for (const man of infantry.men) man.visT = Infinity;
+for (let i = 0; i < 3 / RULES.dt; i++) gunGame.step();
+const mountedShot = event => event.type === 'shot' && event.side === gunTruck.side && event.w === W.hmg.name;
+assert.ok(gunGame.events.some(mountedShot), 'a fit gunner fires the mounted gun at a known contact');
+gunGame.events.length = 0;
+const aim = { type: 'fire', x: 70, y: 120 };
+assert.ok(gunGame.order(gunTruck.side, gunTruck.id, aim).ok);
+for (let i = 0; i < 3 / RULES.dt; i++) gunGame.step();
+assert.ok(gunGame.events.some(event => mountedShot(event) && event.tx === aim.x && event.ty === aim.y));
+
+const silenced = technicalFixture(10, 'rifle');
+const repeated = technicalFixture(10, 'rifle');
+for (let i = 0; i < 6 / RULES.dt; i++) { silenced.game.step(); repeated.game.step(); }
+assert.equal(silenced.game.hash(), repeated.game.hash());
+assert.deepEqual(silenced.game.events, repeated.game.events);
+assert.equal(silenced.truck.crew.gunner.state, DEAD);
+assert.equal(silenced.truck.crew.driver.state, OK);
+assert.ok(silenced.truck.alive);
+silenced.infantry.fireMode = 'hold';
+for (const man of silenced.infantry.men) man.visT = Infinity;
+silenced.game.events.length = 0;
+const fire = { type: 'fire', x: silenced.infantry.x, y: silenced.infantry.y };
+assert.match(silenced.game.plan(1, silenced.truck.id, fire).why, /gunner/);
+assert.match(silenced.game.order(1, silenced.truck.id, fire).why, /gunner/);
+for (let i = 0; i < 3 / RULES.dt; i++) silenced.game.step();
+assert.ok(!silenced.game.events.some(mountedShot), 'the killed gunner silences the gun');
+
+function embarkFighters(game, carrier) {
+  const party = game.spawn(carrier.side, 'I1', 'fighter', 126, 100, Math.PI);
+  assert.ok(game.order(carrier.side, carrier.id, { type: 'load', squad: party.id }).ok);
+  assert.equal(party.carrierUid, carrier.uid);
+  assert.ok(party.men.every(man => man.x === carrier.x && man.y === carrier.y));
+  return party;
+}
+const disabled = technicalFixture(5, 'rifle');
+const evacuated = embarkFighters(disabled.game, disabled.truck);
+for (let i = 0; i < 6 / RULES.dt && disabled.truck.crew.driver.state === OK; i++) disabled.game.step();
+assert.ok(disabled.truck.alive && disabled.truck.immob && disabled.truck.crew.gunner.state === OK);
+assert.equal(evacuated.carrierUid, null, 'driver loss dismounts passengers from the disabled technical');
+
+const bailout = technicalFixture(8, 'rifle');
+const { game: bailoutGame, truck: carrier } = bailout;
+const party = embarkFighters(bailoutGame, carrier);
+assert.equal(lightAt(carrier.x, carrier.y, bailoutGame.t, bailoutGame), bailoutGame.ambientLight);
+explode(bailoutGame, carrier.x, carrier.y, W.rpg, bailout.infantry);
+assert.ok(carrier.wreck && !carrier.alive && carrier.hp === 0);
+assert.equal(party.carrierUid, null);
+assert.equal(carrier.passengerUid, null);
+assert.ok(party.fit > 0 && party.state === 'pinned');
+assert.ok(party.men.some(man => man.state === OK && Math.hypot(man.x - carrier.x, man.y - carrier.y) > 4));
+assert.ok(bailoutGame.T.flagsAt(carrier.x, carrier.y) & F.WRECK);
+assert.equal(lightAt(carrier.x, carrier.y, bailoutGame.t, bailoutGame), bailoutGame.lighting.wreck.strength);
+bailoutGame.step();
+assert.ok(!bailoutGame.nav.passable(MC.WHEEL, carrier.x, carrier.y), 'the wreck obstructs vehicle pathing');
+
+console.log('Hold the Wadi passed: terrain, deployment, entry and gate movement, opening fog, Marine MG re-siting, and technical combat.');
