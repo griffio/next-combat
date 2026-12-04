@@ -507,6 +507,7 @@ export class Renderer {
     const sky = env.sky || {};
     U[SKY_AT] = sky.cloud || 0; U[SKY_AT + 1] = sky.shade || 0; U[SKY_AT + 2] = sky.mist || 0; U[SKY_AT + 3] = this.visMix ?? 1;
     U[SKY_AT + 4] = sky.wind ? sky.wind[0] : 0; U[SKY_AT + 5] = sky.wind ? sky.wind[1] : 0; U[SKY_AT + 6] = sky.size || 160; U[SKY_AT + 7] = this.map.terrain.water ?? 0;
+    U[WADI_AT + 1] = sky.desaturation ?? 0;
     if (this.crossingData) U.set(this.crossingData, CROSSINGS_AT);
     U[SURFACE_AT] = this.map.urban ? 1 : 0;
     U[SURFACE_AT + 1] = env.terrainDetail === false ? 0 : 1;

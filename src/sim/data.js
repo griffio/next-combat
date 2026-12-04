@@ -243,6 +243,11 @@ export const WADI_WIRE = {
 export const WADI_LIGHT = {
   // Seconds on the battle clock, including lulls and the first-light transition.
   ambient: [[0, 0.55], [220, 0.40], [440, 0.28], [660, 0.18], [880, 0.10], [1140, 0.04], [1200, 0.55]],
+  // The display keeps some exposure even at the darkest playable light level.
+  nightSky: {
+    light: 0.04, tint: [0.80, 0.91, 1.12], ambient: 0.38, desaturation: 0.72,
+    shadow: 0.32, shade: 0.06, mist: 0,
+  },
   wreck: { radius: 24, strength: 0.64 },
   flame: { radius: 15, strength: 0.52 },
   flash: { radius: 12, strength: 0.72, duration: 0.2 },

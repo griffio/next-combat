@@ -134,3 +134,25 @@ exec "$CHROMIUM_SHELL" --single-process --in-process-gpu --no-sandbox \
   --no-proxy-server --use-angle=swiftshader --enable-unsafe-swiftshader \
   --use-webgpu-adapter=swiftshader --disable-features=SkiaGraphite "${args[@]}"
 ```
+
+### Wadi ambient grade
+
+These four deployment captures use scenario seed 41, a 1200 × 900 viewport at DPR 1 and the same south-up camera at (500, 510), zoom 1.26. Only the elapsed simulation time changes. The night grade keeps enough exposure to read the ridges, canal and compound at minimum ambient light.
+
+| Ambient | Time | Capture |
+| ---: | ---: | --- |
+| 0.55 | 0 s | [Dusk](../screenshots/fob-wadi-light-055.jpg) |
+| 0.28 | 440 s | [Twilight](../screenshots/fob-wadi-light-028.jpg) |
+| 0.10 | 880 s | [Night](../screenshots/fob-wadi-light-010.jpg) |
+| 0.04 | 1140 s | [Minimum light](../screenshots/fob-wadi-light-004.jpg) |
+
+To reproduce, open `?scenario=fob-wadi` with `dev/shot.mjs`, use `--w 1200 --h 900 --dpr 1`, and run this in `--eval` with the elapsed time from the table.
+
+```js
+const app = window.nextCombat;
+app.game.t = 1140;
+Object.assign(app.cam, { x: 500, y: 510, zoom: 1.26 });
+app.time = 0;
+app.drawView(false, true, 0);
+return { ambient: app.game.ambientLight, errors: app.gfx.r.shaderErrors };
+```

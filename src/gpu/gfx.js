@@ -1,6 +1,7 @@
 // The page's one way into the renderer: create it for a game, feed it the sim's events, draw a frame from a view.
 import { Renderer, MAX_LIGHTS } from './renderer.js';
 import { Scene, spriteNames } from './scene.js';
+import { clamp, lerp } from '../util.js';
 
 const ASSETS = new URL('../../assets/', import.meta.url).href;
 // The light. Each sky: where the sun stands (the compass bearing it shines from, and how high, in degrees), the
@@ -17,6 +18,23 @@ export const SKIES = {
 };
 export const SKY_NAMES = Object.keys(SKIES);
 const sunOf = (s) => { const a = s.az * Math.PI / 180, e = s.el * Math.PI / 180; return [Math.sin(a) * Math.cos(e), -Math.cos(a) * Math.cos(e), Math.sin(e)]; };
+
+function battleSky(sky, game) {
+  const night = game.lighting?.nightSky;
+  if (!night) return sky;
+  const dusk = game.lighting.ambient[0][1];
+  const darkness = clamp((dusk - game.ambientLight) / (dusk - night.light), 0, 1);
+  if (!darkness) return sky;
+  return {
+    ...sky,
+    tint: sky.tint.map((channel, i) => lerp(channel, night.tint[i], darkness)),
+    ambient: lerp(sky.ambient, night.ambient, darkness),
+    desaturation: night.desaturation * darkness,
+    shadow: lerp(sky.shadow, night.shadow, darkness),
+    shade: lerp(sky.shade, night.shade, darkness),
+    mist: lerp(sky.mist, night.mist, darkness),
+  };
+}
 
 export class Gfx {
   // Device, pipelines, the game's map, materials and the sprite atlas (assets/atlas). Throws an Error with a
@@ -77,7 +95,7 @@ export class Gfx {
     const cx = cam.x + this.shake.x, cy = cam.y + this.shake.y, vw = W / cam.zoom, vh = H / cam.zoom;
     const rect = [cx - vw / 2, cy - vh / 2, cx + vw / 2, cy + vh / 2];
     r.syncTerrain(g.T);
-    const sky = this.sky;
+    const sky = battleSky(this.sky, g);
     r.setVis(view.vis || null, view.time);
     this.scene.build(g, view, rect, sky.sun);
     const env = { time: view.time || 0, tint: sky.tint, ambient: sky.ambient, sun: sky.sun, shadow: sky.shadow, sky, contours: view.contours ? 1 : 0, terrainDetail: view.terrainDetail, lights: this.scene.lights(g, rect, MAX_LIGHTS) };

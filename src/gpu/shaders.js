@@ -30,7 +30,7 @@ struct U {
   quarryCut: vec4f, // rock face centre, half length, cut depth
   relayApproach: vec4f, // bounds of the south approach to Relay Hut, or zero
   eastSaddle: vec4f, // bounds between East Saddle and South Pine Draw, or zero
-  wadi: vec4f,   // x: use the Wadi terrain palette
+  wadi: vec4f,   // use the Wadi terrain palette, night desaturation
 };
 @group(0) @binding(0) var<uniform> u: U;
 @group(0) @binding(3) var samp: sampler;               // clamp, trilinear
@@ -94,7 +94,8 @@ fn cloudAt(p: vec2f) -> f32 {
   return smoothstep(edge - 0.09, edge + 0.09, n);
 }
 fn lightingWithCloud(p: vec2f, base: vec3f, emissive: f32, cloud: f32) -> vec3f {
-  var l = u.amb.rgb * u.amb.w * mix(vec3f(1.0), vec3f(0.96, 0.985, 1.05) * (1.0 - u.sky.y), cloud);      // a cloud's shadow is dimmer and a little cooler
+  let ambient = u.amb.rgb * u.amb.w * mix(vec3f(1.0), vec3f(0.96, 0.985, 1.05) * (1.0 - u.sky.y), cloud);    // a cloud's shadow is dimmer and a little cooler
+  var l = ambient;
   let n = i32(u.misc.y);
   for (var i = 0; i < n; i++) {
     let a = u.lights[i * 2]; let c = u.lights[i * 2 + 1];
@@ -104,7 +105,13 @@ fn lightingWithCloud(p: vec2f, base: vec3f, emissive: f32, cloud: f32) -> vec3f 
       l += c.rgb * a.w * f * f * 0.3;     // daylight: a flash only lifts the ground a little
     }
   }
-  return base * l + base * emissive;
+  var colour = base * l + base * emissive;
+  if (u.wadi.y > 0.0) {
+    // Desaturate the ambient contribution, leaving colour in fires and other independent lights.
+    let grey = dot(base, vec3f(0.2126, 0.7152, 0.0722));
+    colour += (vec3f(grey) - base) * u.wadi.y * ambient;
+  }
+  return colour;
 }
 fn lighting(p: vec2f, base: vec3f, emissive: f32) -> vec3f {
   return lightingWithCloud(p, base, emissive, cloudAt(p));
