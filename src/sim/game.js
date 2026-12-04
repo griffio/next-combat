@@ -20,6 +20,7 @@ import { battleLOS } from './vehicle-cover.js';
 import { SPECIAL, specialPlan, orderSpecial, stepSpecial, stepFlameFires, detectMines } from './specialists.js';
 import { makeScenarioMap, SCENARIOS } from './scenarios.js';
 import { ambientLightAt, lightAt } from './light.js';
+import { launchFlare, planFlare, resupplyFlares, stepFlares } from './flares.js';
 
 const GOLD = 2.39996;
 const num = (v) => typeof v === 'number' && Number.isFinite(v);      // null, '' and undefined are not coordinates (+null is 0)
@@ -30,7 +31,7 @@ const movementDestinationError = (flags, vehicle) => flags & F.WATER ? 'deep wat
   : vehicle && (flags & F.WIRE) ? 'wire blocks vehicles: use the gate'
   : vehicle && (flags & F.FOOT_ONLY) ? 'infantry crossing: use a road bridge' : null;
 const FOOT_BLOCKED = F.WATER | F.ROCK;
-export const ORDER_TYPES = ['move', 'sneak', 'rush', 'defend', 'fire', 'hold', 'load', 'unload', ...Object.keys(SPECIAL)];
+export const ORDER_TYPES = ['move', 'sneak', 'rush', 'defend', 'fire', 'hold', 'load', 'unload', 'flare', 'illumination', ...Object.keys(SPECIAL)];
 
 // a path with its last metres cut off (never all of it: the unit still turns the way it was sent)
 function shorten(path, cut) {
@@ -58,6 +59,8 @@ export class Game {
     this.matchTime = setup?.matchTime ?? RULES.matchTime;
     this.lighting = setup?.lighting ?? null;
     this.lightFlashes = [];
+    this.flares = [];
+    this.illumination = this.lighting?.flares ? { left: this.lighting.flares.illumination.stock, readyAt: 0 } : null;
     if (setup) {
       blueRole = setup.blueRole ?? 'attack';
       forces = setup.forces;
@@ -130,6 +133,7 @@ export class Game {
       charges: spec.charges || 0, fuel: spec.fuel || 0, flameReadyAt: 0, special: null,
       he: spec.he || 0, smk: spec.smk || 0, mission: null, readyAt: 0, reg: [],      // the mortar: rounds, its fire mission, when it is set up, the spots it has ranged
     };
+    if (this.illumination && side === this.defender && kind === 'rifle') u.flares = this.lighting.flares.flare.stock;
     if (isVehicle(kind)) {
       u.cmdr = `${spec.ranks[0]} ${this.roster[this.rosterI++].last}`;
       Object.assign(u, { dir: facing, pdir: facing, tdir: facing, ptdir: facing, speed: 0, hp: VEHICLES[kind].hp, immob: false, cdMain: kind === 'tank' ? 2 : 0, cdCoax: 1,
@@ -164,6 +168,7 @@ export class Game {
     }
   }
   get ambientLight() { return ambientLightAt(this.t, this.lighting); }
+  resupplyFlares() { resupplyFlares(this); }
   // the direction a side expects its enemy from, when it knows nothing better
   defaultThreat(side) { return this.map.threats?.[side] ?? { x: 500, y: this.sides[side].role === 'attack' ? 300 : 900 }; }
   nearestLandmark(x, y) { let best = null, bd = 1e9; for (const l of this.map.landmarks) { const d = dist(x, y, l.x, l.y); if (d < bd) { bd = d; best = l; } } return { name: best.name, d: Math.round(bd) }; }
@@ -232,6 +237,11 @@ export class Game {
   // It stays low when it gets there, until its next order. A pinned team can still crawl, only not toward the enemy.
   order(side, id, o) {
     const u = this.unit(side, id);
+    if (o?.type === 'flare' || o?.type === 'illumination') {
+      const result = launchFlare(this, side, u, o);
+      if (u && o.type === 'flare') u.refused = result.ok ? null : { why: result.why, t: this.t, type: o.type };
+      return result;
+    }
     if (!u || !u.alive) return { ok: false, why: 'no such unit' };
     if (!o || !ORDER_TYPES.includes(o.type)) return { ok: false, why: 'unknown order' };
     const refuse = (why) => { u.refused = { why, t: this.t, type: o.type }; return { ok: false, why }; };
@@ -375,6 +385,7 @@ export class Game {
   // Nothing in the game changes: the page draws this before the player commits. o is an order as for order().
   plan(side, id, o) {
     const u = this.unit(side, id);
+    if (o?.type === 'flare' || o?.type === 'illumination') return planFlare(this, side, u, o);
     if (!u || !u.alive) return { ok: false, why: 'no such unit' };
     if (!o || !ORDER_TYPES.includes(o.type)) return { ok: false, why: 'unknown order' };
     if (u.carrierUid != null) return { ok: false, why: 'unload the squad first' };
@@ -865,6 +876,7 @@ export class Game {
     stepArtillery(this, dt);
     stepRounds(this);
     stepSmoke(this, dt);
+    if (this.flares.length) stepFlares(this);
     if (this.tickN % MORALE_EVERY === 0) { stepFlameFires(this); stepMorale(this, MORALE_EVERY * dt); detectMines(this); }
     for (const u of this.units) if (u.special) stepSpecial(this, u);
     this.stepFlags(dt);
@@ -884,9 +896,14 @@ export class Game {
       if (isVehicle(u.kind)) mix(u.hp);
       if (u.carrierUid != null) mix(u.carrierUid + 1);
       if (u.kind === 'humvee') { mix(u.he); mix(u.smk); }
+      if (u.flares !== undefined) mix(u.flares);
     }
     for (const f of this.flags) mix(f.owner);
     for (const m of this.mines) { mix(m.x); mix(m.y); mix(m.kind === 'ap' ? 1 : 2); mix(m.spent ? 1 : 0); }
+    if (this.illumination) {
+      mix(this.illumination.left); mix(this.illumination.readyAt);
+      for (const f of this.flares) { mix(f.x); mix(f.y); mix(f.start); mix(f.until); mix(f.phase); }
+    }
     return h;
   }
 }

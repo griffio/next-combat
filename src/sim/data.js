@@ -250,4 +250,9 @@ export const WADI_LIGHT = {
     darkest: 0.04, fullLight: 0.70, darkRange: 40, darkChance: 0.08, rangeFade: 0.80,
     scopeRelief: 0.5, cueChance: 0.78, cueFade: 215, cueRange: 270, cueConceal: 0.8,
   },
+  flares: {
+    flare: { stock: 3, range: 100, scatter: 8, delay: 1.2, radius: 40, life: 25 },
+    illumination: { stock: 4, cap: 8, refill: 1, range: 400, minRange: 60, cooldown: 12, delay: 8, radius: 85, life: 45 },
+    strength: 0.74, brightShare: 0.70, coreShare: 0.55, shrink: 0.28, flicker: 0.035, flickerHz: 1.6,
+  },
 };

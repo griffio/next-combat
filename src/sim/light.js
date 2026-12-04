@@ -1,4 +1,5 @@
 import { clamp, lerp } from '../util.js';
+import { flarePoseAt } from './flares.js';
 
 export function ambientLightAt(time, lighting) {
   if (!lighting) return 1;
@@ -30,6 +31,13 @@ export function lightAt(x, y, time, state, includeFlashes = true) {
     if (time < flash.start || time >= flash.until) continue;
     const fade = clamp((flash.until - time) / lighting.flash.duration, 0, 1);
     light = Math.max(light, lightFrom(x, y, flash, lighting.flash) * fade);
+  }
+  for (const flare of state.flares) {
+    const pose = flarePoseAt(flare, time, lighting.flares);
+    if (!pose) continue;
+    const distance = Math.hypot(x - pose.x, y - pose.y) / pose.radius;
+    const falloff = clamp((1 - distance) / (1 - lighting.flares.coreShare), 0, 1);
+    light = Math.max(light, pose.strength * falloff);
   }
   return light;
 }
