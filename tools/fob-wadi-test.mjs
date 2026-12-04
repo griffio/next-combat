@@ -2,6 +2,7 @@ import assert from 'node:assert/strict';
 import { explode } from '../src/sim/combat.js';
 import { PRONE, RULES, STANCE_H, W, WADI_WIRE } from '../src/sim/data.js';
 import { Game } from '../src/sim/game.js';
+import { lightAt } from '../src/sim/light.js';
 import { MC } from '../src/sim/nav.js';
 import { builtinNames } from '../src/sim/names.js';
 import { SCENARIOS } from '../src/sim/scenarios.js';
@@ -275,4 +276,47 @@ entries.startBattle();
 for (let i = 0; i < RULES.spot.interval * 30 / RULES.dt; i++) entries.step();
 assert.deepEqual(entries.contacts(0), [], 'the defender has no confirmed contacts at entry');
 assert.deepEqual(entries.roughContacts(0), [], 'the defender has no rough contacts at entry');
-console.log('Hold the Wadi passed: terrain, deployment, gate movement, three entry lanes, defender orientation and opening fog.');
+
+const daylight = new Game({ forces: [{}, {}] });
+daylight.ev({ type: 'shot', x: 500, y: 500 });
+assert.equal(daylight.ambientLight, 1);
+assert.equal(lightAt(500, 500, 1140, daylight), 1, 'scenarios without lighting remain in full gameplay daylight');
+assert.equal(daylight.lightFlashes.length, 0);
+
+const dark = new Game({ scenario, seed: setup.seed });
+const twin = new Game({ scenario, seed: setup.seed });
+const ambient = [[0, 0.55], [110, 0.475], [220, 0.4], [440, 0.28], [660, 0.18], [880, 0.10], [1140, 0.04], [1200, 0.55]];
+for (const [time, level] of ambient) {
+  while (dark.tickN < Math.round(time / RULES.dt)) {
+    dark.step();
+    twin.step();
+  }
+  assert.ok(Math.abs(dark.ambientLight - level) < 1e-7, `ambient at ${time} seconds`);
+  assert.equal(dark.ambientLight, twin.ambientLight, 'equal ticks produce equal ambient light');
+}
+const night = () => {
+  const game = new Game({ scenario, seed: setup.seed });
+  game.t = 1140;
+  game.fires.push({ x: 500, y: 500, start: game.t - 5, until: game.t + 1 });
+  game.ev({ type: 'shot', x: 500, y: 500 });
+  game.events.length = 0; // the UI draining events must not remove the light
+  return game;
+};
+const first = night(), second = night();
+const random = first.rng.clone()();
+assert.equal(lightAt(500, 500, first.t, first), 0.72, 'overlapping light uses the brighter source');
+assert.ok(lightAt(509, 500, first.t, first) < 0.72, 'the light falls off with distance');
+assert.equal(lightAt(600, 500, first.t, first), 0.04, 'distant terrain stays at ambient');
+assert.equal(first.rng.clone()(), random, 'light queries leave the RNG untouched');
+for (let i = 0; i < 30; i++) {
+  assert.equal(lightAt(500, 500, first.t, first), lightAt(500, 500, second.t, second));
+  first.step();
+  second.step();
+  if (i === 5) {
+    assert.equal(first.lightFlashes.length, 0, 'the flash expires on the simulation clock');
+    assert.equal(lightAt(500, 500, first.t, first), 0.64, 'the wreck still lights the area');
+  }
+}
+assert.equal(first.fires.length, 0);
+assert.equal(lightAt(500, 500, first.t, first), first.ambientLight);
+console.log('Hold the Wadi passed: terrain, deployment, gate and entry movement, opening fog and deterministic light.');

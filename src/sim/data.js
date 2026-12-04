@@ -239,3 +239,11 @@ export const WADI_WIRE = {
   footSpeed: 0.35, width: 4, halfOpening: 10, limits: [350, 650],
   belts: [[292, 490], [308, 512]], // world y and gate opening centre
 };
+
+export const WADI_LIGHT = {
+  // Seconds on the battle clock, including lulls and the first-light transition.
+  ambient: [[0, 0.55], [220, 0.40], [440, 0.28], [660, 0.18], [880, 0.10], [1140, 0.04], [1200, 0.55]],
+  wreck: { radius: 24, strength: 0.64 },
+  flame: { radius: 15, strength: 0.52 },
+  flash: { radius: 12, strength: 0.72, duration: 0.2 },
+};

@@ -406,7 +406,7 @@ function destroyVehicle(g, tk, spec, by) {
     }
   }
   T.stampRect(tk.x, tk.y, spec.len, spec.wid, tk.dir, (k) => { T.obj[k] = tk.kind === 'tank' ? 1.7 : spec.coverHeight * 0.9; T.flags[k] |= F.WRECK; });
-  g.fires.push({ x: tk.x, y: tk.y, r: 3, until: g.t + 900 });
+  g.fires.push({ x: tk.x, y: tk.y, r: 3, start: g.t, until: g.t + 900 });
   g.sides[tk.side].lost++; if (by && by.side !== tk.side) { g.sides[by.side].kills++; by.kills++; }
   for (const o of g.units) if (o.alive && !isVehicle(o.kind) && o.carrierUid == null) {
     if (o.side === tk.side) { if (dist(o.x, o.y, tk.x, tk.y) < 150) o.morale = Math.max(0, o.morale - 8); } else o.morale = Math.min(100, o.morale + 5);

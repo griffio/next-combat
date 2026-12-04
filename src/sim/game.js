@@ -19,6 +19,7 @@ import { stepMines } from './mines.js';
 import { battleLOS } from './vehicle-cover.js';
 import { SPECIAL, specialPlan, orderSpecial, stepSpecial, stepFlameFires, detectMines } from './specialists.js';
 import { makeScenarioMap, SCENARIOS } from './scenarios.js';
+import { ambientLightAt } from './light.js';
 
 const GOLD = 2.39996;
 const num = (v) => typeof v === 'number' && Number.isFinite(v);      // null, '' and undefined are not coordinates (+null is 0)
@@ -55,6 +56,8 @@ export class Game {
     this.scenario = setup ? scenario : null;
     this.control = setup?.objective === 'control';
     this.matchTime = setup?.matchTime ?? RULES.matchTime;
+    this.lighting = setup?.lighting ?? null;
+    this.lightFlashes = [];
     if (setup) {
       blueRole = setup.blueRole ?? 'attack';
       forces = setup.forces;
@@ -154,7 +157,13 @@ export class Game {
   // who speaks for a unit: its senior man still on his feet (they are in order of rank), or a tank's commander
   leaderName(u) { return u.cmdr || (u.men.find(m => m.state === OK) || u.men[0]).name; }
   say(side, type, text, x, y) { this.log.push({ t: +this.t.toFixed(1), side, type, text, x: x === undefined ? null : Math.round(x), y: y === undefined ? null : Math.round(y) }); }
-  ev(e) { this.events.push(e); }
+  ev(e) {
+    this.events.push(e);
+    if (this.lighting && (e.type === 'shot' || e.type === 'launch')) {
+      this.lightFlashes.push({ x: e.x, y: e.y, start: this.t, until: this.t + this.lighting.flash.duration });
+    }
+  }
+  get ambientLight() { return ambientLightAt(this.t, this.lighting); }
   // the direction a side expects its enemy from, when it knows nothing better
   defaultThreat(side) { return this.map.threats?.[side] ?? { x: 500, y: this.sides[side].role === 'attack' ? 300 : 900 }; }
   nearestLandmark(x, y) { let best = null, bd = 1e9; for (const l of this.map.landmarks) { const d = dist(x, y, l.x, l.y); if (d < bd) { bd = d; best = l; } } return { name: best.name, d: Math.round(bd) }; }
@@ -845,6 +854,8 @@ export class Game {
     for (const u of this.units) if (u.special) stepSpecial(this, u);
     this.stepFlags(dt);
     for (let i = this.fires.length - 1; i >= 0; i--) if (this.fires[i].until < this.t) this.fires.splice(i, 1);
+    // The UI can drain events at any frame rate. Flash lifetime belongs to the fixed simulation clock.
+    while (this.lightFlashes.length && this.lightFlashes[0].until <= this.t) this.lightFlashes.shift();
     this.checkEnd();
   }
 

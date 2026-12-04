@@ -3,6 +3,7 @@ import { makeRelayRidge } from '../world/relay-ridge.js';
 import { makeMillCrossing } from '../world/mill-crossing.js';
 import { makeMarketWard } from '../world/market-ward.js';
 import { makeFobWadi } from '../world/fob-wadi.js';
+import { WADI_LIGHT } from './data.js';
 
 export const SCENARIOS = new Map([
   ['farm', {
@@ -52,7 +53,7 @@ export const SCENARIOS = new Map([
     briefing: 'Tram Gate, Market Court, and Laundry Yard start neutral. Use the sidings and back alleys to stage out of sight. Hold more passages than Red when the twelve-minute clock ends.',
   }],
   ['fob-wadi', {
-    seed: 41, sky: 'dusk', objective: 'hold', makeMap: makeFobWadi,
+    seed: 41, sky: 'dusk', objective: 'hold', makeMap: makeFobWadi, lighting: WADI_LIGHT,
     blueRole: 'defend', manualDeployment: true, sideNames: ['US Marines', 'Insurgents'],
     camera: { x: 500, y: 505, width: 720, height: 840 },
     forces: [{}, {}],
