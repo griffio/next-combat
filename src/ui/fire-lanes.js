@@ -8,7 +8,7 @@ export function fireLaneSources(T, units, side, includeMachineGuns = false) {
   const sources = [], seen = new Set();
   const kinds = includeMachineGuns ? ['rifle', 'commando', 'sniper', 'mg'] : ['rifle', 'commando', 'sniper'];
   for (const u of units) {
-    if (!u || u.side !== side || seen.has(u.uid) || !u.alive || u.carrierUid != null || !kinds.includes(u.kind) || u.state === 'broken' || u.fleeing || u.path || u.moving || u.fireMode === 'hold' || u.men.some(m => m.state === OK && m.moving)) continue;
+    if (!u || u.side !== side || seen.has(u.uid) || !u.alive || u.carrierUid != null || !kinds.includes(u.kind) || u.state === 'broken' || u.fleeing || u.path || u.resite || u.moving || u.fireMode === 'hold' || u.men.some(m => m.state === OK && m.moving)) continue;
     seen.add(u.uid);
     const fit = u.men.filter(m => m.state === OK);
     const m = fit.find(m => m.leader) || fit[0];

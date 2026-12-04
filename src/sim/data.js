@@ -250,6 +250,26 @@ export const WADI_FOB = {
   wallBay: 14, towerCapacity: 2, tocCapacity: 7, nestBank: 0.55,
 };
 
+export const WADI_MARINES = {
+  force: { rifle: 3, sniper: 2, mg: 2 },
+  max: { rifle: 4, sniper: 2, mg: 3 },
+  budget: 640,
+  rifleFrags: 4,
+  resiteTime: 15,
+};
+
+export function checkMarineForce(force) {
+  if (!force || typeof force !== 'object' || Array.isArray(force)) return 'choose a Marine force';
+  for (const [kind, count] of Object.entries(force)) {
+    if (!Number.isInteger(count) || count < 0) return 'a count must be a whole number';
+    if (count && !Object.hasOwn(WADI_MARINES.max, kind)) return `${UNITS[kind]?.name ?? kind} is unavailable in Hold the Wadi`;
+    if (count > WADI_MARINES.max[kind]) return `no more than ${WADI_MARINES.max[kind]} ${UNITS[kind].short.toLowerCase()} teams`;
+  }
+  if (!force.rifle) return 'the Marine force needs a rifle squad';
+  const excess = forceCost(force) - WADI_MARINES.budget;
+  return excess > 0 ? `${excess} points over` : null;
+}
+
 export const WADI_WIRE = {
   footSpeed: 0.35, width: 4, halfOpening: 10, limits: [350, 650],
   belts: [[292, 490], [308, 512]], // world y and gate opening centre

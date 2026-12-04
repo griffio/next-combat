@@ -1,16 +1,18 @@
 import assert from 'node:assert/strict';
 import { explode } from '../src/sim/combat.js';
-import { checkForce, forceUnits, KINDS, PRONE, RULES, STANCE_H, UNITS, VEHICLES, W, WADI_WIRE } from '../src/sim/data.js';
+import { checkForce, checkMarineForce, forceCost, forceUnits, KINDS, PRONE, RULES, STANCE_H, UNITS, VEHICLES, W, WADI_MARINES, WADI_WIRE } from '../src/sim/data.js';
 import { Game } from '../src/sim/game.js';
 import { MC } from '../src/sim/nav.js';
 import { builtinNames } from '../src/sim/names.js';
 import { SCENARIOS } from '../src/sim/scenarios.js';
-import { ScriptedCommander } from '../src/sim/scripted.js';
+import { saveDeployment, restoreDeployment } from '../src/ui/battle-review.js';
 import { sightLine, viewshedTerrainUpdate } from '../src/ui/viewshed.js';
 import { deploymentPreview } from '../src/ui/deployment-preview.js';
 import { fireLanes, fireLaneSources } from '../src/ui/fire-lanes.js';
+import { unitFeedback } from '../src/ui/unit-feedback.js';
 import { mapCoordinate, viewSignForRole, worldProjection } from '../src/ui/camera.js';
 import { F } from '../src/world/terrain.js';
+import { emptyWadi } from './fob-wadi-fixture.mjs';
 
 const scenario = 'fob-wadi';
 const setup = SCENARIOS.get(scenario);
@@ -18,7 +20,7 @@ assert.ok(setup, 'Hold the Wadi is registered');
 const game = new Game({ scenario, seed: setup.seed, blueRole: 'attack', forces: [{ rifle: 1 }, { rifle: 1 }] });
 assert.equal(game.scenario, scenario);
 assert.deepEqual(game.sides.map(({ name, role, force }) => [name, role, force]), [
-  ['US Marines', 'defend', {}],
+  ['US Marines', 'defend', WADI_MARINES.force],
   ['Insurgents', 'attack', {}],
 ]);
 assert.deepEqual([game.attacker, game.defender], [1, 0]);
@@ -104,18 +106,18 @@ assert.equal(qalatBuilding?.name, 'Old Qalat', 'the simulation recognizes Old Qa
 assert.equal(qalatBuilding.state, 1, 'Old Qalat starts damaged');
 assert.ok(qalatBuilding.slots.length > 0 && nav.passable(MC.INF, ...qalat), 'Old Qalat remains enterable');
 
-assert.deepEqual([game.units, game.men, game.vehicles], [[], [], []]);
-const commanders = [0, 1].map(side => new ScriptedCommander(game, side));
+assert.equal(game.units.length, 7);
+assert.equal(game.men.length, 29);
+assert.deepEqual(game.vehicles, []);
 game.startBattle();
 const ticks = Math.ceil(6 / RULES.dt);
 for (let i = 0; i < ticks; i++) {
-  for (const commander of commanders) commander.tick(RULES.dt);
   game.step();
-  assert.equal(game.over, null, `empty Wadi match ended at tick ${game.tickN}`);
+  assert.equal(game.over, null, `Wadi match ended at tick ${game.tickN}`);
 }
 assert.ok(game.t > 5);
 assert.equal(toc.owner, 0);
-assert.deepEqual([game.units, game.men, game.vehicles], [[], [], []]);
+assert.ok(game.units.every(unit => unit.side === game.defender && unit.alive));
 
 const crop = [464, 414];
 assert.ok(T.flagsAt(...crop) & F.CANE);
@@ -143,7 +145,7 @@ for (let i = 0; i < 800 && apc.y < 411; i++) replay.step();
 assert.ok(apc.y >= 411, 'the APC moves through the cane');
 assert.equal(replay.T.flagsAt(464, 409) & F.CANE, 0, 'the vehicle leaves a flattened trail');
 
-const base = new Game({ scenario, seed: setup.seed });
+const base = emptyWadi(setup.seed);
 const placements = [...base.map.positions, ...base.buildings.filter(b => b.capacity)];
 base.roster.push(...builtinNames(setup.seed, placements.reduce((sum, p) => sum + p.capacity, 2)));
 for (const p of placements) {
@@ -187,7 +189,7 @@ assert.equal(base.T.bldAt(wall.x, wall.y), -1);
 assert.ok(base.nav.passable(MC.INF, wall.x, wall.y), 'the destroyed bay opens a traversable breach');
 
 function gateFixture(kind) {
-  const game = new Game({ scenario, seed: setup.seed });
+  const game = emptyWadi(setup.seed);
   game.roster.push(...builtinNames(setup.seed, 7));
   const unit = game.spawn(0, 'gate-test', kind, 448, 331, -Math.PI / 2);
   game.startBattle();
@@ -239,7 +241,7 @@ const crossingTime = clear => {
 };
 assert.ok(crossingTime(false) > 1.2 * crossingTime(true), 'wire noticeably slows the same infantry crossing');
 
-const entries = new Game({ scenario, seed: setup.seed });
+const entries = emptyWadi(setup.seed);
 const lanes = entries.map.entryLanes;
 assert.deepEqual(lanes.map(lane => lane.id), ['west', 'centre', 'east']);
 assert.notEqual(lanes[0].spawn, replay.map.entryLanes[0].spawn, 'entry data belongs to each match');
@@ -276,7 +278,7 @@ for (let i = 0; i < RULES.spot.interval * 30 / RULES.dt; i++) entries.step();
 assert.deepEqual(entries.contacts(0), [], 'the defender has no confirmed contacts at entry');
 assert.deepEqual(entries.roughContacts(0), [], 'the defender has no rough contacts at entry');
 
-const reinforcements = new Game({ scenario, seed: setup.seed });
+const reinforcements = emptyWadi(setup.seed);
 const otherMap = new Game({ seed: setup.seed });
 const kinds = ['fighter', 'rpg', 'technical'];
 const [fighters, rpg, technical] = kinds.map((kind, i) => {
@@ -322,4 +324,78 @@ const bastionHP = bastion.hp;
 explode(reinforcements, bastion.x, bastion.y, W.rpg, rpg);
 assert.ok(bastion.hp < bastionHP, 'the RPG round damages fortifications');
 
-console.log('Hold the Wadi passed: terrain, deployment, entry and gate movement, opening fog, and scripted unit spawns.');
+const defense = new Game({ scenario, seed: setup.seed });
+assert.equal(forceCost(defense.sides[0].force), WADI_MARINES.budget);
+assert.equal(checkMarineForce(WADI_MARINES.force), null);
+assert.match(checkMarineForce({ rifle: 3, sniper: 2, mg: 3 }), /points over/);
+assert.match(checkMarineForce({ rifle: 1, mg: 4 }), /no more than/);
+assert.match(checkMarineForce({ rifle: 1, rocket: 1 }), /unavailable/);
+assert.match(checkMarineForce({ sniper: 1 }), /needs a rifle/);
+assert.match(checkMarineForce({ rifle: 1.5 }), /whole number/);
+assert.match(checkMarineForce({ rifle: 1, mg: -1 }), /whole number/);
+const adjusted = { rifle: 2, sniper: 2, mg: 3 };
+const custom = new Game({ scenario, seed: setup.seed, marineForce: adjusted });
+assert.deepEqual(custom.sides[0].force, adjusted);
+assert.deepEqual(custom.sides[1].force, {});
+assert.deepEqual(new Game({ scenario, marineForce: { rifle: 1, tank: 1 } }).sides[0].force, WADI_MARINES.force);
+const [westNest, eastNest, gateNest] = defense.map.positions.filter(p => p.kind === 'nest');
+const gun = defense.unit(0, 'G1'), otherGun = defense.unit(0, 'G2');
+assert.deepEqual([gun.position, otherGun.position], [westNest.id, eastNest.id]);
+assert.deepEqual(gun.men.map(man => man.w), ['hmg', 'rifle']);
+assert.ok(defense.units.filter(u => u.kind === 'rifle').every(u => u.frags === 4 && u.flares === 3 && u.fit === 7));
+assert.ok(defense.units.filter(u => u.kind === 'sniper').every(u => defense.buildings[u.bld].kind === 'tower'));
+assert.match(defense.deployCheck(0, gun.id, 480, 240).why, /deploy the MG team in a nest/);
+assert.ok(defense.deploy(0, gun.id, gateNest.x, gateNest.y).ok);
+const saved = saveDeployment(defense);
+const retried = new Game({ scenario, seed: setup.seed });
+restoreDeployment(retried, saved);
+assert.equal(retried.unit(0, gun.id).position, gateNest.id);
+assert.equal(retried.unit(0, 'R1').flares, 3);
+assert.equal(retried.hash(), defense.hash());
+
+const toWest = { type: 'move', x: westNest.x, y: westNest.y };
+assert.match(defense.plan(0, gun.id, toWest).why, /during a lull/);
+defense.startBattle();
+assert.match(defense.order(0, gun.id, toWest).why, /during a lull/);
+defense.setWadiLull(defense.t + WADI_MARINES.resiteTime - RULES.dt);
+assert.match(defense.plan(0, gun.id, toWest).why, /not enough time/);
+defense.setWadiLull(defense.t + 45);
+assert.match(defense.plan(0, gun.id, { type: 'resite', x: eastNest.x, y: eastNest.y }).why, /occupied/);
+assert.match(defense.plan(0, 'R1', { ...toWest, type: 'resite' }).why, /Marine MG teams/);
+const beforePlan = defense.hash(), beforeRng = defense.rng.clone()();
+const plan = defense.plan(0, gun.id, toWest);
+assert.equal(plan.eta, WADI_MARINES.resiteTime);
+assert.deepEqual(plan.end, [westNest.x, westNest.y]);
+assert.equal(defense.hash(), beforePlan);
+assert.equal(defense.rng.clone()(), beforeRng);
+assert.ok(defense.order(0, gun.id, toWest).ok);
+assert.match(unitFeedback(defense, gun).task, /West nest · 15 s/);
+assert.match(defense.order(0, otherGun.id, toWest).why, /reserved/);
+assert.match(defense.positionPlan(defense.unit(0, 'S1'), westNest.x, westNest.y).why, /reserved/);
+assert.equal(gun.position, gateNest.id);
+assert.equal(fireLaneSources(defense.T, [gun], 0, true).length, 0);
+defense.step();
+assert.equal(defense.order(0, gun.id, toWest).readyAt, plan.readyAt, 'repeated orders keep their deadline');
+assert.ok(defense.order(0, gun.id, { type: 'hold' }).ok);
+assert.equal(gun.resite, null);
+assert.ok(defense.plan(0, otherGun.id, toWest).ok, 'Stop frees the reservation');
+assert.ok(defense.order(0, gun.id, toWest).ok);
+gun.hitAt = defense.t;
+defense.step();
+assert.equal(gun.resite, null, 'taking a hit interrupts re-siting');
+assert.equal(gun.position, gateNest.id);
+assert.ok(defense.order(0, gun.id, toWest).ok);
+defense.setWadiLull();
+assert.equal(gun.resite, null, 'an early end to the lull clears the reservation');
+defense.setWadiLull(defense.t + WADI_MARINES.resiteTime);
+assert.ok(defense.order(0, gun.id, { ...toWest, type: 'defend' }).ok);
+for (let i = 1; i < WADI_MARINES.resiteTime / RULES.dt; i++) defense.step();
+assert.equal(gun.position, gateNest.id, 'the team still occupies its original nest during setup');
+defense.step();
+assert.equal(gun.position, westNest.id);
+assert.equal(gun.resite, null);
+assert.deepEqual([gun.x, gun.y], [westNest.x, westNest.y]);
+assert.ok(gun.men.every(man => westNest.slots.some(([x, y]) => man.x === x && man.y === y)));
+assert.deepEqual(gun.home, { x: gateNest.x, y: gateNest.y }, 'live moves preserve the initial deployment');
+
+console.log('Hold the Wadi passed: terrain, deployment, entry and gate movement, opening fog, scripted units, and Marine MG re-siting.');

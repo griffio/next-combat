@@ -182,7 +182,7 @@ export function stepCombat(g, dt, fwd) {
     const u = m.unit;
     if (m.supp > 0) m.supp = Math.max(0, m.supp - (S.decay + (m.inB || m.stance === PRONE ? S.decayCover : 0)) / (UNITS[u.kind].suppTaken || 1) * dt);
     if (m.cd > 0) m.cd -= dt;
-    if (u.carrierUid != null || u.state === 'broken' || u.fireMode === 'hold' || u.mission || u.special || (m.w === 'hmg' && (m.moving || u.moving)) || (m.moving && (u.order.type === 'rush' || u.fleeing || u.low))) { m.target = null; continue; }
+    if (u.carrierUid != null || u.state === 'broken' || u.fireMode === 'hold' || u.mission || u.special || u.resite || (m.w === 'hmg' && (m.moving || u.moving)) || (m.moving && (u.order.type === 'rush' || u.fleeing || u.low))) { m.target = null; continue; }
     if (m.w === 'rocket') { stepRocket(g, m, dt); continue; }
     if ((m.pickT -= dt) <= 0) { m.pickT = 0.6; pickTarget(g, m); if (u.frags > 0 && tryFrag(g, m)) continue; }
     const tg = m.target;

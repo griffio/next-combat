@@ -6,6 +6,7 @@ import { lightAt } from '../src/sim/light.js';
 import { builtinNames } from '../src/sim/names.js';
 import { SCENARIOS } from '../src/sim/scenarios.js';
 import { Terrain } from '../src/world/terrain.js';
+import { emptyWadi } from './fob-wadi-fixture.mjs';
 
 const scenario = 'fob-wadi';
 const { seed } = SCENARIOS.get(scenario);
@@ -16,8 +17,8 @@ assert.equal(daylight.ambientLight, 1);
 assert.equal(lightAt(500, 500, 1140, daylight), 1, 'scenarios without lighting remain in full gameplay daylight');
 assert.equal(daylight.lightFlashes.length, 0);
 
-const dark = new Game({ scenario, seed: seed });
-const twin = new Game({ scenario, seed: seed });
+const dark = emptyWadi(seed);
+const twin = emptyWadi(seed);
 const ambient = [[0, 0.55], [110, 0.475], [220, 0.4], [440, 0.28], [660, 0.18], [880, 0.10], [1140, 0.04], [1200, 0.55]];
 for (const [time, level] of ambient) {
   while (dark.tickN < Math.round(time / RULES.dt)) {
@@ -28,7 +29,7 @@ for (const [time, level] of ambient) {
   assert.equal(dark.ambientLight, twin.ambientLight, 'equal ticks produce equal ambient light');
 }
 const night = () => {
-  const game = new Game({ scenario, seed: seed });
+  const game = emptyWadi(seed);
   game.t = 1140;
   game.fires.push({ x: 500, y: 500, start: game.t - 5, until: game.t + 1 });
   game.ev({ type: 'shot', x: 500, y: 500 });
@@ -54,7 +55,7 @@ assert.equal(first.fires.length, 0);
 assert.equal(lightAt(500, 500, first.t, first), first.ambientLight);
 
 function spottingFixture(distance, time, scoped = false) {
-  const game = new Game({ scenario, seed: seed });
+  const game = emptyWadi(seed);
   game.T = new Terrain(1000, 200);
   game.t = time;
   game.roster.push(...builtinNames(seed, 14));
@@ -116,7 +117,7 @@ assert.deepEqual(screenedShot.roughContacts(0), [], 'solid cover prevents a firi
 const flareOrder = { type: 'flare', x: 460, y: 340 };
 const missionOrder = { type: 'illumination', x: 515, y: 400 };
 function startFlares() {
-  const game = new Game({ scenario, seed: seed });
+  const game = emptyWadi(seed);
   game.roster.push(...builtinNames(seed, 21));
   const squad = game.spawn(0, 'F1', 'rifle', 460, 210, 0);
   game.spawn(1, 'F1', 'rifle', 750, 800, 0);

@@ -3,7 +3,7 @@ import { makeRelayRidge } from '../world/relay-ridge.js';
 import { makeMillCrossing } from '../world/mill-crossing.js';
 import { makeMarketWard } from '../world/market-ward.js';
 import { makeFobWadi } from '../world/fob-wadi.js';
-import { WADI_LIGHT } from './data.js';
+import { WADI_LIGHT, WADI_MARINES } from './data.js';
 
 export const SCENARIOS = new Map([
   ['farm', {
@@ -56,7 +56,7 @@ export const SCENARIOS = new Map([
     seed: 41, sky: 'dusk', objective: 'hold', makeMap: makeFobWadi, lighting: WADI_LIGHT,
     blueRole: 'defend', manualDeployment: true, sideNames: ['US Marines', 'Insurgents'],
     camera: { x: 500, y: 505, width: 720, height: 840 },
-    forces: [{}, {}],
+    forces: [WADI_MARINES.force, {}], marineForce: WADI_MARINES,
     briefing: 'You command the US Marines (Blue). Hold the TOC against the Insurgents (Red).',
     guide: ['HOLD THE WADI', 'Defend the TOC.'],
   }],

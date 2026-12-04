@@ -17,7 +17,7 @@ export class ScriptedCommander {
     if (g.seed % 2 === 0) this.seq.reverse();      // the attacker's order of objectives
     this.obj = null; this.phase = 'stage'; this.phaseT = 0; this.shellI = 0; this.shellT = -99; this.smoked = new Map(); this.baseId = null;
     if (g.control) this.crossingReady = new Map();
-    else if (this.role === 'defend' && !g.started && g.tickN === 0) {
+    else if (!g.marineForce && this.role === 'defend' && !g.started && g.tickN === 0) {
       if (g.church) {
         for (const id of ['R2', 'R3']) this.discipline(this.u(id), 'hold');
       } else this.prepareDefence();
@@ -79,7 +79,7 @@ export class ScriptedCommander {
   }
 
   tick(dt) {
-    if (this.g.over || (this.acc += dt) < 5) return;
+    if (this.g.over || this.g.marineForce || (this.acc += dt) < 5) return;
     this.acc = 0;
     if (!this.g.units.length) return;
     if (this.g.control) return this.contestCrossings();

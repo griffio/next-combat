@@ -1,6 +1,5 @@
 import { FIREFIGHT, FirefightReplay } from './firefight-replay.js';
 import { RULES } from '../sim/data.js';
-import { builtinNames } from '../sim/names.js';
 
 const PHASE_MS = 3600;
 const WARMUP_MS = 800;
@@ -21,9 +20,8 @@ export function prepareWadiNight(game) {
   game.order(game.defender, null, { type: 'illumination', x: 446, y: 408 });
   game.t = darkest;
   game.tickN = Math.round(darkest / RULES.dt);
-  game.roster.push(...builtinNames(game.seed, 14, new Set(game.roster.map(name => name.last.toLowerCase()))));
-  game.spawn(game.defender, 'R1', 'rifle', 510, 405, Math.PI / 2);
-  const contact = game.spawn(game.attacker, 'R1', 'rifle', 538, 558, -Math.PI / 2);
+  game.placeUnit(game.unit(game.defender, 'R1'), 510, 405, Math.PI / 2);
+  const contact = game.spawn(game.attacker, 'I1', 'fighter', 538, 558, -Math.PI / 2);
   contact.lastSeen = { x: 457, y: 380, t: darkest - 12, men: contact.fit };
   game.fires.push({ x: 563, y: 373, r: 3, start: darkest - 5, until: darkest + 20 });
   game.ev({ type: 'shot', x: 510, y: 405, tx: 510, ty: 488, n: 1, side: game.defender });

@@ -181,3 +181,9 @@ Chromium Headless Shell with SwiftShader was software-limited to about 2.2–2.5
 | Canal and cross ditch | 33.4 | 50.0 | 13.01 | 13.80 |
 
 GPU p95 is total measured pass time. Native Metal Chromium did not start in this environment, so performance on the target desktop GPU and iPad remains unverified.
+
+### Marine deployment and re-siting
+
+The default force spends 640 points on three rifle squads, two sniper teams and two MG teams. The MG teams start in the west and east nests, with the gate nest free. The existing `force` URL parameter also accepts Wadi forces within the scenario budget. For example, `?scenario=fob-wadi&force=2,0,2,0,0,0,3` fills all three nests with a smaller rifle contingent. The scenario lobby builder is part of T6.3.
+
+The T5.1 wave director opens a re-siting window with `game.setWadiLull(until)` and closes it with `game.setWadiLull()`. A Move or Defend order to a free nest reserves it for 15 simulation seconds. The team completes the reassignment in one placement at the end of setup. Stop, casualties or an early end to the lull release the reservation. The initial deployment stays available for a retry.

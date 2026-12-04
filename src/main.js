@@ -91,10 +91,9 @@ class App {
       Object.assign(this.cam, { x, y, zoom: Math.min(30, Math.min(this.viewW, this.viewH) / span) });
     }
     else if (SCENARIOS.has(Q.get('scenario'))) {
-      this.startScenario(Q.get('scenario'));
+      this.startScenario(Q.get('scenario'), force);
       if (this.perf && this.game.scenario === 'fob-wadi') {
         prepareWadiNight(this.game);
-        this.scripted[1] = null;
         this.hud.newGame(this.game);
         this.hud.update();
       }
@@ -152,10 +151,10 @@ class App {
     if (this.sound) this.sound.setVolume(this.muted ? 0 : 0.25);
     fetch('/commander').then(r => r.ok ? r.json() : null).then(j => this.hud.lobbyNote(j && j.ok ? '' : 'The commander server is not answering: only Recruit will play. Start the game with "node serve.mjs".')).catch(() => this.hud.lobbyNote('The commander server is not answering: only Recruit will play. Start the game with "node serve.mjs".'));
   }
-  startScenario(scenario) {
+  startScenario(scenario, force = null) {
     const setup = SCENARIOS.get(scenario);
     if (!setup || this.starting) return;
-    this.start({ scenario, role: setup.blueRole ?? 'attack', tier: 'recruit', seed: setup.seed, sky: setup.sky });
+    this.start({ scenario, role: setup.blueRole ?? 'attack', tier: 'recruit', seed: setup.seed, sky: setup.sky, force: setup.marineForce ? force : null });
   }
   retryDeployment() {
     if (this.screen === 'debrief' && this.deployment) this.start(this.startOpts, this.deployment);
@@ -179,12 +178,12 @@ class App {
     this.setViewRole(role);
     this.startOpts = { scenario, role, tier, force, names, sky, seed };
     const theirs = PRESETS[role === 'attack' ? 'defend' : 'attack'];
-    const g = this.game = new Game({ scenario, seed, blueRole: role, forces: [force && checkForce(force, role) === null ? force : DEFAULT_FORCE[role], theirs[Math.abs(Math.floor(seed)) % theirs.length]], names });
+    const g = this.game = new Game({ scenario, seed, blueRole: role, forces: [force && checkForce(force, role) === null ? force : DEFAULT_FORCE[role], theirs[Math.abs(Math.floor(seed)) % theirs.length]], names, marineForce: force });
     if (this.perf) {
       this.tactics = false;
       this.perf.setMap(g.map);
     }
-    this.tier = tier; this.scripted = [(!setup || g.control) && Q.has('autoplay') && !this.perf?.firefight ? new ScriptedCommander(g, 0) : null, new ScriptedCommander(g, 1)];
+    this.tier = tier; this.scripted = [(!setup || g.control) && Q.has('autoplay') && !this.perf?.firefight ? new ScriptedCommander(g, 0) : null, g.marineForce ? null : new ScriptedCommander(g, 1)];
     if (deployment) restoreDeployment(g, deployment);
     this.remote = null; this.downLog = []; this.intercepts = [];
     this.deploying = (!setup || setup.manualDeployment === true) && !deployment && !this.perf && !Q.has('autoplay') && Q.get('deploy') !== '0'; this.mineMode = null; this.dragUnit = null; this.deploymentView = null;

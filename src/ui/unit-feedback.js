@@ -13,6 +13,7 @@ export function unitFeedback(g, u) {
   const where = u.path ? ` → ${g.nearestLandmark(o.x, o.y).name}` : o.type === 'fire' && o.fx !== null ? ` → ${g.nearestLandmark(o.fx, o.fy).name}` : '';
   const mission = u.mission;
   const task = carrier ? `Aboard ${carrier.id}` : u.volley ? `${u.volley.kind === 'he' ? 'HE' : 'Smoke'} · ${u.volley.left} queued`
+    : u.resite ? `${g.map.positions[u.resite.position].name} · ${Math.max(0, Math.ceil(u.resite.readyAt - g.t))} s`
     : mission ? `${mission.kind === 'smoke' ? 'Smoke' : 'HE'}: ${mission.left} rounds remaining` : u.kind === 'mortar' && g.t < u.readyAt && !u.path ? `Ready in ${Math.ceil(u.readyAt - g.t)} s`
     : `${o.type === 'hold' ? 'Stopped' : o.type[0].toUpperCase() + o.type.slice(1)}${where}${passenger ? ' · ' + passenger.id + ' aboard' : ''}`;
   let cover = 'Open ground', coverDetail = 'No nearby physical cover identified.';
@@ -28,7 +29,7 @@ export function unitFeedback(g, u) {
     const p = u.position >= 0 ? g.map.positions[u.position] : null;
     const dug = p ? fit.filter(m => g.T.position[g.T.idx(m.x, m.y)] === p.id).length : 0;
     if (windows) { cover = `Building ${windows}/${fit.length}`; coverDetail = `${windows} of ${fit.length} men inside the building. Buildings can be damaged or collapsed.`; }
-    else if (dug) { cover = `${p.kind === 'trench' ? 'Trench' : 'Foxhole'} ${dug}/${fit.length}`; coverDetail = `${dug} of ${fit.length} men in ${p.name}. Protection depends on firing direction and posture.`; }
+    else if (dug) { cover = `${p.kind === 'trench' ? 'Trench' : p.kind === 'nest' ? 'MG nest' : 'Foxhole'} ${dug}/${fit.length}`; coverDetail = `${dug} of ${fit.length} men in ${p.name}. Protection depends on firing direction and posture.`; }
     else {
       const local = fit.map(m => groundInfo(g.T, m.x, m.y));
       const n = local.filter(p => ['hard', 'cover', 'prepared'].includes(p.kind)).length;
@@ -50,6 +51,7 @@ export function unitFeedback(g, u) {
   else if (incoming.flanked) { primary = 'Flank fire'; tone = 'warn'; tip = 'Check the reported direction. Turn your defence or move behind cover with supporting fire.'; }
   else if ((u.suppAvg || 0) >= RULES.supp.suppressed || fit.some(m => m.supp >= RULES.supp.pinned)) { primary = 'Under fire'; tone = 'warn'; tip = 'Reduce exposure. Use another team to suppress the threat before advancing.'; }
   else if (u.state === 'shaken') { primary = 'Shaken'; tone = 'warn'; tip = 'Accuracy is reduced. Let pressure ease and keep nearby support.'; }
+  else if (u.resite) { primary = 'Re-siting'; tip = 'The team is setting up in a new nest. Use Stop to cancel.'; }
   else if (u.special) { primary = u.special.type === 'breach' ? 'Opening a crossing' : 'Clearing a mine'; tip = 'Keep this team out of incoming fire while it works.'; }
   else if (u.kind === 'flamethrower' && !u.fuel) { primary = 'Flame fuel spent'; tone = 'warn'; tip = 'The team can still use its rifles.'; }
   else if (u.kind === 'flamethrower' && g.t < u.flameReadyAt) { primary = 'Preparing next burst'; tip = 'The team can move or fire its rifles while it prepares.'; }
