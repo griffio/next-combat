@@ -248,6 +248,10 @@ export const WADI_LIGHT = {
     light: 0.04, tint: [0.80, 0.91, 1.12], ambient: 0.38, desaturation: 0.72,
     shadow: 0.32, shade: 0.06, mist: 0,
   },
+  localLight: {
+    cell: 4, flare: [1, 0.85, 0.58], fire: [1, 0.57, 0.26], flash: [1, 0.92, 0.76],
+    glowRadius: 2.5, glowPixels: 4,
+  },
   wreck: { radius: 24, strength: 0.64 },
   flame: { radius: 15, strength: 0.52 },
   flash: { radius: 12, strength: 0.72, duration: 0.2 },

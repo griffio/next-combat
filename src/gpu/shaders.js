@@ -30,7 +30,7 @@ struct U {
   quarryCut: vec4f, // rock face centre, half length, cut depth
   relayApproach: vec4f, // bounds of the south approach to Relay Hut, or zero
   eastSaddle: vec4f, // bounds between East Saddle and South Pine Draw, or zero
-  wadi: vec4f,   // use the Wadi terrain palette, night desaturation
+  wadi: vec4f,   // use the Wadi terrain palette, night desaturation, local light map enabled
 };
 @group(0) @binding(0) var<uniform> u: U;
 @group(0) @binding(3) var samp: sampler;               // clamp, trilinear
@@ -43,6 +43,7 @@ struct U {
 @group(0) @binding(10) var matSamp: sampler;
 @group(0) @binding(15) var visTex: texture_2d<f32>;    // selected observer: visible body fraction (r), transmission through concealment (g)
 @group(0) @binding(16) var previousVisTex: texture_2d<f32>;
+@group(0) @binding(20) var localLightTex: texture_2d<f32>;
 
 fn surfaceMaterial(p: vec2f, metresPerPixel: f32, layer: i32, fallback: vec3f, sun: vec2f) -> vec3f {
   if (textureNumLayers(matAlb) <= u32(layer)) { return fallback; }
@@ -110,6 +111,9 @@ fn lightingWithCloud(p: vec2f, base: vec3f, emissive: f32, cloud: f32) -> vec3f 
     // Desaturate the ambient contribution, leaving colour in fires and other independent lights.
     let grey = dot(base, vec3f(0.2126, 0.7152, 0.0722));
     colour += (vec3f(grey) - base) * u.wadi.y * ambient;
+  }
+  if (u.wadi.z > 0.0 && all(p >= vec2f(0.0)) && all(p <= u.map.xy)) {
+    colour += base * textureSampleLevel(localLightTex, samp, p / u.map.xy, 0.0).rgb;
   }
   return colour;
 }

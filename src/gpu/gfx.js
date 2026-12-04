@@ -1,6 +1,7 @@
 // The page's one way into the renderer: create it for a game, feed it the sim's events, draw a frame from a view.
 import { Renderer, MAX_LIGHTS } from './renderer.js';
 import { Scene, spriteNames } from './scene.js';
+import { LightMap } from './light-map.js';
 import { clamp, lerp } from '../util.js';
 
 const ASSETS = new URL('../../assets/', import.meta.url).href;
@@ -51,6 +52,7 @@ export class Gfx {
   }
   constructor(renderer, game) {
     this.r = renderer; this.game = game;
+    this.lightMap = this.makeLightMap(game);
     this.scene = new Scene(renderer);
     this.scene.setMap(game.map);
     this.shake = { x: 0, y: 0 };                // current camera shake in metres (frame() applies it itself)
@@ -66,9 +68,14 @@ export class Gfx {
   // a new match: fresh terrain upload, decals cleared, particles cleared, static lists rebuilt
   setGame(game, effectsSeed = null) {
     this.game = game;
+    this.lightMap = this.makeLightMap(game);
     this.r.setMap(game.map);
     this.scene.setMap(game.map, effectsSeed);
     this.amp = 0; this.shake.x = this.shake.y = 0;
+  }
+  makeLightMap(game) {
+    const rules = game.lighting?.localLight;
+    return rules ? new LightMap(game.map, rules.cell) : null;
   }
   // canvas backing-store size in device pixels
   resize(w, h) { this.r.resize(w, h); }
@@ -98,7 +105,8 @@ export class Gfx {
     const sky = battleSky(this.sky, g);
     r.setVis(view.vis || null, view.time);
     this.scene.build(g, view, rect, sky.sun);
-    const env = { time: view.time || 0, tint: sky.tint, ambient: sky.ambient, sun: sky.sun, shadow: sky.shadow, sky, contours: view.contours ? 1 : 0, terrainDetail: view.terrainDetail, lights: this.scene.lights(g, rect, MAX_LIGHTS) };
+    const env = { time: view.time || 0, tint: sky.tint, ambient: sky.ambient, sun: sky.sun, shadow: sky.shadow, sky, contours: view.contours ? 1 : 0, terrainDetail: view.terrainDetail,
+      lights: this.lightMap ? [] : this.scene.lights(g, rect, MAX_LIGHTS), lightMap: this.lightMap?.sample(g) };
     r.render({ x: cx, y: cy, zoom: cam.zoom }, env, this.scene.alpha, this.scene.add, this.scene.shadows);
   }
 }

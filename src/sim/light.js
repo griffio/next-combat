@@ -14,8 +14,18 @@ export function ambientLightAt(time, lighting) {
   return curve.at(-1)[1];
 }
 
-function lightFrom(x, y, source, { radius, strength }) {
-  return strength * Math.max(0, 1 - Math.hypot(x - source.x, y - source.y) / radius);
+export function radialLight(distance, radius, strength, core = 0) {
+  return strength * clamp((1 - distance / radius) / (1 - core), 0, 1);
+}
+
+export function fireLightSpec(fire, time, lighting) {
+  if (time < fire.start || time >= fire.until) return null;
+  return fire.kind === 'flame' ? lighting.flame : lighting.wreck;
+}
+
+export function flashStrengthAt(flash, time, rules) {
+  if (time < flash.start || time >= flash.until) return 0;
+  return rules.strength * clamp((flash.until - time) / rules.duration, 0, 1);
 }
 
 // Sample the supplied simulation state. Ambient and overlapping sources use their maximum.
@@ -24,20 +34,17 @@ export function lightAt(x, y, time, state, includeFlashes = true) {
   if (!lighting) return 1;
   let light = ambientLightAt(time, lighting);
   for (const fire of state.fires) {
-    if (time < fire.start || time >= fire.until) continue;
-    light = Math.max(light, lightFrom(x, y, fire, fire.kind === 'flame' ? lighting.flame : lighting.wreck));
+    const spec = fireLightSpec(fire, time, lighting);
+    if (spec) light = Math.max(light, radialLight(Math.hypot(x - fire.x, y - fire.y), spec.radius, spec.strength));
   }
   if (includeFlashes) for (const flash of state.lightFlashes) {
-    if (time < flash.start || time >= flash.until) continue;
-    const fade = clamp((flash.until - time) / lighting.flash.duration, 0, 1);
-    light = Math.max(light, lightFrom(x, y, flash, lighting.flash) * fade);
+    const strength = flashStrengthAt(flash, time, lighting.flash);
+    if (strength) light = Math.max(light, radialLight(Math.hypot(x - flash.x, y - flash.y), lighting.flash.radius, strength));
   }
   for (const flare of state.flares) {
     const pose = flarePoseAt(flare, time, lighting.flares);
     if (!pose) continue;
-    const distance = Math.hypot(x - pose.x, y - pose.y) / pose.radius;
-    const falloff = clamp((1 - distance) / (1 - lighting.flares.coreShare), 0, 1);
-    light = Math.max(light, pose.strength * falloff);
+    light = Math.max(light, radialLight(Math.hypot(x - pose.x, y - pose.y), pose.radius, pose.strength, lighting.flares.coreShare));
   }
   return light;
 }

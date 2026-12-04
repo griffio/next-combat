@@ -104,6 +104,7 @@ export class Renderer {
       { binding: 17, visibility: GPUShaderStage.FRAGMENT, buffer: { type: 'read-only-storage' } },
       tex(18),                // per-plot field tones
       tex(19),                // interpolated river banks and railway
+      tex(20),                // local battlefield light
     ] });
     const tiny = (format, bytes) => {
       const t = device.createTexture({ size: [1, 1], format, usage: GPUTextureUsage.TEXTURE_BINDING | GPUTextureUsage.COPY_DST });
@@ -271,6 +272,8 @@ export class Renderer {
     this.uniformData.set(footbridge ? [footbridge.x0, footbridge.x1, footbridge.y, footbridge.width / 2] : [0, 0, 0, 0], FOOTBRIDGE_AT);
     const T = map.terrain, d = this.device;
     this.map = map;
+    this.lightTex?.destroy();
+    this.lightTex = this.uploadedLightMap = null;
     for (const resource of [this.terrTex, this.splatTex, this.decalTex, this.fieldTex, this.riverTex, this.roadBuf]) resource?.destroy();
     this.roadBuf = d.createBuffer({ size: roadTiles.byteLength + (tramTiles?.byteLength || 0), usage: GPUBufferUsage.STORAGE | GPUBufferUsage.COPY_DST, label: 'road and tram tiles' });
     d.queue.writeBuffer(this.roadBuf, 0, roadTiles);
@@ -332,6 +335,7 @@ export class Renderer {
       { binding: 17, resource: { buffer: this.roadBuf } },
       { binding: 18, resource: this.fieldTex.createView() },
       { binding: 19, resource: this.riverTex.createView() },
+      { binding: 20, resource: (this.lightTex || this.blankTex).createView() },
     ] });
     const blank = this.blankTex.createView();
     this.shadowPassBG = mk(blank);
@@ -394,6 +398,18 @@ export class Renderer {
     this.shadowTex = this.device.createTexture({ size: [W, H], format: 'r8unorm', usage: GPUTextureUsage.RENDER_ATTACHMENT | GPUTextureUsage.TEXTURE_BINDING });
     this.shadowView = this.shadowTex.createView();
     this.makeBindGroups();
+  }
+
+  uploadLightMap(lightMap) {
+    if (!lightMap || lightMap === this.uploadedLightMap) return;
+    const { width, height, data } = lightMap;
+    if (!this.lightTex) {
+      this.lightTex = this.device.createTexture({ size: [width, height], format: 'rgba8unorm',
+        usage: GPUTextureUsage.TEXTURE_BINDING | GPUTextureUsage.COPY_DST, label: 'local light map' });
+      this.makeBindGroups();
+    }
+    this.device.queue.writeTexture({ texture: this.lightTex }, data, { bytesPerRow: width * 4 }, [width, height]);
+    this.uploadedLightMap = lightMap;
   }
 
   // Ground, obstacle height, vegetation, rubble. Negative vegetation values mark structures and wet surfaces.
@@ -495,6 +511,7 @@ export class Renderer {
     const U = this.uniformData;
     const W = this.canvas.width, H = this.canvas.height;
     this.ensureShadowTex(Math.ceil(W / 2), Math.ceil(H / 2));   // half-res mask, read back with bilinear filtering
+    this.uploadLightMap(env.lightMap);
     const nl = Math.min(MAX_LIGHTS, env.lights.length);
     U[0] = cam.x; U[1] = cam.y; U[2] = cam.zoom; U[3] = env.time;
     U[4] = W; U[5] = H; U[6] = 1 / W; U[7] = 1 / H;
@@ -508,6 +525,7 @@ export class Renderer {
     U[SKY_AT] = sky.cloud || 0; U[SKY_AT + 1] = sky.shade || 0; U[SKY_AT + 2] = sky.mist || 0; U[SKY_AT + 3] = this.visMix ?? 1;
     U[SKY_AT + 4] = sky.wind ? sky.wind[0] : 0; U[SKY_AT + 5] = sky.wind ? sky.wind[1] : 0; U[SKY_AT + 6] = sky.size || 160; U[SKY_AT + 7] = this.map.terrain.water ?? 0;
     U[WADI_AT + 1] = sky.desaturation ?? 0;
+    U[WADI_AT + 2] = env.lightMap ? 1 : 0;
     if (this.crossingData) U.set(this.crossingData, CROSSINGS_AT);
     U[SURFACE_AT] = this.map.urban ? 1 : 0;
     U[SURFACE_AT + 1] = env.terrainDetail === false ? 0 : 1;

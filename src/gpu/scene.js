@@ -5,6 +5,7 @@ import { COVER_COLORS, COVER_TILE, groundCover, SCENERY_SHAPE } from './ground-d
 import { FX } from './fx.js';
 import { K } from '../kinds.js';
 import { VEHICLES, W, STANCE_H, RULES } from '../sim/data.js';
+import { flarePoseAt } from '../sim/flares.js';
 import { normAngle, clamp, smoothstep, makeRng } from '../util.js';
 import { stampVehicleTracks, vehicleDamage, vehicleSurface } from './vehicle-effects.js';
 
@@ -458,6 +459,15 @@ export class Scene {
       const s = Math.max(f.r * 0.8, 5 * pxm);
       D.push(f.x, f.y, s, s, 0, K.FIRE, 0, frac(f.x * 0.37 + f.y * 0.11), 1, 1, 1, 0.85 * fade);
       D.push(f.x, f.y, s * 3, s * 3, 0, K.GLOW, 0, 0, 1, 0.5, 0.15, 0.22 * fade);
+    }
+
+    const flareLight = g.lighting?.localLight;
+    if (flareLight) for (const flare of g.flares) {
+      const pose = flarePoseAt(flare, t, g.lighting.flares);
+      const size = Math.max(flareLight.glowRadius, flareLight.glowPixels * pxm);
+      if (pose && inView(pose.x, pose.y, size)) {
+        D.push(pose.x, pose.y, size, size, 0, K.GLOW, 0, 0, ...flareLight.flare, pose.strength);
+      }
     }
 
     fx.update(dt);

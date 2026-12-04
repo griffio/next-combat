@@ -156,3 +156,12 @@ app.time = 0;
 app.drawView(false, true, 0);
 return { ambient: app.game.ambientLight, errors: app.gfx.r.shaderErrors };
 ```
+
+### Wadi local light
+
+The renderer samples a 250 × 250 world-space texture on the 1 km map. Each texel records the strongest contribution above ambient from the same source positions, lifetimes and falloff used by spotting. The renderer uploads the texture once per illuminated simulation tick. Both terrain and sprites sample it.
+
+The paired browser captures use the same south-up camera at (500, 418), zoom 3.6, on a 1100 × 850 viewport at DPR 1. Both are paused at 1140 s with a rifle flash at (532, 482) and a burning test vehicle at (572, 370). The second capture adds an illumination mission called at 1132 s and arriving over Cane Field West at (446, 408).
+
+- [Rifle flash and wreck fire](../screenshots/fob-wadi-local-lights.jpg)
+- [Illumination over the cane field](../screenshots/fob-wadi-illumination.jpg)

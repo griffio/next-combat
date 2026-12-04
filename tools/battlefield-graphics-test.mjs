@@ -2,6 +2,7 @@ import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
 import { Scene, spriteNames } from '../src/gpu/scene.js';
 import { Gfx } from '../src/gpu/gfx.js';
+import { LightMap } from '../src/gpu/light-map.js';
 import { IFLOATS, Renderer } from '../src/gpu/renderer.js';
 import { buildRoadIndex, ROAD_TILE, ROAD_SEGMENT_WORDS } from '../src/gpu/road-index.js';
 import { surfaceTones, groundCover } from '../src/gpu/ground-detail.js';
@@ -10,6 +11,7 @@ import { stampVehicleTracks, vehicleDamage, vehicleSurface } from '../src/gpu/ve
 import { DK, K } from '../src/kinds.js';
 import { damageBuilding, damageVehicle } from '../src/sim/combat.js';
 import { Game } from '../src/sim/game.js';
+import { lightAt } from '../src/sim/light.js';
 import { MINES } from '../src/sim/mines.js';
 import { F } from '../src/world/terrain.js';
 import { TANK } from '../src/sim/data.js';
@@ -179,6 +181,49 @@ let uploads = 0;
 renderer.device.createTexture = ({ size: [width, height] }) => ({ width, height });
 renderer.device.queue.writeTexture = ({ texture }, data) => { texture.pixels = data.slice(); uploads++; };
 renderer.makeBindGroups = () => {};
+
+const wadi = new Game({ scenario: 'fob-wadi', seed: 41 });
+wadi.startBattle();
+wadi.t = 1132;
+assert.equal(wadi.order(0, null, { type: 'illumination', x: 446, y: 406 }).ok, true);
+const lightMap = new LightMap(wadi.map, wadi.lighting.localLight.cell);
+assert.equal(lightMap.sample(wadi), null, 'pending illumination contributes no light');
+wadi.t = 1140;
+const fires = [2, 102, 202, 302, 402, 502, 602, 702].map(x => ({ x, y: 602, start: 1140, until: 1145 }));
+wadi.fires.push(...fires, { x: 446, y: 406, start: 1140, until: 1145 });
+wadi.ev({ type: 'shot', x: 602, y: 606 });
+wadi.events.length = 0;
+const frame = lightMap.sample(wadi);
+const texel = (x, y) => 4 * (Math.floor(y / lightMap.dy) * frame.width + Math.floor(x / lightMap.dx));
+const packed = (x, y) => lightMap.data.subarray(texel(x, y), texel(x, y) + 4);
+const expectLight = (x, y) => {
+  const expected = Math.round((lightAt(x, y, wadi.t, wadi) - wadi.ambientLight) * 255);
+  assert.equal(packed(x, y)[3], expected);
+};
+assert.deepEqual([frame.width, frame.height], [250, 250]);
+assert.equal(lightMap.sample(wadi), frame, 'a second render of the same tick reuses the upload');
+for (const { x, y } of fires) {
+  expectLight(x, y);
+  assert.ok(packed(x, y)[3] > 0, 'all fires survive the old six-light limit');
+}
+expectLight(14, 602); // a source near the edge still lights adjacent terrain
+expectLight(446, 406); // flare wins over the overlapping fire
+assert.equal(packed(446, 406)[1], Math.round(packed(446, 406)[3] * wadi.lighting.localLight.flare[1]));
+expectLight(602, 606); // muzzle flash wins over the overlapping fire
+assert.equal(packed(602, 606)[1], Math.round(packed(602, 606)[3] * wadi.lighting.localLight.flash[1]));
+expectLight(902, 902);
+renderer.uploadLightMap(frame);
+renderer.uploadLightMap(frame);
+assert.equal(uploads, 1, 'the texture is uploaded once per sampled state');
+assert.deepEqual(renderer.lightTex.pixels, frame.data);
+wadi.t = wadi.lightFlashes[0].until;
+assert.notEqual(lightMap.sample(wadi), frame);
+expectLight(602, 606);
+assert.equal(packed(602, 606)[1], Math.round(packed(602, 606)[3] * wadi.lighting.localLight.fire[1]));
+wadi.t = wadi.flares[0].until;
+assert.equal(lightMap.sample(wadi), null, 'expired sources return to the ambient-only pass');
+uploads = 0;
+
 const mask = (rev, blendAt = null, blendUntil = null) => ({ rev, nx: 1, ny: 1, channels: 2, data: new Uint8Array([rev, 255]), blendAt, blendUntil });
 renderer.setVis(mask(1), 0);
 const old = renderer.visTex;
@@ -249,4 +294,4 @@ try {
   globalThis.fetch = fetchPerf;
 }
 
-console.log('Battlefield graphics: scenery, terrain damage, flame rendering, per-pass GPU timing and terrain comparison passed.');
+console.log('Battlefield graphics: scenery, terrain damage, flame rendering, Wadi light map, per-pass GPU timing and terrain comparison passed.');
