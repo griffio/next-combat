@@ -9,6 +9,7 @@ import { ScriptedCommander } from '../src/sim/scripted.js';
 import { sightLine, viewshedTerrainUpdate } from '../src/ui/viewshed.js';
 import { deploymentPreview } from '../src/ui/deployment-preview.js';
 import { fireLanes, fireLaneSources } from '../src/ui/fire-lanes.js';
+import { mapCoordinate, viewSignForRole, worldProjection } from '../src/ui/camera.js';
 import { F } from '../src/world/terrain.js';
 
 const scenario = 'fob-wadi';
@@ -237,4 +238,41 @@ const crossingTime = clear => {
   return game.t;
 };
 assert.ok(crossingTime(false) > 1.2 * crossingTime(true), 'wire noticeably slows the same infantry crossing');
-console.log('Hold the Wadi passed: terrain, deployment and breaches, wire crossing and vehicle access through the gate.');
+
+const entries = new Game({ scenario, seed: setup.seed });
+const lanes = entries.map.entryLanes;
+assert.deepEqual(lanes.map(lane => lane.id), ['west', 'centre', 'east']);
+assert.notEqual(lanes[0].spawn, replay.map.entryLanes[0].spawn, 'entry data belongs to each match');
+const view = viewSignForRole(entries.sides[0].role);
+assert.equal(view, -1, 'Wadi uses the existing defender view');
+const { Y } = worldProjection({ x: 500, y: 505, zoom: 1 }, 1400, 1000, view);
+entries.roster.push(...builtinNames(setup.seed, 25));
+for (const tower of entries.buildings.filter(b => b.kind === 'tower')) {
+  const observer = entries.spawn(0, tower.name, 'sniper', 505, 180, 0);
+  assert.ok(entries.deploy(0, observer.id, tower.x, tower.y).ok);
+}
+for (const lane of lanes) {
+  assert.ok(Y(lane.spawn[1]) < Y(toc.y));
+  assert.ok(mapCoordinate(lane.spawn[1], T.h, 160, view) < mapCoordinate(toc.y, T.h, 160, view));
+  const landmark = entries.map.landmarks.find(l => l.name === lane.name);
+  assert.ok(landmark?.minimap, 'each entry lane has a public minimap landmark');
+  for (const cls of Object.values(MC)) {
+    let start = lane.spawn;
+    for (const end of lane.waypoints) {
+      assert.ok(entries.nav.passable(cls, ...start) && entries.nav.passable(cls, ...end));
+      const route = entries.nav.find(cls, ...start, ...end);
+      assert.ok(route && !route.partial, `${lane.name} has a connected route`);
+      start = end;
+    }
+  }
+  const [x, y] = lane.spawn;
+  const lip = sightLine(entries.T, x, 701, 2.5, x, y, 1.2, 3);
+  assert.equal(lip.state, 'blocked', 'the crest hides the opening from the near side');
+  assert.ok(lip.blockD > 20 && lip.blockD < y - 701, 'the crest blocks the ray between its endpoints');
+  entries.spawn(1, lane.id, 'rifle', x, y, -Math.PI / 2);
+}
+entries.startBattle();
+for (let i = 0; i < RULES.spot.interval * 30 / RULES.dt; i++) entries.step();
+assert.deepEqual(entries.contacts(0), [], 'the defender has no confirmed contacts at entry');
+assert.deepEqual(entries.roughContacts(0), [], 'the defender has no rough contacts at entry');
+console.log('Hold the Wadi passed: terrain, deployment, gate movement, three entry lanes, defender orientation and opening fog.');

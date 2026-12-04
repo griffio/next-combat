@@ -109,6 +109,14 @@ export class Minimap {
     if (app.viewSign === -1) { ctx.translate(px, px); ctx.rotate(Math.PI); }
     ctx.drawImage(this.base, 0, 0, px, px); ctx.restore();
     ctx.lineJoin = 'round';
+    for (const l of g.map.landmarks) {
+      if (!l.minimap) continue;
+      const labelX = X(l.x), labelY = Y(l.y) - 4 * dpr;
+      ctx.textAlign = labelX < px * 0.43 ? 'right' : labelX > px * 0.57 ? 'left' : 'center';
+      ctx.textBaseline = 'bottom'; ctx.font = `600 ${8 * dpr}px sans-serif`;
+      ctx.lineWidth = 2.5 * dpr; ctx.strokeStyle = '#14170f'; ctx.fillStyle = INK;
+      ctx.strokeText(l.name, labelX, labelY); ctx.fillText(l.name, labelX, labelY);
+    }
     ctx.strokeStyle = '#d5bd8b'; ctx.lineWidth = 1.5 * dpr;
     for (const p of g.map.positions || []) {
       ctx.beginPath();

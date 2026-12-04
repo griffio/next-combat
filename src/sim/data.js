@@ -223,6 +223,7 @@ export const WADI_TERRAIN = {
   canal: { x: 488, start: 328, end: 448, halfWidth: 2.8, bank: 3.5, surface: 4.8, depth: 0.9 },
   plots: { inner: 14, outer: 95, start: 330, end: 450, ditchPitch: 16, ditchDepth: 0.44 },
   crossDitch: { y: 380, halfWidth: 3.5, depth: 0.85 },
+  entryCrest: { y: 749, length: 25, rise: 8 },
 };
 
 export const WADI_CANE = {

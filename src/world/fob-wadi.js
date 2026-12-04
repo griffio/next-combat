@@ -7,6 +7,14 @@ import { digPositions, makePositions } from './positions.js';
 const TOC = { id: 'FOB', name: 'The TOC', x: 500, y: 210, def: [] };
 const TRACK = { w: 7, pts: [[500, 200], [500, 280], [495, 293], [511, 307], [503, 332], [503, 428],
   [513, 459], [505, 490], [484, 532], [501, 578], [534, 632], [529, 680], [491, 748], [506, 820]] };
+const ENTRY_LANES = [
+  { id: 'west', name: 'West Ditch', spawn: [342, 790], waypoints: [[366, 752], [396, 710], [425, 665]] },
+  { id: 'centre', name: 'North Pass', spawn: [500, 791], waypoints: [[496, 753], [515, 710], [529, 680]] },
+  { id: 'east', name: 'East Terraces', spawn: [660, 792], waypoints: [[646, 750], [621, 708], [591, 670]] },
+];
+const TRACKS = [TRACK, ...[ENTRY_LANES[0], ENTRY_LANES[2]].map(lane => ({
+  w: 5, pts: [lane.spawn, ...lane.waypoints],
+}))];
 const LANDMARKS = [
   [TOC.name, TOC.x, TOC.y, 'flag'], ['The Gate', 500, 280, 'road'],
   ['Cane Field West', 444, 411, 'field'], ['Cane Field East', 561, 411, 'field'],
@@ -15,7 +23,11 @@ const LANDMARKS = [
   ['Gravel Bed', 500, 620, 'field'], ['North Pass', 500, 780, 'road'],
   ['West Ridge', 285, 535, 'hill'], ['East Ridge', 715, 535, 'hill'],
   ['West Tower', 416, 272, 'village'], ['East Tower', 584, 272, 'village'],
-].map(([name, x, y, kind]) => ({ name, x, y, kind }));
+  ['West Ditch', 370, 733, 'field'], ['East Terraces', 644, 733, 'field'],
+].map(([name, x, y, kind]) => ({
+  name, x, y, kind,
+  minimap: ['North Pass', 'West Ditch', 'East Terraces', 'The Throat'].includes(name),
+}));
 
 // Small groups of exposed stones on the alluvial floor. Their rounded tops are part of the relief.
 const OUTCROPS = [
@@ -155,7 +167,7 @@ function irrigate(T, k, x, y, height) {
 function buildWadi(seed) {
   const T = new Terrain(W.size, W.size);
   T.water = W.canal.surface;
-  const { dip } = W;
+  const { dip, entryCrest } = W;
   for (let cy = 0; cy < T.ny; cy++) {
     const y = (cy + 0.5) * T.cell;
     const [west, east] = valleyEdges(y, seed);
@@ -176,6 +188,9 @@ function buildWadi(seed) {
       const shelf = Math.sin(edge / 4.7 + crags * 11 + y / 43) * smoothstep(0.35, 0.66, spur);
       const hollow = smoothstep(1, 0, Math.hypot((x - dip.x) / dip.halfWidth, (y - dip.y) / dip.halfLength));
       let height = floor + (grain - 0.5) * 0.48 - hollow * dip.depth;
+      const crestY = entryCrest.y + 6 * Math.sin(x / 81);
+      const crest = 1 - smoothstep(0, entryCrest.length, Math.abs(y - crestY));
+      height += entryCrest.rise * crest;
       height += ridge * (W.ridgeRise + (crags - 0.5) * 22 + (spur - 0.5) * 7);
       height += face * ((spur - 0.5) * 12 + shelf * 0.65);
       if (edge > 0) T.flags[k] |= F.ROCK;
@@ -197,14 +212,14 @@ function buildWadi(seed) {
       T.splat[k * 4] = Math.max(T.splat[k * 4], Math.round(255 * stone));
     });
   }
-  for (let i = 1; i < TRACK.pts.length; i++) {
-    const a = TRACK.pts[i - 1], b = TRACK.pts[i];
-    T.stampLine(...a, ...b, TRACK.w + 4, k => {
+  for (const { w, pts } of TRACKS) for (let i = 1; i < pts.length; i++) {
+    const a = pts[i - 1], b = pts[i];
+    T.stampLine(...a, ...b, w + 4, k => {
       const x = (k % T.nx + 0.5) * T.cell, y = (Math.floor(k / T.nx) + 0.5) * T.cell;
       const d = distToSeg(x, y, ...a, ...b);
-      const wear = smoothstep(TRACK.w / 2 + 2, TRACK.w / 2 - 1, d);
+      const wear = smoothstep(w / 2 + 2, w / 2 - 1, d);
       T.splat[k * 4 + 2] = Math.max(T.splat[k * 4 + 2], Math.round(wear * 255));
-      if (d < TRACK.w / 2) {
+      if (d < w / 2) {
         T.flags[k] = (T.flags[k] & ~F.CANE) | F.ROAD;
         T.veg[k] = 0;
       }
@@ -222,7 +237,9 @@ function buildWadi(seed) {
     flags: [TOC], landmarks: LANDMARKS,
     zones: { defend: [400, 170, 600, 280], attack: [300, 760, 700, 820] },
     spawns: { defend: { face: Math.PI / 2 }, attack: { face: -Math.PI / 2 } },
-    trees: [], positions, walls: [], hedges: [], roads: [TRACK],
+    entryLanes: ENTRY_LANES,
+    threats: [{ x: 500, y: 780 }, { x: TOC.x, y: TOC.y }],
+    trees: [], positions, walls: [], hedges: [], roads: TRACKS,
     scenery: { wadi: true, props },
     allowMines: false,
   };
@@ -231,5 +248,7 @@ function buildWadi(seed) {
 const built = new Map();
 export function makeFobWadi(seed = 41) {
   if (!built.has(seed)) built.set(seed, buildWadi(seed));
-  return copyBattlefield(built.get(seed));
+  const map = copyBattlefield(built.get(seed));
+  map.spawns = { ...map.spawns, attack: { ...map.spawns.attack, inf: map.entryLanes.map(lane => lane.spawn) } };
+  return map;
 }

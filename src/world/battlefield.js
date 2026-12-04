@@ -44,5 +44,8 @@ export function copyBattlefield(base) {
     positions: base.positions.map(p => ({ ...p, slots: p.slots.map(s => [...s]) })),
     landmarks: base.landmarks.map(l => ({ ...l })),
     flags: base.flags.map(f => ({ ...f })),
+    ...(base.entryLanes && {
+      entryLanes: base.entryLanes.map(lane => ({ ...lane, spawn: [...lane.spawn], waypoints: lane.waypoints.map(p => [...p]) })),
+    }),
   };
 }
