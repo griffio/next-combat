@@ -19,10 +19,11 @@ import { stepMines } from './mines.js';
 import { battleLOS } from './vehicle-cover.js';
 import { SPECIAL, specialPlan, orderSpecial, stepSpecial, stepFlameFires, detectMines } from './specialists.js';
 import { makeScenarioMap, SCENARIOS } from './scenarios.js';
-import { ambientLightAt, lightAt } from './light.js';
+import { battleAmbientAt, lightAt } from './light.js';
 import { launchFlare, planFlare, resupplyFlares, stepFlares } from './flares.js';
 import { isEmplacement, isResiteOrder, planResite, orderResite, stepResite } from './emplacements.js';
-import { createWadiWaves, stepWadiWaves } from './wadi-waves.js';
+import { createWadiWaves } from './wadi-waves.js';
+import { createWadiObjective, stepWadiBattle } from './wadi-objective.js';
 
 const GOLD = 2.39996;
 const num = (v) => typeof v === 'number' && Number.isFinite(v);      // null, '' and undefined are not coordinates (+null is 0)
@@ -61,6 +62,7 @@ export class Game {
     this.matchTime = setup?.matchTime ?? RULES.matchTime;
     this.lighting = setup?.lighting ?? null;
     this.wave = setup?.waves ? createWadiWaves(setup.waves, seed) : null;
+    this.wadiObjective = setup?.wadiObjective ? createWadiObjective(setup.wadiObjective) : null;
     this.marineForce = setup?.marineForce ?? null;
     this.lullUntil = null;
     this.lightFlashes = [];
@@ -179,7 +181,7 @@ export class Game {
       this.lightFlashes.push({ x: e.x, y: e.y, start: this.t, until: this.t + this.lighting.flash.duration });
     }
   }
-  get ambientLight() { return ambientLightAt(this.t, this.lighting); }
+  get ambientLight() { return battleAmbientAt(this.t, this); }
   resupplyFlares() { resupplyFlares(this); }
   // The wave director opens the lull until a simulation time and clears it if contact resumes early.
   setWadiLull(until = null) {
@@ -837,14 +839,14 @@ export class Game {
     }
   }
   held(side) { return this.flags.filter(f => f.owner === side).length; }
-  get deadline() { return this.churchHoldUntil ?? this.matchTime; }
+  get deadline() { return this.churchHoldUntil ?? this.wadiObjective?.dawnUntil ?? this.matchTime; }
   strength(side) { let n = 0; for (const u of this.units) if (u.side === side && u.alive && u.state !== 'broken') n++; return n; }
-  checkEnd() {
+  checkEnd(dt = 0) {
     if (this.over) return;
     const A = this.attacker, D = this.defender;
     const end = (winner, reason) => {
       this.over = { winner, reason, t: this.t, flags: [this.held(0), this.held(1)] };
-      this.say(-1, 'end', winner === null ? `Draw: ${reason}` : `${this.sides[winner].name} wins: ${reason}`);
+      this.say(-1, 'end', winner === null ? `Draw: ${reason}` : `${this.sides[winner].name} ${this.wadiObjective ? 'win' : 'wins'}: ${reason}`);
       this.ev({ type: 'end', winner });
     };
     if (this.control) {
@@ -871,10 +873,9 @@ export class Game {
     }
     const objective = SCENARIOS.get(this.scenario)?.objective;
     if (objective === 'hold') {
-      const owner = this.flags[0].owner;
-      const allWavesCleared = !this.wave || this.wave.history.length === this.wave.rules.schedule.length;
-      // The full TOC capture countdown and win/loss rules follow in T5.2.
-      if (this.t + 1e-8 >= this.deadline && (owner === A || allWavesCleared)) return end(owner, 'TOC held at the deadline');
+      if (!this.wadiObjective || !this.started) return;
+      const result = stepWadiBattle(this, dt);
+      if (result) return end(result.winner, result.reason);
       return;
     }
     if (objective === 'farm') {
@@ -920,11 +921,10 @@ export class Game {
       if (u.resite) stepResite(this, u);
     }
     this.stepFlags(dt);
-    stepWadiWaves(this);
     for (let i = this.fires.length - 1; i >= 0; i--) if (this.fires[i].until < this.t) this.fires.splice(i, 1);
     // The UI can drain events at any frame rate. Flash lifetime belongs to the fixed simulation clock.
     while (this.lightFlashes.length && this.lightFlashes[0].until <= this.t) this.lightFlashes.shift();
-    this.checkEnd();
+    this.checkEnd(dt);
   }
 
   // a short fingerprint of the whole state, for the determinism test
@@ -956,6 +956,10 @@ export class Game {
         mix(current.nextArrival); mix(current.firstContactAt ?? -1); mix(Number(current.timedOut));
         for (const a of current.arrivals) { mix(a.at); mix(a.x); mix(a.y); }
       }
+    }
+    if (this.wadiObjective) {
+      const { overrunLeft, contested, dawnUntil } = this.wadiObjective;
+      mix(overrunLeft ?? -1); mix(Number(contested)); mix(dawnUntil ?? -1);
     }
     return h;
   }

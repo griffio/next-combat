@@ -313,7 +313,8 @@ Object.assign(testApp, { game: night, localLighting: false, terrainDetail: false
 perf.setMap(night.map);
 const fixtureHash = night.hash();
 perf.begin();
-const nightStart = perf.run.since;
+// Drive both modes from integer timestamps so floating-point cancellation cannot shift the comparison camera.
+const nightStart = perf.run.since = 1000;
 let baselineCamera;
 for (let i = 0; i < 6; i++) {
   const phase = nightStart + i * 3601;

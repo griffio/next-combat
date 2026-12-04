@@ -1,6 +1,6 @@
 // The DOM around the map: clock, flag chips, the enemy HQ line, unit cards, the message feed, the
 // signals-intercept feed, the unit action menu, the lobby and the debrief.
-import { RULES, UNITS, KINDS, BUDGET, MAX_UNITS, DEFAULT_FORCE, VEHICLE_FORCE, VEHICLES, isVehicle, forceCost, forceSize, checkForce, OK, DEAD } from '../sim/data.js';
+import { RULES, UNITS, KINDS, BUDGET, MAX_UNITS, DEFAULT_FORCE, VEHICLE_FORCE, VEHICLES, isVehicle, forceCost, forceSize, checkForce, OK, DOWN, DEAD } from '../sim/data.js';
 
 import { unitFeedback, selectionFeedback } from './unit-feedback.js';
 import { POSTURE_NAME } from '../sim/sight.js';
@@ -234,12 +234,15 @@ export class Hud {
     guide.querySelector('span').textContent = feedback ? feedback.detail : guideDetail;
     guide.querySelector('small').textContent = feedback ? feedback.foot : 'Right-click: move / attack · Space: pause and plan · T: terrain';
     $('terrain-key').classList.toggle('hidden', !app.tactics || !!observer || !!app.lanesOn);
-    const left = g.deadline - g.t;
-    const phase = g.church ? (churchLost ? 'Retake' : holdingChurch ? 'Hold' : 'Capture') : '';
+    const wadi = g.wadiObjective, overrun = wadi?.overrunLeft ?? null;
+    const left = overrun ?? (g.deadline - g.t);
+    const phase = g.church ? (churchLost ? 'Retake' : holdingChurch ? 'Hold' : 'Capture')
+      : overrun !== null ? (wadi.contested ? 'TOC contested' : 'TOC overrun')
+      : wadi?.dawnUntil != null ? 'First light' : '';
     if ($('clock-phase').textContent !== phase) $('clock-phase').textContent = phase;
-    $('clock-time').textContent = mmss(g.church ? Math.ceil(left - 1e-8) : left);
+    $('clock-time').textContent = mmss(g.church || wadi ? Math.ceil(left - 1e-8) : left);
     $('clock').classList.toggle('holding', holdingChurch);
-    $('clock').classList.toggle('retake', churchLost);
+    $('clock').classList.toggle('retake', churchLost || overrun !== null);
     $('clock').classList.toggle('low', left < (holdingChurch ? 30 : 180));
     for (const f of g.flags) {
       const el = $('flags').querySelector(`[data-f="${f.id}"]`);
@@ -353,19 +356,24 @@ export class Hud {
     $('again').textContent = g.scenario ? 'Back to lobby' : 'Fight again';
     $('db-timeline-title').textContent = g.scenario ? 'Battle timeline' : 'What the enemy commander was thinking';
     $('db-title').textContent = draw ? 'Draw' : farm ? (won ? 'Farm captured' : 'Farm held') : g.church && won ? 'Church held' : won ? 'Victory' : 'Defeat';
-    const result = draw ? 'Draw' : `${g.sides[g.over.winner].name} wins`;
+    const result = draw ? 'Draw' : `${g.sides[g.over.winner].name} ${g.wadiObjective ? 'win' : 'wins'}`;
     const role = g.sides[me].role === 'attack' ? 'attacked' : 'defended';
     const mission = g.control ? `You contested ${g.map.name}.` : `You ${role} against ${TIER_NAMES[app.tier]}.`;
-    $('db-sub').textContent = `${result} after ${mmss(g.over.t)}: ${g.over.reason}. ${mission} Your force: ${forceText(g.sides[me].force)}. The enemy's: ${forceText(g.sides[1 - me].force)}.`;
+    const opposingForce = g.wadiObjective
+      ? `Enemy groups arrived: ${g.units.filter(u => u.side !== me && u.wave !== undefined).length}.`
+      : `The enemy's: ${forceText(g.sides[1 - me].force)}.`;
+    $('db-sub').textContent = `${result} after ${mmss(g.over.t)}: ${g.over.reason}. ${mission} Your force: ${forceText(g.sides[me].force)}. ${opposingForce}`;
     showBattleReview($('db-review'), g, app.review, me, app.viewSign);
-    const men = (s) => g.men.filter(m => m.side === s && m.state === OK).length, all = (s) => g.men.filter(m => m.side === s).length;
+    const lost = (s) => g.men.filter(m => m.side === s && (m.state === DOWN || m.state === DEAD)).length;
+    const all = (s) => g.men.filter(m => m.side === s).length;
+    const vehiclesLost = g.vehicles.filter(u => u.wreck || (!u.alive && u.withdrawnAt === undefined));
     const stat = (v, label) => `<div><b>${esc(v)}</b>${esc(label)}</div>`;
-    $('db-stats').innerHTML = stat(`${g.held(me)} / ${g.flags.length}`, 'flags you hold') + stat(`${all(me) - men(me)} of ${all(me)}`, 'your men lost') + stat(`${all(1 - me) - men(1 - me)} of ${all(1 - me)}`, 'enemy men lost')
-      + stat(g.buildings.filter(b => b.state === 2).length, 'buildings destroyed') + stat(g.vehicles.filter(u => !u.alive).map(u => `${g.sides[u.side].name} ${u.id}`).join(', ') || 'none', 'vehicles lost')
+    $('db-stats').innerHTML = stat(`${g.held(me)} / ${g.flags.length}`, 'flags you hold') + stat(`${lost(me)} of ${all(me)}`, 'your men lost') + stat(`${lost(1 - me)} of ${all(1 - me)}`, 'enemy men lost')
+      + stat(g.buildings.filter(b => b.state === 2).length, 'buildings destroyed') + stat(vehiclesLost.map(u => `${g.sides[u.side].name} ${u.id}`).join(', ') || 'none', 'vehicles lost')
       + (rc ? stat(`${rc.stats.ok} / ${rc.stats.calls}`, `enemy plans received · ${Math.round((rc.stats.inTokens + rc.stats.outTokens) / 1000)}k tokens`) : '');
     // your casualties, by name
     const roll = (state) => g.men.filter(m => m.side === me && m.state === state).map(m => `${esc(m.rank)} ${esc(m.first)} ${esc(m.last)} <span>(${esc(m.unit.label)})</span>`);
-    const killed = roll(DEAD), hurt = g.men.filter(m => m.side === me && m.state !== OK && m.state !== DEAD).map(m => `${esc(m.rank)} ${esc(m.first)} ${esc(m.last)} <span>(${esc(m.unit.label)})</span>`);
+    const killed = roll(DEAD), hurt = roll(DOWN);
     $('db-roll').innerHTML = killed.length + hurt.length ? (killed.length ? `<p><b>Killed (${killed.length}).</b> ${killed.join(', ')}</p>` : '') + (hurt.length ? `<p><b>Wounded (${hurt.length}).</b> ${hurt.join(', ')}</p>` : '') : '<p>None: every man came through.</p>';
     const rows = [];
     if (rc) for (const h of rc.history) rows.push({ t: h.t, html: `<div class="tl plan"><time>${mmss(h.t)}</time><div><div>${esc(h.intent)}</div>${h.radio ? `<div class="radio">“${esc(h.radio)}”</div>` : ''}<div class="ords">${h.results.map(r => `<span class="${r.ok ? '' : 'no'}">${esc(r.unit)} ${esc(r.order)}${r.at ? ' ' + esc(r.at) : ''}${r.form ? ' in ' + esc(FORM_NAME[r.form] || r.form) : ''}${r.note ? ' (' + esc(r.note) + ')' : ''}${r.ok ? '' : ' (refused: ' + esc(r.why) + ')'}</span>`).join(' · ') || 'no new orders'}</div>${h.notes ? `<div class="notes">${esc(h.notes)}</div>` : ''}</div></div>` });

@@ -14,6 +14,15 @@ export function ambientLightAt(time, lighting) {
   return curve.at(-1)[1];
 }
 
+export function battleAmbientAt(time, state) {
+  const objective = state.wadiObjective;
+  if (!objective) return ambientLightAt(time, state.lighting);
+  const { dawnAt, dawnDuration } = objective.rules;
+  const dawnStart = objective.dawnUntil === null ? Infinity : objective.dawnUntil - dawnDuration;
+  const curveTime = Math.min(time, dawnAt) + Math.max(0, time - dawnStart);
+  return ambientLightAt(curveTime, state.lighting);
+}
+
 export function radialLight(distance, radius, strength, core = 0) {
   return strength * clamp((1 - distance / radius) / (1 - core), 0, 1);
 }
@@ -32,7 +41,7 @@ export function flashStrengthAt(flash, time, rules) {
 export function lightAt(x, y, time, state, includeFlashes = true) {
   const { lighting } = state;
   if (!lighting) return 1;
-  let light = ambientLightAt(time, lighting);
+  let light = battleAmbientAt(time, state);
   for (const fire of state.fires) {
     const spec = fireLightSpec(fire, time, lighting);
     if (spec) light = Math.max(light, radialLight(Math.hypot(x - fire.x, y - fire.y), spec.radius, spec.strength));

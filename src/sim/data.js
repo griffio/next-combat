@@ -277,6 +277,12 @@ export const WADI_WIRE = {
 };
 
 const WADI_FIRST_LIGHT = 1200;
+const WADI_DAWN = 1140;
+export const WADI_OBJECTIVE = {
+  overrunTime: 180,
+  dawnAt: WADI_DAWN, dawnDuration: WADI_FIRST_LIGHT - WADI_DAWN,
+};
+
 export const WADI_WAVES = {
   firstLight: WADI_FIRST_LIGHT,
   lull: 45, arrivalEvery: 20, arrivalGap: 2, stagingDepth: 8,
@@ -292,7 +298,7 @@ export const WADI_WAVES = {
 
 export const WADI_LIGHT = {
   // Seconds on the battle clock, including lulls and the first-light transition.
-  ambient: [[0, 0.55], [220, 0.40], [440, 0.28], [660, 0.18], [880, 0.10], [1140, 0.04], [WADI_FIRST_LIGHT, 0.55]],
+  ambient: [[0, 0.55], [220, 0.40], [440, 0.28], [660, 0.18], [880, 0.10], [WADI_DAWN, 0.04], [WADI_FIRST_LIGHT, 0.55]],
   // The display keeps some exposure even at the darkest playable light level.
   nightSky: {
     light: 0.04, tint: [0.80, 0.91, 1.12], ambient: 0.38, desaturation: 0.72,
