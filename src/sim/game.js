@@ -181,7 +181,7 @@ export class Game {
     if (!b || b.state >= 2) return false;
     let taken = 0; for (const m of this.men) if (m.state === OK && m.unit !== u && m.unit.bld === b.id) taken++;
     const free = b.slots.length - Math.min(taken, b.slots.length), n = u.men.filter(m => m.state === OK).length;
-    return n > 0 && free * 2 >= n && free >= Math.min(4, n);
+    return n > 0 && (b.capacity ? n <= Math.min(free, b.capacity - taken) : free * 2 >= n && free >= Math.min(4, n));
   }
   // Where a team told to defend a named place (a flag it holds, a part of the village) should stand, the name
   // itself being a spot in the open: in the building it already mans, if that is within r metres of the place or
@@ -331,6 +331,7 @@ export class Game {
     if (prepared) return { ...out, ...prepared };
     if (vehicle) return out;
     if (b) {
+      if (b.capacity && !this.roomIn(b, u)) return { ok: false, why: `${b.name}: not enough places free` };
       let taken = 0; for (const m of this.men) if (m.unit !== u && m.unit.bld === b.id) taken++;
       const free = b.slots.length - taken;
       if (free * 2 >= n && free >= Math.min(4, n)) { out.bld = b.id; return out; }
@@ -405,7 +406,7 @@ export class Game {
     if (vehicle) return out;
     // where it would settle: the windows of a building at hand, or its formation in the open, facing as settle() will
     const b = this.buildingNear(out.end[0], out.end[1], 6);
-    if (b) {
+    if (b && (!b.capacity || this.roomIn(b, u))) {
       let taken = 0; for (const m of this.men) if (m.state === OK && m.unit !== u && m.unit.bld === b.id) taken++;
       const free = b.slots.length - taken;
       if (free * 2 >= n && free >= Math.min(4, n)) { out.bld = b.id; return out; }
@@ -504,7 +505,7 @@ export class Game {
     }
     const firingTargets = firingPositionTargets(T, u, th);
     const b = this.buildingNear(u.x, u.y, o.type === 'defend' || o.type === 'hold' ? 6 : 0);
-    if (b) {
+    if (b && (!b.capacity || this.roomIn(b, u))) {
       const taken = new Set();
       for (const m of this.men) if (m.state === OK && m.unit !== u && m.unit.bld === b.id) taken.add(Math.round(m.sx) + ',' + Math.round(m.sy));
       const dx = th.x - b.x, dy = th.y - b.y, dl = Math.hypot(dx, dy) || 1;

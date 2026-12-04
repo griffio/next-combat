@@ -3,9 +3,12 @@ import { explode } from '../src/sim/combat.js';
 import { PRONE, RULES, STANCE_H, W } from '../src/sim/data.js';
 import { Game } from '../src/sim/game.js';
 import { MC } from '../src/sim/nav.js';
+import { builtinNames } from '../src/sim/names.js';
 import { SCENARIOS } from '../src/sim/scenarios.js';
 import { ScriptedCommander } from '../src/sim/scripted.js';
 import { sightLine, viewshedTerrainUpdate } from '../src/ui/viewshed.js';
+import { deploymentPreview } from '../src/ui/deployment-preview.js';
+import { fireLanes, fireLaneSources } from '../src/ui/fire-lanes.js';
 import { F } from '../src/world/terrain.js';
 
 const scenario = 'fob-wadi';
@@ -51,7 +54,7 @@ const gate = landmarkPoint('The Gate');
 const dip = landmarkPoint('The Dip');
 const throat = landmarkPoint('The Throat');
 const northPass = landmarkPoint('North Pass');
-const corridor = [[toc.x, toc.y], gate, dip, throat, landmarkPoint('Gravel Bed'), northPass];
+const corridor = [[500, 190], gate, dip, throat, landmarkPoint('Gravel Bed'), northPass];
 const ridges = ['West Ridge', 'East Ridge'].map(landmarkPoint);
 const benchRise = T.groundAt(...gate) - T.groundAt(...throat);
 assert.ok(Math.abs(benchRise - 5) < 1, 'the gate bench stands about five metres above The Throat');
@@ -138,4 +141,47 @@ assert.ok(replay.T.flagsAt(464, 409) & F.CANE);
 for (let i = 0; i < 800 && apc.y < 411; i++) replay.step();
 assert.ok(apc.y >= 411, 'the APC moves through the cane');
 assert.equal(replay.T.flagsAt(464, 409) & F.CANE, 0, 'the vehicle leaves a flattened trail');
-console.log('Hold the Wadi passed: valley terrain, isolated maps, empty opening, and cane concealment, movement and flattening.');
+
+const base = new Game({ scenario, seed: setup.seed });
+const placements = [...base.map.positions, ...base.buildings.filter(b => b.capacity)];
+base.roster.push(...builtinNames(setup.seed, placements.reduce((sum, p) => sum + p.capacity, 2)));
+for (const p of placements) {
+  const kind = p.capacity === 7 ? 'rifle' : p.kind === 'nest' ? 'mg' : 'sniper';
+  const u = base.spawn(0, `test${base.units.length}`, kind, 505, 180, 0);
+  const check = base.deployCheck(0, u.id, p.x, p.y);
+  assert.ok(check.ok, `${p.name} permits deployment: ${check.why ?? ''}`);
+  const slot = p.slots[0].length === 2 ? 'position' : 'bld';
+  const preview = deploymentPreview(base, { u, x: p.x, y: p.y, check }, 0);
+  assert.equal(preview[slot], p.id, `${p.name} appears in the deployment preview`);
+  assert.ok(base.deploy(0, u.id, p.x, p.y).ok);
+  assert.equal(u[slot], p.id, `${p.name} accepts the team`);
+  assert.equal(u.men.length, p.capacity);
+  if (p.kind === 'tower') {
+    assert.ok(base.T.groundAt(p.x, p.y) > base.T.groundAt(p.x, p.y - 10) + 2.5);
+  }
+  if (['tower', 'nest', 'trench'].includes(p.kind)) {
+    u.fireMode = 'free';
+    const lanes = fireLanes(base.T, fireLaneSources(base.T, [u], 0, true));
+    const visibleIn = (minY, maxY) => lanes.counts.some((n, i) => {
+      const y = Math.floor(i / lanes.nx) * lanes.cell;
+      return y >= minY && y < maxY && n + lanes.screened[i] > 0;
+    });
+    assert.ok(visibleIn(288, 330), `${p.name} has a Fire Lanes overlay on the apron`);
+    assert.ok(visibleIn(330, 450), `${p.name} has a Fire Lanes overlay in the field bands`);
+  }
+}
+const reserve = base.spawn(0, 'overflow', 'sniper', 505, 180, 0);
+const tower = base.buildings.find(b => b.kind === 'tower');
+assert.equal(base.deployCheck(0, reserve.id, tower.x, tower.y).ok, false, 'a full tower rejects another team');
+const wall = base.buildings.find(b => b.kind === 'bastion' && b.y === 282 && b.x > 440);
+assert.ok(Object.values(MC).every(cls => !base.nav.passable(cls, wall.x, wall.y)), 'wall blocks all movers');
+assert.ok(base.T.objAt(wall.x, wall.y) > 1, 'wall has an occluding footprint');
+while (wall.state < 2 && wall.hp > 0) {
+  const hp = wall.hp;
+  explode(base, wall.x, wall.y, W.rocket, null);
+  assert.ok(wall.hp < hp, 'a hit damages the wall through the normal structure path');
+}
+base.nav.build(base.T.navRect);
+assert.equal(base.T.bldAt(wall.x, wall.y), -1);
+assert.ok(base.nav.passable(MC.INF, wall.x, wall.y), 'the destroyed bay opens a traversable breach');
+console.log('Hold the Wadi passed: terrain and cane behavior, deployment previews, FOB capacities, Fire Lanes, and breachable walls.');

@@ -4,10 +4,11 @@ import { ambushWaiting, mayEngage } from '../sim/fire-control.js';
 import { firingPosture, manObserver } from '../sim/sight.js';
 
 export const LANE_CELL = 8;
-export function fireLaneSources(T, units, side) {
+export function fireLaneSources(T, units, side, includeMachineGuns = false) {
   const sources = [], seen = new Set();
+  const kinds = includeMachineGuns ? ['rifle', 'commando', 'sniper', 'mg'] : ['rifle', 'commando', 'sniper'];
   for (const u of units) {
-    if (!u || u.side !== side || seen.has(u.uid) || !u.alive || u.carrierUid != null || !['rifle', 'commando', 'sniper'].includes(u.kind) || u.state === 'broken' || u.fleeing || u.path || u.moving || u.fireMode === 'hold' || u.men.some(m => m.state === OK && m.moving)) continue;
+    if (!u || u.side !== side || seen.has(u.uid) || !u.alive || u.carrierUid != null || !kinds.includes(u.kind) || u.state === 'broken' || u.fleeing || u.path || u.moving || u.fireMode === 'hold' || u.men.some(m => m.state === OK && m.moving)) continue;
     seen.add(u.uid);
     const fit = u.men.filter(m => m.state === OK);
     const m = fit.find(m => m.leader) || fit[0];
@@ -40,8 +41,8 @@ export function fireLanes(T, sources, target = 0) {
 }
 
 export class FireLaneCache {
-  get(T, units, side, target = 0, now = Infinity) {
-    const sources = fireLaneSources(T, units, side);
+  get(T, units, side, target = 0, now = Infinity, includeMachineGuns = false) {
+    const sources = fireLaneSources(T, units, side, includeMachineGuns);
     const key = JSON.stringify([T.revision, target, sources, T.smokes.length]);
     const smokeKey = JSON.stringify(T.smokes.map(s => [s.x, s.y, s.r, s.k]));
     const changed = T !== this.terrain || key !== this.key;

@@ -448,7 +448,7 @@ export class Overlay {
       // Position shapes are public map features; occupancy only reports our own troops.
       ctx.strokeStyle = used ? '#6fb1e6' : '#d5bd8b'; ctx.lineWidth = Math.max(1.5, z * 0.5);
       if (p.kind === 'foxholes') { ctx.beginPath(); ctx.arc(X(p.x), Y(p.y), Math.max(4, 2.8 * z), 0, Math.PI * 2); ctx.stroke(); }
-      for (let i = 1; p.kind === 'trench' && i < p.slots.length; i++) {
+      for (let i = 1; p.kind !== 'foxholes' && i < p.slots.length; i++) {
         const a = p.slots[i - 1], b = p.slots[i];
         ctx.beginPath(); ctx.moveTo(X(a[0]), Y(a[1])); ctx.lineTo(X(b[0]), Y(b[1])); ctx.stroke();
       }
@@ -458,6 +458,14 @@ export class Overlay {
         ctx.font = '600 10px sans-serif'; ctx.lineWidth = 3; ctx.strokeStyle = '#10170f'; ctx.fillStyle = '#e9e6d6';
         ctx.strokeText(text, X(p.x), Y(p.y) - Math.max(13, 6 * z)); ctx.fillText(text, X(p.x), Y(p.y) - Math.max(13, 6 * z));
       }
+    }
+    if (app.deploying) for (const b of g.buildings) {
+      if (!b.capacity || b.state === 2) continue;
+      const used = g.men.filter(m => m.side === app.side && m.state === OK && m.unit.bld === b.id).length;
+      const text = `${b.name.toUpperCase()} · ${used}/${b.capacity}`;
+      const y = Y(b.y) - Math.max(13, (b.h / 2 + 2) * z);
+      ctx.font = '600 10px sans-serif'; ctx.lineWidth = 3; ctx.strokeStyle = '#10170f'; ctx.fillStyle = '#e9e6d6';
+      ctx.strokeText(text, X(b.x), y); ctx.fillText(text, X(b.x), y);
     }
     ctx.restore();
   }

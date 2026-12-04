@@ -1483,6 +1483,26 @@ fn sceneryProp(in: VO) -> vec4f {
   let p = in.q;
   let trough = in.prm.x < 0.5;
   let size = in.hs - vec2f(0.047);
+  if (in.prm.x > 4.5) {
+    let vertical = size.y > size.x;
+    let q = select(p, p.yx, vertical);
+    let hs = select(size, size.yx, vertical);
+    let bag = vec2f((fract((q.x + hs.x) / 0.92) - 0.5) * 0.92, q.y);
+    let edge = max(sdBox(q, hs), sdRBox(bag, vec2f(0.45, hs.y), 0.22));
+    let a = clamp(0.5 - edge / AA, 0.0, 1.0) * in.col.a;
+    let seam = smoothstep(0.15, 0.45, abs(bag.x));
+    let canvas = vec3f(0.49, 0.43, 0.30) * (0.91 + 0.18 * vnoise(p * 8.0) - 0.3 * seam);
+    let colour = visDim(canvas * shadowTint(shadowAt(in.pos.xy)), in.wp);
+    return vec4f(lighting(in.wp, colour, 0.0) * a, a);
+  }
+  if (in.prm.x > 3.5) {
+    let ring = abs(length(p) - size.x * 0.87) - 0.19;
+    let upright = sdRBox(vec2f(abs(p.x) - 1.55, p.y), vec2f(0.20, 2.15), 0.0);
+    let bar = sdRBox(p, vec2f(1.55, 0.20), 0.0);
+    let a = clamp(0.5 - min(ring, min(upright, bar)) / AA, 0.0, 1.0) * in.col.a * 0.78;
+    let paint = visDim(vec3f(0.76, 0.73, 0.63), in.wp);
+    return vec4f(lighting(in.wp, paint, 0.0) * a, a);
+  }
   if (in.prm.x > 2.5) {
     let lip = sdRBox(p, size, 0.065);
     let a = clamp(0.5 - lip / AA, 0.0, 1.0) * in.col.a;

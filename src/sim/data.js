@@ -228,3 +228,8 @@ export const WADI_TERRAIN = {
 export const WADI_CANE = {
   density: 0.96, walkSpeed: 0.8, wheelSpeed: 0.8, crushRadius: 1.7, blastShare: 0.45,
 };
+
+export const WADI_FOB = {
+  wallHP: 4, towerHP: 3, towerPlatform: 3.4, wallHeight: 1.8, wallWidth: 4,
+  wallBay: 14, towerCapacity: 2, tocCapacity: 7, nestBank: 0.55,
+};

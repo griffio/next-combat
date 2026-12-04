@@ -1,7 +1,8 @@
-import { WADI_CANE, WADI_TERRAIN as W } from '../sim/data.js';
+import { WADI_CANE, WADI_FOB, WADI_TERRAIN as W } from '../sim/data.js';
 import { clamp, distToSeg, fbm, lerp, smoothstep } from '../util.js';
 import { copyBattlefield, stampBuildings } from './battlefield.js';
 import { F, Terrain } from './terrain.js';
+import { digPositions, makePositions } from './positions.js';
 
 const TOC = { id: 'FOB', name: 'The TOC', x: 500, y: 210, def: [] };
 const TRACK = { w: 7, pts: [[500, 200], [500, 280], [503, 332], [503, 428],
@@ -13,7 +14,7 @@ const LANDMARKS = [
   ['The Throat', 500, 540, 'hill'], ['Old Qalat', 565, 518, 'village'],
   ['Gravel Bed', 500, 620, 'field'], ['North Pass', 500, 780, 'road'],
   ['West Ridge', 285, 535, 'hill'], ['East Ridge', 715, 535, 'hill'],
-  ['West Tower', 416, 274, 'village'], ['East Tower', 584, 274, 'village'],
+  ['West Tower', 416, 272, 'village'], ['East Tower', 584, 272, 'village'],
 ].map(([name, x, y, kind]) => ({ name, x, y, kind }));
 
 // Small groups of exposed stones on the alluvial floor. Their rounded tops are part of the relief.
@@ -23,6 +24,78 @@ const OUTCROPS = [
   [468, 624, 4, 6, 1.4], [463, 618, 3, 3, 0.8], [567, 674, 6, 4, 1.6],
   [571, 668, 3, 5, 1], [452, 693, 5, 3, 1.2],
 ];
+
+const TOWERS = [[416, 272, 'West Tower'], [584, 272, 'East Tower']];
+const PREPARED = [
+  ['West nest', 'nest', 431, 276, 2],
+  ['East nest', 'nest', 569, 276, 2],
+  ['Gate nest', 'nest', 519, 276, 2],
+  ['West firing step', 'trench', 457, 271, 7],
+  ['East firing step', 'trench', 542, 271, 7],
+  ['West reserve foxholes', 'foxholes', 450, 186, 2],
+  ['East reserve foxholes', 'foxholes', 550, 186, 2],
+];
+const COMPOUND = [
+  [500, 210, 16, 11, 0, 2.3, 'bunker', 'The TOC'],
+  [447, 227, 11, 7, 0, 2.5, 'hut', 'West plywood hut'],
+  [555, 227, 11, 7, 0, 2.5, 'hut', 'East plywood hut'],
+  [575, 220, 11, 5, 0, 2.7, 'container', 'ISO containers'],
+  [423, 207, 8, 5, 0.12, 1, 'bladder', 'Fuel bladder'],
+  [562, 202, 11, 7, 0, 2.2, 'net', 'Camouflage netting'],
+  [481, 232, 5, 3, 0.4, 1.8, 'parked-humvee', 'Parked Humvee'],
+  [476, 246, 13, 4, 0, 2.1, 'barrier', 'West traverse'],
+  [538, 244, 12, 4, 0, 2.1, 'barrier', 'East traverse'],
+  [520, 209, 5, 4, 0, 1.2, 'container', 'Ammo point'],
+];
+
+function wallBays(x, y, span, rot) {
+  const count = Math.ceil(span / WADI_FOB.wallBay), length = span / count;
+  return Array.from({ length: count }, (_, i) => {
+    const along = (i + 0.5) * length - span / 2;
+    return [x + Math.cos(rot) * along, y + Math.sin(rot) * along, length, WADI_FOB.wallWidth, rot,
+      WADI_FOB.wallHeight, 'bastion', 'Bastion wall'];
+  });
+}
+
+function buildCompound(T, oldQalat) {
+  const positions = makePositions(PREPARED.map(([name, kind, x, y, size]) => [name, kind, x, y, Math.PI / 2, size]));
+  digPositions(T, positions);
+  const props = [{ kind: 'helipad', x: 471, y: 192, w: 21, h: 21, rot: 0, height: 0 }];
+  for (const p of positions) {
+    if (p.kind !== 'nest') continue;
+    for (const [dx, dy, w, h] of [[0, -2.8, 7, 1.9], [-3, 0, 1.9, 4], [3, 0, 1.9, 4]]) {
+      const x = p.x + dx, y = p.y + dy;
+      props.push({ kind: 'sandbags', x, y, w, h, rot: 0, height: WADI_FOB.nestBank });
+      T.stampRect(x, y, w, h, 0, k => { T.obj[k] = WADI_FOB.nestBank; });
+    }
+  }
+  // Flat tower decks supply elevation through the same heightfield read by the game and overlays.
+  for (const [x, y] of TOWERS) {
+    T.stampCircle(x, y, 8, (k, d) => { T.ground[k] += WADI_FOB.towerPlatform * (1 - smoothstep(0.83, 1, d)); });
+  }
+  const buildings = stampBuildings(T, [
+    ...oldQalat, ...COMPOUND,
+    ...TOWERS.map(([x, y, name]) => [x, y, 6, 6, 0, 2.1, 'tower', name]),
+    ...wallBays(447, 282, 92, 0), ...wallBays(553, 282, 92, 0),
+    ...wallBays(401, 234, 92, Math.PI / 2), ...wallBays(599, 234, 92, Math.PI / 2),
+  ]);
+  for (const b of buildings) {
+    if (b.kind === 'tower' || b.kind === 'bunker') {
+      b.capacity = b.kind === 'tower' ? WADI_FOB.towerCapacity : WADI_FOB.tocCapacity;
+      if (b.kind === 'tower') b.hp = b.hp0 = WADI_FOB.towerHP;
+    }
+    if (['bastion', 'barrier', 'container', 'bladder', 'net', 'parked-humvee'].includes(b.kind)) {
+      b.solid = true;
+      b.slots = [];
+      if (b.kind === 'bastion') b.hp = b.hp0 = WADI_FOB.wallHP;
+      T.stampRect(b.x, b.y, b.w, b.h, b.rot, k => { T.flags[k] |= F.ROCK; });
+    }
+  }
+  T.stampCircle(471, 192, 13, (k, d) => {
+    T.splat[k * 4 + 2] = Math.round(170 * (1 - smoothstep(0.78, 1, d)));
+  });
+  return { buildings, positions, props };
+}
 
 function valleyEdges(y, seed) {
   const row = W.sections.findIndex(section => section[0] >= y);
@@ -122,18 +195,19 @@ function buildWadi(seed) {
   }
 
   // The two surviving wings use the existing damaged, garrisonable building state.
-  const buildings = stampBuildings(T, [
+  const { buildings, positions, props } = buildCompound(T, [
     [565, 518, 15, 7, -0.16, 3.3, 'shed', 'Old Qalat'],
     [570, 508, 6, 11, -0.16, 2.9, 'shed', 'Old Qalat annex'],
   ]);
-  for (const b of buildings) { b.hp = Math.ceil(b.hp0 / 2); b.state = 1; }
+  for (const b of buildings.slice(0, 2)) { b.hp = Math.ceil(b.hp0 / 2); b.state = 1; }
   return {
     name: 'Hold the Wadi', seed, w: T.w, h: T.h, terrain: T, buildings,
     flags: [TOC], landmarks: LANDMARKS,
     zones: { defend: [400, 170, 600, 280], attack: [300, 760, 700, 820] },
     spawns: { defend: { face: Math.PI / 2 }, attack: { face: -Math.PI / 2 } },
-    trees: [], positions: [], walls: [], hedges: [], roads: [TRACK],
-    scenery: { wadi: true }, allowMines: false,
+    trees: [], positions, walls: [], hedges: [], roads: [TRACK],
+    scenery: { wadi: true, props },
+    allowMines: false,
   };
 }
 

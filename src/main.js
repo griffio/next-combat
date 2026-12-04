@@ -901,7 +901,7 @@ class App {
     const stats = this.frameStats, started = stats ? performance.now() : 0;
     const plannedBefore = !!this.deploymentView, lanesBefore = this.lanes?.teams;
     this.deploymentView = battle && this.deploying ? deploymentPreview(g, this.dragUnit, this.side) : null;
-    this.lanes = battle && this.lanesOn ? this.laneCache.get(g.T, deploymentLaneUnits(g, this.selected, this.deploying, this.dragUnit, this.deploymentView), this.side, this.sightTarget, this.time) : null;
+    this.lanes = battle && this.lanesOn ? this.laneCache.get(g.T, deploymentLaneUnits(g, this.selected, this.deploying, this.dragUnit, this.deploymentView), this.side, this.sightTarget, this.time, g.map.scenery?.wadi) : null;
     this.updateVis();
     const worldStart = stats ? performance.now() : 0;
     this.gfx.frame({ cam: { x: this.cam.x, y: this.cam.y, zoom: this.cam.zoom * this.scale }, px: this.scale, k: this.k, side: this.side, selected: this.selected, dt: this.fxTime,

@@ -55,6 +55,15 @@ const ROOFS = {
   warehouse: [['roof_tin', 0.4, 0, 0], ['roof_slate', 0.47, 0, 8], ['roof_tin', 0.37, 2, 0]],
   depot: [['roof_tin', 0.36, 0, 0]],
   tram: [['roof_tin', 0.25, 0, 0]],
+  bunker: [['dirt', 0.08, 1, 0]],
+  bastion: [['ford_gravel', 0.04, 1, 0]],
+  barrier: [['stone_wall', 0.15, 1, 0]],
+  tower: [['bridge_oak', 0.1, 1, 0]],
+  hut: [['roof_tin', 0.25, 2, 0]],
+  container: [['roof_tin', 0.05, 2, 0]],
+  bladder: [['forest', 0.18, 1, 0]],
+  net: [['forest', 0.16, 1, 0]],
+  'parked-humvee': [['roof_tin', 0.12, 1, 0]],
 };
 const NAMED = { Farmhouse: ['roof_thatch', 0.95, 1, 1 | 2 | 8 | THATCH], Cottage: ['roof_thatch', 0.92, 0, 1 | THATCH], Barn: ['roof_tin', 0.55, 0, 0], 'South Barn': ['roof_tile', 0.60, 0, 8] };
 const frac = (v) => v - Math.floor(v);
@@ -363,6 +372,13 @@ export class Scene {
       const current = this.roofA[b.id], fade = current + (target - current) * Math.min(1, real * 7);
       const a = this.roofA[b.id] = Math.abs(target - fade) < 0.01 ? target : fade;
       if (!inView(b.x, b.y, b.r + 2)) continue;
+      const parked = b.kind === 'parked-humvee' ? sp.vehicles.humvee[0][0] : null;
+      if (parked) {
+        const k = b.w / parked.len, off = -parked.shift * k;
+        A.push(b.x + Math.cos(b.rot) * off, b.y + Math.sin(b.rot) * off, parked.hx * k, parked.hy * k,
+          b.rot, K.ATLAS, 0, -2, 1, 1, 1, 1, ...parked.uv);
+        continue;
+      }
       if (a !== target) this.roofFading = true;
       const R = this.roofs[b.id], h1 = hash(b.id, 1.3), h2 = hash(b.id, 5.9), v = 0.9 + h1 * 0.2;
       const damage = b.state === 1 ? clamp(1 - b.hp / b.hp0, 0.5, 1) : 0;

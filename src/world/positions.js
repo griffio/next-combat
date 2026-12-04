@@ -29,12 +29,12 @@ export function digPositions(T, positions) {
     T.stampRect(p.x, p.y, radius * 2, radius * 2, 0, k => {
       const x = (k % T.nx + 0.5) * T.cell, y = (Math.floor(k / T.nx) + 0.5) * T.cell;
       let d = p.kind === 'foxholes' ? Math.hypot(x - p.x, y - p.y) * 1.25 : Infinity;
-      if (p.kind === 'trench') for (let i = 1; i < p.slots.length; i++) d = Math.min(d, distToSeg(x, y, ...p.slots[i - 1], ...p.slots[i]));
-      if (d > 4.5 || (T.flags[k] & (F.BUILDING | F.ROAD | F.WALL | F.HEDGE))) return;
+      if (p.kind !== 'foxholes') for (let i = 1; i < p.slots.length; i++) d = Math.min(d, distToSeg(x, y, ...p.slots[i - 1], ...p.slots[i]));
+      if (d > 4.5 || (T.flags[k] & (F.BUILDING | F.ROAD | F.WALL | F.HEDGE | F.ROCK))) return;
       const front = (x - p.x) * ca + (y - p.y) * sa;
       const floor = clamp((3.4 - d) / 1.4, 0, 1);
       const bank = front > 1 ? Math.max(0, 1 - Math.abs(d - 3.5)) * 0.22 : 0;
-      T.ground[k] += bank - floor * 0.65;
+      T.ground[k] += bank - floor * (p.kind === 'nest' ? 0.22 : 0.65);
       T.veg[k] = 0;
       T.splat[k * 4] = 0; T.splat[k * 4 + 1] = 0; T.splat[k * 4 + 2] = Math.round(220 * Math.max(floor, bank));
       if (d <= 2.5) { T.flags[k] |= F.PREPARED; T.position[k] = p.id; }

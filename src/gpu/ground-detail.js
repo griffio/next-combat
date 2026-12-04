@@ -11,7 +11,7 @@ export const COVER_COLORS = [
   [0.45, 0.45, 0.23], // river reeds
 ];
 const COVER_SIZE = [0.68, 0.95, 0.66, 0.52, 1.34];
-export const SCENERY_SHAPE = { trough: 0, gatepost: 1, timber: 2, drain: 3 };
+export const SCENERY_SHAPE = { trough: 0, gatepost: 1, timber: 2, drain: 3, helipad: 4, sandbags: 5 };
 
 // World-space instances drawn only while their tile is visible. Splat weights supply the same
 // field, dirt and growth boundaries that the terrain pass uses.

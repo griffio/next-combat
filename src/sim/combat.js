@@ -355,7 +355,8 @@ function collapse(g, b, by) {
   for (const m of g.men) if (m.state === OK && m.inB && m.unit.bld === b.id) { if (g.rng() < 0.6) casualty(g, m, 0.58, by, 'in the collapse'); else m.supp = 100; }
   for (const u of g.units) if (u.bld === b.id) { u.bld = -1; u.settled = false; u.morale = Math.max(0, u.morale - 15); for (const m of u.men) m.inB = false; }
   T.stampRect(b.x, b.y, b.w + 5, b.h + 5, b.rot, (k) => { T.rubble[k] = Math.max(T.rubble[k], 0.5); });
-  T.stampRect(b.x, b.y, b.w, b.h, b.rot, (k) => { T.obj[k] = 0.4 + g.rng() * 1.0; T.flags[k] = (T.flags[k] & ~F.BUILDING) | F.RUBBLE; T.rubble[k] = 1; T.bld[k] = -1; });
+  const mask = F.BUILDING | (b.solid ? F.ROCK : 0);
+  T.stampRect(b.x, b.y, b.w, b.h, b.rot, (k) => { T.obj[k] = 0.4 + g.rng() * 1.0; T.flags[k] = (T.flags[k] & ~mask) | F.RUBBLE; T.rubble[k] = 1; T.bld[k] = -1; });
   g.ev({ type: 'collapse', id: b.id, x: b.x, y: b.y, w: b.w, h: b.h, rot: b.rot });
   g.say(-1, 'collapse', `${b.name || 'A building'} at ${g.nearestLandmark(b.x, b.y).name} collapsed`, b.x, b.y);
 }
