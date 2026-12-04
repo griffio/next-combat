@@ -8,14 +8,18 @@ import { VEHICLES, W, STANCE_H, RULES } from '../sim/data.js';
 import { flarePoseAt } from '../sim/flares.js';
 import { normAngle, clamp, smoothstep, makeRng } from '../util.js';
 import { stampVehicleTracks, vehicleDamage, vehicleSurface } from './vehicle-effects.js';
+import { F } from '../world/terrain.js';
 
 const STANCES = ['stand', 'crouch', 'prone'], WEAPONS = ['rifle', 'sniper', 'rocket', 'lmg'], SIDES = ['blue', 'red'];
 const WI = { rifle: 0, sniper: 1, rocket: 2, lmg: 3, hmg: 3 };
 const COMMANDO_TINT = [0.72, 0.74, 0.78];     // commandos wear dark kit: their legs (shared with everyone) are darkened to match
 const PROP_SPRITES = { crates: 'prop_farm_crates', barrels: 'prop_farm_barrels', grave: 'prop_church_grave', fruit: 'prop_orchard_spill' };
 const VEHICLE_PARTS = { tank: ['hull', 'turret'], apc: ['hull'], humvee: ['hull', 'turret'] };
+const WADI_WEAPONS = { marine: ['rifle', 'sniper', null, 'hmg'], fighter: ['rifle', null, 'rocket'] };
+const WADI_SIDES = Object.keys(WADI_WEAPONS);
+const WADI_ART = ['bastion', 'sandbags', 'barrier', 'tower', 'hut', 'container', 'wire', 'cane_0', 'cane_1'];
 // Match the wheeled vehicles to the tank's current rendered length, then give the tank a 20% visual increase.
-const VEHICLE_RENDER_SCALE = { tank: 1.2, apc: 9.1 / 6.8, humvee: 9.1 / 4.9 };
+const VEHICLE_RENDER_SCALE = { tank: 1.2, apc: 9.1 / 6.8, humvee: 9.1 / 4.9, technical: 9.1 / 4.9 };
 // every sprite name this renderer asks the atlas for
 export function spriteNames() {
   const out = [];
@@ -28,6 +32,14 @@ export function spriteNames() {
   for (let i = 0; i < 3; i++) out.push('tree_torn_' + i);
   for (let i = 0; i < 2; i++) out.push('tree_stump_' + i);
   out.push('prop_mortar', ...Object.values(PROP_SPRITES));
+  for (const s of WADI_SIDES) {
+    for (const st of STANCES) {
+      for (const w of WADI_WEAPONS[s]) if (w) out.push(`wadi_sol_${s}_${st}_${w}`);
+      for (let f = 0; f < 3; f++) out.push(`wadi_legs_${s}_${st}_${f}`);
+    }
+    out.push(`wadi_sol_${s}_down_0`, `wadi_sol_${s}_down_1`);
+  }
+  out.push('wadi_technical_hull', 'wadi_technical_turret', ...WADI_ART.map(kind => `wadi_${kind}`));
   return out;
 }
 
@@ -70,6 +82,24 @@ const NAMED = { Farmhouse: ['roof_thatch', 0.95, 1, 1 | 2 | 8 | THATCH], Cottage
 const frac = (v) => v - Math.floor(v);
 const hash = (a, b) => frac(Math.sin(a * 12.9898 + b * 78.233) * 43758.5453);
 
+function drawArt(list, sprite, x, y, w, h, rot, alpha, wear = 0, crown = 0) {
+  list.push(x, y, sprite.hx * w / sprite.len, sprite.hy * h / sprite.wid, rot, K.ATLAS,
+    -wear, crown, 1, 1, 1, alpha, ...sprite.uv);
+}
+
+function drawCane(list, terrain, rect, art, alpha) {
+  const { cell, nx, ny, flags } = terrain;
+  const x0 = Math.max(0, Math.floor(rect[0] / cell) - 1), x1 = Math.min(nx - 1, Math.ceil(rect[2] / cell) + 1);
+  const y0 = Math.max(0, Math.floor(rect[1] / cell) - 1), y1 = Math.min(ny - 1, Math.ceil(rect[3] / cell) + 1);
+  for (let y = y0; y <= y1; y++) for (let x = x0; x <= x1; x++) {
+    if (!(flags[y * nx + x] & F.CANE)) continue;
+    const pattern = hash(x, y), sprite = pattern < 0.5 ? art.cane_0 : art.cane_1;
+    if (!sprite) continue;
+    drawArt(list, sprite, (x + 0.48) * cell, (y + 0.48) * cell, cell * 1.22, cell * 0.99,
+      Math.PI / 2 + (pattern - 0.5) * 0.38, alpha, 0, 1);
+  }
+}
+
 export class Scene {
   constructor(renderer) {
     this.r = renderer;
@@ -89,13 +119,19 @@ export class Scene {
       const raw = man.sprites[name];
       if (!raw) { missing.push(name); return null; }
       // hull: len = modelled length (m), pivot = turret ring ahead of the sprite centre; tree: R = crown radius
-      return { uv: raw.uv, hx: raw.half[0], hy: raw.half[1], unit: raw.unit || 0, len: raw.len || raw.half[0] * 1.76, shift: raw.shift || 0,
+      return { uv: raw.uv, hx: raw.half[0], hy: raw.half[1], unit: raw.unit || 0, len: raw.len || raw.half[0] * 1.76, wid: raw.wid || raw.half[1] * 2, shift: raw.shift || 0,
         pivot: Array.isArray(raw.pivot) ? raw.pivot[0] : 0, R: raw.r || raw.half[0] * 0.9 };
     };
+    const infantry = (sides, prefix, weaponsFor) => ({
+      body: sides.map(s => STANCES.map(st => weaponsFor(s).map(w => w ? get(`${prefix}sol_${s}_${st}_${w}`) : null))),
+      legs: sides.map(s => STANCES.map(st => [0, 1, 2].map(f => get(`${prefix}legs_${s}_${st}_${f}`)))),
+      down: sides.map(s => [get(`${prefix}sol_${s}_down_0`), get(`${prefix}sol_${s}_down_1`)]),
+    });
     this.sp = {
-      body: SIDES.map(s => STANCES.map(st => WEAPONS.map(w => get(`sol_${s}_${st}_${w}`)))),
-      legs: SIDES.map(s => STANCES.map(st => [0, 1, 2].map(f => get(`legs_${s}_${st}_${f}`)))),
-      down: SIDES.map(s => [get(`sol_${s}_down_0`), get(`sol_${s}_down_1`)]),
+      ...infantry(SIDES, '', () => WEAPONS),
+      wadiInfantry: infantry(WADI_SIDES, 'wadi_', s => WADI_WEAPONS[s]),
+      wadiArt: Object.fromEntries(WADI_ART.map(kind => [kind, get(`wadi_${kind}`)])),
+      technical: [get('wadi_technical_hull'), get('wadi_technical_turret')],
       mortar: get('prop_mortar'),
       props: Object.fromEntries(Object.entries(PROP_SPRITES).map(([kind, name]) => [kind, get(name)])),
       vehicles: Object.fromEntries(Object.entries(VEHICLE_PARTS).map(([kind, parts]) => [
@@ -172,6 +208,8 @@ export class Scene {
     const map = this.map;
     if (this.treesRev === null || map.treesRev !== this.treesRev) this.buildTrees();
     const A = this.alpha, D = this.add, SW = this.shadows, sp = this.sp, fx = this.fx;
+    const wadiArt = map.scenery?.wadi ? sp.wadiArt : null;
+    const uniforms = wadiArt ? sp.wadiInfantry : sp;
     const { rnd, sym } = fx;
     A.clear(); D.clear(); SW.clear();
     const [x0, y0, x1, y1] = rect, zoom = view.cam.zoom, ik = view.k ?? 1, dt = view.dt || 0, t = g.t, side = view.side || 0, reveal = !!view.reveal;
@@ -221,12 +259,25 @@ export class Scene {
           }
         }
       }
+      if (wadiArt && pxm < 0.25) drawCane(A, g.T, rect, wadiArt, smoothstep(4, 8, 1 / pxm) * 0.85);
       this.groundCount = A.n - detailStart;
       for (const p of map.scenery?.props || []) {
         const hw = p.w / 2, hh = p.h / 2;
         const a = smoothstep(1.1, 4.1, Math.min(p.w, p.h) * zoom);
         if (a <= 0) continue;
-        if (inView(p.x, p.y, Math.hypot(hw, hh) + 0.2)) A.push(p.x, p.y, hw, hh, p.rot, K.SCENERY_PROP, SCENERY_SHAPE[p.kind], hash(p.x, p.y), 1, 1, 1, a);
+        const sprite = wadiArt?.[p.kind];
+        if (inView(p.x, p.y, Math.hypot(hw, hh) + 0.2)) {
+          if (sprite && p.kind === 'wire') {
+            const count = Math.ceil(p.w / sprite.len), width = p.w / count;
+            for (let i = 0; i < count; i++) {
+              const offset = (i + 0.5) * width - hw, x = p.x + Math.cos(p.rot) * offset, y = p.y + Math.sin(p.rot) * offset;
+              if (inView(x, y, width)) drawArt(A, sprite, x, y, width, p.h, p.rot, a);
+            }
+          } else if (sprite) {
+            const vertical = p.h > p.w;
+            drawArt(A, sprite, p.x, p.y, Math.max(p.w, p.h), Math.min(p.w, p.h), p.rot + (vertical ? Math.PI / 2 : 0), a);
+          } else A.push(p.x, p.y, hw, hh, p.rot, K.SCENERY_PROP, SCENERY_SHAPE[p.kind], hash(p.x, p.y), 1, 1, 1, a);
+        }
         if (p.height > 0 && shadowInView(p.x, p.y, hw, hh, p.height)) SW.push(p.x, p.y, hw, hh, p.rot, 1, p.height, a * 0.67, 0, 0, 1, 0.12);
       }
     }
@@ -265,7 +316,7 @@ export class Scene {
     const size = Math.max(SOL_SIZE, SOL_MIN_PX * pxm);
     for (const m of g.men) {
       if (m.state === 0 || !(m.side === side || reveal || m.bodySeen) || !inView(m.x, m.y, 4)) continue;
-      const s = sp.down[m.side][m.state === 2 ? 1 : 0]; if (!s) continue;
+      const s = uniforms.down[m.side][m.state === 2 ? 1 : 0]; if (!s) continue;
       const k = s.unit ? size * 1.25 / s.unit : size * SOL_LIFE, c = soldierTint[m.side], dim = m.state === 2 ? 0.82 : 0.95;
       A.push(m.x, m.y, s.hx * k, s.hy * k, m.dir, K.ATLAS, 2, 0, c[0] * dim, c[1] * dim, c[2] * dim, 0.96, s.uv[0], s.uv[1], s.uv[2], s.uv[3]);
     }
@@ -275,7 +326,6 @@ export class Scene {
     let xr1 = A.n;
     for (const u of g.vehicles) {
       const spec = VEHICLES[u.kind];
-      const model = u.kind === 'technical' ? 'humvee' : u.kind;
       const wreck = !!u.wreck;
       if (!wreck && !(u.side === side || reveal || u.visT > t)) {
         const old = this.em.get(u); if (old) old.x = null;
@@ -284,13 +334,13 @@ export class Scene {
       const st = this.st(u);
       if (!wreck && dt > 0) stampVehicleTracks(this.r, map, u, st);
       const x = lerp(u.px, u.x), y = lerp(u.py, u.y);
-      const dir = u.pdir + normAngle(u.dir - u.pdir) * ik, vs = Math.min(2.2, Math.max(1, 2.3 * pxm)) * VEHICLE_RENDER_SCALE[model];
+      const dir = u.pdir + normAngle(u.dir - u.pdir) * ik, vs = Math.min(2.2, Math.max(1, 2.3 * pxm)) * VEHICLE_RENDER_SCALE[u.kind];
       const hw = spec.hullLength / 2 * vs, hh = spec.hullWidth / 2 * vs, height = (wreck ? spec.coverHeight - 0.1 : spec.height) * vs;
       const penumbra = 0.3;
       if (shadowInView(x, y, hw, hh, height, penumbra)) SW.push(x, y, hw, hh, dir, 1, height, 0.72, 0, 0, 0, penumbra);
       if (!inView(x, y, 14)) continue;
       const tdir = u.ptdir + normAngle(u.tdir - u.ptdir) * ik, ca = Math.cos(dir), sa = Math.sin(dir);
-      const [hull, tur] = sp.vehicles[model][u.side];
+      const [hull, tur] = u.kind === 'technical' ? sp.technical : sp.vehicles[u.kind][u.side];
       const damage = vehicleDamage(u), finish = wreck ? 1 : -damage.wear;
       if (hull) {
         const k = spec.hullLength / hull.len * vs, ox = -hull.shift * k;
@@ -359,8 +409,8 @@ export class Scene {
       const st = m.stance, sr = 0.3 * kS, sh = STANCE_H[st] * kS;
       if (shadowsOn && !m.inB && shadowInView(x, y, sr, sr, sh)) SW.push(x, y, sr, sr, 0, 0, sh, 1, 0, 0, 1, 0);
       if (!inView(x, y, 4)) continue;
-      const body = sp.body[m.side][st][WI[m.w] ?? 0] || sp.body[m.side][st][0], c = soldierTint[m.side], lc = m.w === 'lmg' ? COMMANDO_TINT : c;
-      const ph = m.moving ? Math.sin(m.anim * 3.0) : 0, legs = sp.legs[m.side][st][Math.abs(ph) < 0.35 ? 0 : ph > 0 ? 1 : 2];
+      const body = uniforms.body[m.side][st][WI[m.w] ?? 0] || uniforms.body[m.side][st][0], c = soldierTint[m.side], lc = m.w === 'lmg' ? COMMANDO_TINT : c;
+      const ph = m.moving ? Math.sin(m.anim * 3.0) : 0, legs = uniforms.legs[m.side][st][Math.abs(ph) < 0.35 ? 0 : ph > 0 ? 1 : 2];
       if (legs) { const k = legs.unit ? size * (st === 2 ? 1.25 : 1) / legs.unit : size * SOL_LIFE; A.push(x, y, legs.hx * k, legs.hy * k, m.dir, K.ATLAS, 2, 0, lc[0], lc[1], lc[2], 1, legs.uv[0], legs.uv[1], legs.uv[2], legs.uv[3]); }
       if (body) { const k = body.unit ? size * (st === 2 ? 1.25 : 1) / body.unit : size * SOL_LIFE; A.push(x, y, body.hx * k, body.hy * k, m.dir, K.ATLAS, 2, 0, c[0], c[1], c[2], 1, body.uv[0], body.uv[1], body.uv[2], body.uv[3]); }
     }
@@ -384,6 +434,11 @@ export class Scene {
       if (a !== target) this.roofFading = true;
       const R = this.roofs[b.id], h1 = hash(b.id, 1.3), h2 = hash(b.id, 5.9), v = 0.9 + h1 * 0.2;
       const damage = b.state === 1 ? clamp(1 - b.hp / b.hp0, 0.5, 1) : 0;
+      const art = wadiArt?.[b.kind];
+      if (art) {
+        drawArt(A, art, b.x, b.y, b.w, b.h, b.rot, a, damage);
+        continue;
+      }
       if (b.kind === 'tram' && this.tramLayer >= 0) {
         A.push(b.x, b.y, b.w / 2, b.h / 2, b.rot, K.MATERIAL_SPRITE, this.tramLayer, damage, v, v, v, a);
         continue;

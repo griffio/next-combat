@@ -569,10 +569,16 @@ SOL_UNIT_PRONE = 0.78   # prone and fallen figures, drawn about 1.3x life size (
 SOL_SIZE = {'stand': (2.8, 1.0), 'crouch': (2.8, 1.0), 'prone': (3.6, 1.1), 'down': (2.6, 1.7)}
 SOL_STANCES = ('stand', 'crouch', 'prone')
 SOL_WEAPONS = ('rifle', 'sniper', 'rocket', 'lmg')      # lmg: the commandos' machine gun, and the commandos' own kit with it
+WADI_UNIFORMS = {
+    'marine': dict(uni=(0.57, 0.54, 0.40), leg=(0.51, 0.49, 0.35), kit=(0.42, 0.41, 0.27), helm=(0.65, 0.60, 0.45), boot=(0.49, 0.40, 0.29)),
+    'fighter': dict(uni=(0.43, 0.32, 0.24), leg=(0.57, 0.50, 0.40), kit=(0.34, 0.30, 0.25), helm=(0.69, 0.64, 0.54), boot=(0.31, 0.25, 0.21)),
+}
+WADI_WEAPONS = {'marine': ('rifle', 'sniper', 'hmg'), 'fighter': ('rifle', 'rocket')}
 
 
 def _sol_colours(side, seed, dim=1.0):
-    c = SIDES[side]; d = lambda col: tuple(v * dim for v in col)
+    c = WADI_UNIFORMS[side] if side in WADI_UNIFORMS else SIDES[side]
+    d = lambda col: tuple(v * dim for v in col)
     helm = paint(d(c['helm']), None, seed + 1, 0.12)
     return dict(side=side, uni=paint(d(c['uni']), None, seed, 0.3), leg=paint(d(c['leg']), None, seed + 2, 0.35), kit=d(c['kit']),
                 helm=helm, rim=d(scale(c['helm'], 0.7)), boot=d(c['boot']))
@@ -580,7 +586,7 @@ def _sol_colours(side, seed, dim=1.0):
 
 def _sol_sprite(name, stance):
     w, h = SOL_SIZE[stance]
-    return Sprite(name, w, h, 64, pad=0.15)
+    return Sprite(name, w, h, 42 if name.startswith('wadi_') else 64, pad=0.15)
 
 
 def _sol_done(S, stance):
@@ -590,6 +596,12 @@ def _sol_done(S, stance):
 
 def _helmet(S, c, x, y, z):
     """Helmet from above: brim and dome, a little longer than it is wide, in the side's colour."""
+    if c['side'] == 'fighter':
+        S.ellipsoid(x, y, 0.143, 0.135, z, 0.13, SKIN)
+        S.ellipsoid(x - 0.035, y, 0.155, 0.15, z + 0.075, 0.095, c['helm'])
+        for sy in (-1, 1):
+            S.tube((x - 0.155, y + sy * 0.02), (x - 0.072, y + sy * 0.12), 0.024, 0.019, z + 0.13, z + 0.15, c['rim'])
+        return
     S.ellipsoid(x, y, 0.182, 0.162, z, 0.07, c['rim'])
     S.ellipsoid(x + 0.005, y, 0.152, 0.136, z + 0.03, 0.19, c['helm'])
 
@@ -622,7 +634,7 @@ def _gun(S, kind, butt, ang, z, prone):
             if prone: S.tube(P(0.92), P(1.0, o * 0.17), 0.013, 0.013, z - 0.03, 0.02, GUN)
             else: S.tube(P(0.7, o * 0.03), P(0.95, o * 0.03), 0.011, 0.011, z - 0.03, z - 0.03, GUN)
         return P(0.36, 0.045), P(0.78, -0.04)
-    if kind == 'lmg':
+    if kind in ('lmg', 'hmg'):
         S.tube(P(0), P(0.27), 0.047, 0.038, z, z, GUN2)                               # stock
         S.tube(P(0.25), P(0.64), 0.046, 0.043, z + 0.008, z + 0.008, GUN)             # long receiver, its feed cover on top
         S.box(*P(0.44), 0.11, 0.03, 0, z + 0.085, 0.012, GUN2, rot=ang)
@@ -1046,6 +1058,154 @@ def trees():
     return sp
 
 
+# --------------------------------------------------------------------------------------------- Wadi variants
+def wadi_soldiers():
+    sprites = []
+    for i, (side, weapons) in enumerate(WADI_WEAPONS.items()):
+        seed = 2100 + 100 * i
+        for j, stance in enumerate(SOL_STANCES):
+            sprites += [soldier_body(f'wadi_sol_{side}_{stance}_{weapon}', side, stance, weapon, seed + 10*j + k)
+                        for k, weapon in enumerate(weapons)]
+            sprites += [soldier_legs(f'wadi_legs_{side}_{stance}_{f}', side, stance, f, seed + 10*j + 4 + f)
+                        for f in range(3)]
+        sprites += [soldier_down(f'wadi_sol_{side}_down_{v}', side, v, seed + 35 + v) for v in range(2)]
+    return sprites
+
+
+def wadi_pickup():
+    length, width = 4.9, 2.38
+    S = Sprite('wadi_technical_hull', length, width, 44, pad=0.22)
+    steel, tyre, bed = (0.27, 0.25, 0.22), (0.13, 0.125, 0.115), (0.32, 0.27, 0.22)
+    body = paint((0.73, 0.68, 0.52), None, 2401, 0.36)
+    for side in (-1, 1):
+        for x in (-1.48, 1.51):
+            S.box(x, side * 0.99, 0.44, 0.19, 0, 0.82, 0.10, tyre)
+            S.box(x, side * 0.82, 0.57, 0.21, 0, 1.02, 0.08, body)
+        S.box(-1.48, side * 0.77, 0.79, 0.105, 0, 1.09, 0.042, body)
+        S.box(1.99, side * 0.54, 0.17, 0.15, 0, 1.18, 0.04, (0.82, 0.75, 0.53))
+        S.box(-2.20, side * 0.66, 0.08, 0.12, 0, 1.10, 0.024, (0.43, 0.17, 0.12))
+        S.box(0.82, side * 0.96, 0.11, 0.13, 0, 1.33, 0.025, steel)
+    S.box(-0.03, 0, 2.20, 0.83, 0, 0.68, 0.09, steel)
+    S.box(-1.49, 0, 0.75, 0.68, 0, 0.76, 0.035, bed)
+    for y in (-0.48, -0.24, 0, 0.24, 0.48):
+        S.box(-1.44, y, 0.64, 0.017, 0, 0.78, 0.006, steel)
+    S.box(-2.22, 0, 0.10, 0.72, 0, 1.09, 0.04, body)
+    S.box(1.54, 0, 0.72, 0.78, 0, 1.15, 0.10, body)
+    S.box(2.26, 0, 0.06, 0.45, 0, 1.1, 0.018, steel)
+    S.box(0.54, 0, 0.68, 0.80, 0, 1.39, 0.095, (0.20, 0.27, 0.28))
+    S.box(0.36, 0, 0.49, 0.75, 0, 1.58, 0.10, body)
+    S.disk(-1.27, 0, 0.23, 0, 0.88, 0.04, steel)
+    S.meta = dict(kind='hull', len=length, wid=width, pivot=[-1.27, 0])
+
+    gun = Sprite('wadi_technical_turret', 2.55, 1.08, 50, pad=0.12)
+    gun.disk(0, 0, 0.21, 0, 1.35, 0.052, steel)
+    gun.box(0.12, 0, 0.41, 0.13, 0, 1.78, 0.034, (0.15, 0.16, 0.15))
+    gun.box(0.06, -0.19, 0.23, 0.13, 0, 1.68, 0.024, (0.41, 0.39, 0.28))
+    gun.tube((0.43, 0), (1.15, 0), 0.059, 0.034, 1.73, 1.73, steel)
+    gun.meta = dict(kind='turret')
+    return [S.finish(0.07, 2401), gun.finish(0.04, 2402)]
+
+
+def wadi_scenery():
+    sprites = []
+    sand, stone, timber = (0.62, 0.52, 0.36), (0.59, 0.57, 0.52), (0.42, 0.30, 0.19)
+    steel = (0.39, 0.38, 0.32)
+
+    def prop(name, w, h, draw, ppm=25):
+        S = Sprite('wadi_' + name, w, h, ppm, pad=0.12)
+        draw(S)
+        S.meta = dict(kind='prop', len=w, wid=h)
+        sprites.append(S.finish(0.07, len(sprites) + 2450))
+
+    def bastion(S):
+        for i in range(8):
+            x = (i - 3.5) * 1.4
+            S.box(x, 0, 0.696, 0.88, 0, 1.65, 0.11, paint(scale(sand, 0.9 + 0.03*(i % 4)), None, 12 + i, 0.34))
+            for sign in (-1, 1):
+                S.tube((x - 0.67, sign * 0.83), (x + 0.67, sign * 0.83), 0.022, 0.022, 1.60, 1.60, steel)
+                for j in range(7):
+                    y = sign * 0.74
+                    S.tube((x - 0.6 + j*0.2, y), (x - 0.6 + j*0.2, sign * 0.87), 0.014, 0.014, 1.63, 1.60, steel)
+            S.tube((x - 0.675, -0.83), (x - 0.675, 0.83), 0.029, 0.029, 1.61, 1.61, steel)
+
+    def bags(S):
+        for row, y in enumerate((-0.32, 0.28)):
+            for i in range(6):
+                x = (i - 2.5) * 0.81 + (row - 0.5) * 0.20
+                colour = scale(sand, 0.87 + 0.055*((i + 2 * row) % 5))
+                S.box(x, y, 0.405, 0.37, 0, 0.39, 0.18, colour, rot=0.06 * ((i % 3) - 1))
+                S.tube((x - 0.26, y + 0.24), (x + 0.26, y + 0.24), 0.016, 0.016, 0.38, 0.38, scale(colour, 0.8))
+
+    def barrier(S):
+        for i in range(6):
+            x = (i - 2.5) * 1.4
+            S.box(x, 0, 0.69, 0.82, 0, 0.28, 0.055, scale(stone, 0.76))
+            S.box(x, 0.07, 0.66, 0.28, 0, 1.75, 0.06, scale(stone, 0.93 + (i % 3) * 0.05))
+            S.box(x, 0.18, 0.61, 0.05, 0, 1.754, 0, scale(stone, 1.07))
+
+    def tower(S):
+        for i in range(10):
+            S.box(0, (i - 4.5) * 0.53, 2.65, 0.26, 0, 1.8, 0.042, scale(timber, 0.85 + (i % 4) * 0.14))
+        for sign in (-1, 1):
+            for j in range(7):
+                S.box((j - 3) * 0.66, sign * 2.13, 0.35, 0.33, 0, 2.03, 0.13, scale(sand, 0.93 + (j % 3)*0.07))
+            for j in range(6):
+                S.box(sign * 2.30, (j - 2.5) * 0.69, 0.32, 0.36, 0, 2.05, 0.12, sand)
+            S.box(sign * 1.47, -0.97, 0.25, 0.52, 0, 1.88, 0.025, scale(timber, 1.30))
+
+    def hut(S):
+        for i in range(11):
+            x = (i - 5) * 0.70
+            S.box(x, 0, 0.347, 2.24, 0, 2.0 - 0.039*i, 0.039, scale(timber, 1.17 + (i % 4) * 0.13))
+        S.box(0.91, -0.79, 1.03, 1.1, 0, 2.09, 0.041, (0.49, 0.48, 0.43))
+        for j in range(7):
+            S.box(0.91, (j - 3) * 0.265 - 0.79, 0.96, 0.028, 0, 2.115, 0.016, steel)
+
+    def containers(S):
+        for side, colour in [(-1, (0.51, 0.38, 0.25)), (1, (0.45, 0.48, 0.38))]:
+            y = side * 1.21
+            S.box(0, y, 4.75, 1.13, 0, 1.68, 0.065, colour)
+            for i in range(26):
+                S.box((i - 12.5) * 0.345, y, 0.077, 0.94, 0, 1.71, 0.024, scale(colour, 0.85 + (i % 5)*0.055))
+            for end in (-1, 1):
+                S.box(end * 4.67, y, 0.10, 1.08, 0, 1.72, 0.025, scale(colour, 0.7))
+
+    def wire(S):
+        for y in (-0.51, 0.51):
+            S.tube((-3.22, y), (3.22, y), 0.024, 0.024, 0.34, 0.34, steel)
+        for i in range(12):
+            x = (i - 5.5) * 0.48
+            angles = np.linspace(0, 2*math.pi, 19)
+            points = [(x + 0.31*math.cos(a) + (i/18 - 0.5)*0.29, 0.57*math.sin(a), 0.36 + 0.23*math.cos(a))
+                      for i, a in enumerate(angles)]
+            for (ax, ay, az), (bx, by, bz) in zip(points, points[1:]):
+                S.tube((ax, ay), (bx, by), 0.027, 0.027, az, bz, scale(steel, 1.32))
+        for x in (-3.03, 3.03):
+            S.box(x, 0, 0.08, 0.76, 0, 0.26, 0.032, timber)
+
+    prop('bastion', 11.2, 1.8, bastion)
+    prop('sandbags', 5.2, 1.4, bags)
+    prop('barrier', 8.4, 1.7, barrier)
+    prop('tower', 5.3, 5.3, tower)
+    prop('hut', 7.7, 4.5, hut)
+    prop('container', 9.5, 4.7, containers)
+    prop('wire', 6.5, 1.65, wire, 32)
+    for v in range(2):
+        rng = random.Random(2470 + v)
+        def cane(S):
+            for i in range(9):
+                x, y = (i - 4) * 0.185 + rng.uniform(-0.10, 0.10), rng.uniform(-0.24, 0.24)
+                z = rng.uniform(1.58, 2.22)
+                leaf = mixc((0.29, 0.34, 0.13), (0.50, 0.52, 0.27), rng.random())
+                for j in range(5):
+                    a = rng.uniform(-math.pi, math.pi)
+                    reach = rng.uniform(0.30, 0.68)
+                    ex, ey = x + reach * math.cos(a), y + reach * math.sin(a)
+                    S.tube((x, y), (ex, ey), 0.05, 0.014, z - j * 0.07, z - 0.24, leaf)
+        prop(f'cane_{v}', 2.9, 2.0, cane, 32)
+    return sprites
+
+
 # --------------------------------------------------------------------------------------------- atlas
 def expected_names():
     n = [f'sol_{s}_{st}_{w}' for s in ('blue', 'red') for st in SOL_STANCES for w in SOL_WEAPONS]
@@ -1055,12 +1215,17 @@ def expected_names():
     n += [f'{kind}_{s}_{p}' for s in ('blue', 'red') for kind, p in (('apc', 'hull'), ('humvee', 'hull'), ('humvee', 'turret'))]
     n += [f'tree_{i}' for i in range(6)] + [f'tree_torn_{i}' for i in range(3)] + [f'tree_stump_{i}' for i in range(2)]
     n += ['prop_mortar', 'prop_farm_crates', 'prop_farm_barrels', 'prop_church_grave', 'prop_orchard_spill']
+    for side, weapons in WADI_WEAPONS.items():
+        n += [f'wadi_sol_{side}_{stance}_{weapon}' for stance in SOL_STANCES for weapon in weapons]
+        n += [f'wadi_legs_{side}_{stance}_{f}' for stance in SOL_STANCES for f in range(3)]
+        n += [f'wadi_sol_{side}_down_{v}' for v in range(2)]
+    n += ['wadi_' + name for name in ('technical_hull', 'technical_turret', 'bastion', 'sandbags', 'barrier', 'tower', 'hut', 'container', 'wire', 'cane_0', 'cane_1')]
     return n
 
 
 def models():
     """Every sprite, freshly modelled (tools/repaint_sprites.py renders these too, so a repaint never feeds on a repaint)."""
-    return trees() + tanks() + soldiers() + props() + light_vehicles()
+    return trees() + tanks() + soldiers() + props() + light_vehicles() + wadi_soldiers() + wadi_pickup() + wadi_scenery()
 
 
 def _shelves(sprites, width, G=6):
@@ -1096,6 +1261,29 @@ def pack(sprites, width=None):
     return A, N, man
 
 
+def write_wadi_strip(manifest):
+    """Fill the unused rows of the base atlas with a separately encoded strip, swapped in for Wadi maps."""
+    w, h = manifest['size']
+    bottom = max(round((s['uv'][1] + s['uv'][3]) * h) for s in manifest['sprites'].values())
+    top = (bottom + 12 + 15) // 16 * 16
+    height = h - top
+    sprites = sorted(wadi_soldiers() + wadi_pickup() + wadi_scenery(), key=lambda s: -s.img_a.height)
+    positions, _ = _shelves(sprites, w)
+    albedo = Image.new('RGBA', (w, height), (96, 104, 76, 0))
+    normal = Image.new('RGBA', (w, height), (128, 128, 0, 255))
+    for sprite in sprites:
+        x, y = positions[sprite.name]
+        sw, sh = sprite.img_a.size
+        if y + sh > height: raise SystemExit('Wadi sprites do not fit the free atlas rows')
+        albedo.paste(sprite.img_a, (x, y))
+        normal.paste(sprite.img_n, (x, y))
+        manifest['sprites'][sprite.name] = {'uv': [x / w, (top + y) / h, sw / w, sh / h],
+                                            'half': [round(v, 3) for v in sprite.half], **sprite.meta}
+    manifest['wadiStrip'] = {'y': top, 'height': height}
+    albedo.save(os.path.join(OUT, 'wadi_a.webp'), quality=90, method=6, exact=True)
+    normal.save(os.path.join(OUT, 'wadi_n.webp'), lossless=True, method=4)
+
+
 def main():
     os.makedirs(OUT, exist_ok=True)
     sp = trees(); print('trees', len(sp))
@@ -1104,6 +1292,7 @@ def main():
     sp += props(); print('props done')
     sp += light_vehicles(); print('wheeled vehicles done')
     A, N, man = pack(sp)
+    write_wadi_strip(man); print('Wadi sprites done')
     missing = [n for n in expected_names() if n not in man['sprites']]
     if missing: sys.exit('missing sprites: ' + ' '.join(missing))
     from repaint_sprites import apply_saved      # model-repainted albedo (tools/repaint_sprites.py), where one was kept

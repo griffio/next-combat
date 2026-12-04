@@ -307,6 +307,7 @@ export class Renderer {
     enc.beginRenderPass({ colorAttachments: [{ view: this.decalView, loadOp: 'clear', storeOp: 'store', clearValue: { r: 0, g: 0, b: 0, a: 0 } }] }).end();
     this.runMips(enc, this.mipChain(this.splatTex, 'rgba8unorm'));
     d.queue.submit([enc.finish()]);
+    if (this.updateWadiAtlas()) this.buildAtlasMips();
     this.makeBindGroups();
     this.pendingDecals = (map.decals || []).slice();
     this.terrMipsDirty = true; this.decalMipsDirty = true; this.mapJustSet = true;
@@ -378,7 +379,9 @@ export class Renderer {
   // mips do not fringe.
   async loadSprites(base) {
     const man = await (await fetch(base + 'manifest.json')).json();
-    const [ia, inn] = await Promise.all([loadImage(base + 'atlas_a.webp'), loadImage(base + 'atlas_n.webp')]);
+    const files = ['atlas_a.webp', 'atlas_n.webp'];
+    if (man.wadiStrip) files.push('wadi_a.webp', 'wadi_n.webp');
+    const [ia, inn, wadiA, wadiN] = await Promise.all(files.map(file => loadImage(base + file)));
     const d = this.device, [W, H] = man.size;
     const usage = GPUTextureUsage.TEXTURE_BINDING | GPUTextureUsage.COPY_DST | GPUTextureUsage.RENDER_ATTACHMENT;
     const mk = (label) => d.createTexture({ size: [W, H], format: 'rgba8unorm', mipLevelCount: mipLevels(W, H), usage, label });
@@ -386,11 +389,32 @@ export class Renderer {
     // straight (not premultiplied) alpha: the shader premultiplies after filtering
     d.queue.copyExternalImageToTexture({ source: ia }, { texture: A, premultipliedAlpha: false }, [W, H]);
     d.queue.copyExternalImageToTexture({ source: inn }, { texture: N, premultipliedAlpha: false }, [W, H]);
-    const enc = d.createCommandEncoder();
-    this.runMips(enc, this.mipChain(A, 'rgba8unorm')); this.runMips(enc, this.mipChain(N, 'rgba8unorm'));
-    d.queue.submit([enc.finish()]);
     this.atlasA = A; this.atlasN = N; this.spriteMan = man;
+    this.baseSprites = [ia, inn]; this.wadiSprites = [wadiA, wadiN]; this.wadiAtlasActive = false;
+    this.updateWadiAtlas();
+    this.buildAtlasMips();
     this.makeBindGroups();
+  }
+
+  updateWadiAtlas() {
+    const strip = this.spriteMan?.wadiStrip, wadi = !!this.map?.scenery?.wadi;
+    if (!strip || this.wadiAtlasActive === wadi) return false;
+    const sources = wadi ? this.wadiSprites : this.baseSprites;
+    const textures = [this.atlasA, this.atlasN], size = [this.spriteMan.size[0], strip.height];
+    const origin = [0, strip.y];
+    for (let i = 0; i < textures.length; i++) {
+      this.device.queue.copyExternalImageToTexture({ source: sources[i], origin: wadi ? [0, 0] : origin },
+        { texture: textures[i], origin, premultipliedAlpha: false }, size);
+    }
+    this.wadiAtlasActive = wadi;
+    return true;
+  }
+
+  buildAtlasMips() {
+    const enc = this.device.createCommandEncoder();
+    this.runMips(enc, this.mipChain(this.atlasA, 'rgba8unorm'));
+    this.runMips(enc, this.mipChain(this.atlasN, 'rgba8unorm'));
+    this.device.queue.submit([enc.finish()]);
   }
   ensureShadowTex(W, H) {
     if (this.shadowTex && this.shadowTex.width === W && this.shadowTex.height === H) return;

@@ -335,11 +335,31 @@ assert.deepEqual(perf.report.meta.sources, { flares: 1, flashes: 1, fires: 1 });
 assert.deepEqual(perf.report.results.map(row => row.local_lighting), [false, true, false, true, false, true]);
 
 const technical = night.spawn(night.attacker, 'V1', 'technical', 500, 415, -Math.PI / 2);
-nightGfx.scene.build(night, { cam: { x: technical.x, y: technical.y, zoom: 5 }, reveal: true }, [475, 390, 525, 440]);
-const placeholder = nightGfx.scene.sp.vehicles.humvee[technical.side][0];
-const { n, data } = nightGfx.scene.alpha;
-const sprites = Array.from({ length: n }, (_, i) => data.subarray(i * IFLOATS, (i + 1) * IFLOATS));
-assert.ok(sprites.some(sprite => sprite[5] === K.ATLAS && placeholder.uv.every((value, i) => Math.fround(value) === sprite[12 + i])),
-  'the technical uses an existing vehicle sprite until its art is added');
+night.spawn(night.attacker, 'K1', 'rpg', 507, 406, -Math.PI / 2);
+const wadiScene = nightGfx.scene, wadiView = { cam: { x: 500, y: 350, zoom: 8 }, reveal: true };
+const wadiRect = [360, 175, 640, 455];
+const countArt = name => {
+  const { n, data } = wadiScene.alpha;
+  const uv = spriteMan.sprites[name].uv.map(Math.fround);
+  let count = 0;
+  for (let i = 0; i < n; i++) {
+    const start = i * IFLOATS;
+    if (data[start + 5] === K.ATLAS && uv.every((coordinate, j) => data[start + 12 + j] === coordinate)) count++;
+  }
+  return count;
+};
+const caneCount = () => countArt('wadi_cane_0') + countArt('wadi_cane_1');
+wadiScene.build(night, wadiView, wadiRect);
+for (const name of ['technical_hull', 'technical_turret', 'sol_marine_crouch_rifle', 'sol_fighter_crouch_rocket',
+  'bastion', 'sandbags', 'wire', 'barrier', 'tower', 'hut', 'container']) {
+  assert.ok(countArt('wadi_' + name) > 0, `${name} uses the Wadi art`);
+}
+const beforeFlattening = caneCount();
+assert.ok(beforeFlattening > 0);
+night.T.flattenCane(455, 410, 16);
+wadiScene.build(night, wadiView, wadiRect);
+assert.ok(caneCount() < beforeFlattening, 'flattened cane disappears from the atlas draw');
+wadiScene.build(night, { ...wadiView, terrainDetail: false }, wadiRect);
+assert.equal(caneCount(), 0, 'simplified terrain draws just the existing cane terrain layer');
 
 console.log('Battlefield graphics: scenery, terrain damage, flame rendering, Wadi light map, per-pass GPU timing and terrain comparison passed.');
