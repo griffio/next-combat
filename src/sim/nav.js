@@ -1,7 +1,7 @@
 // Navigation grid (4 m cells) and A* pathfinding for infantry and vehicles.
 import { F } from '../world/terrain.js';
 import { clamp } from '../util.js';
-import { WADI_CANE } from './data.js';
+import { WADI_CANE, WADI_WIRE } from './data.js';
 
 export const MC = { INF: 0, TRACK: 1, WHEEL: 2 };
 export const vehicleNavClass = kind => kind === 'tank' ? MC.TRACK : MC.WHEEL;
@@ -57,9 +57,9 @@ export class Nav {
       if (fl & F.RUBBLE) c += 1.5;
       if ((fl & F.FOOT_ONLY) && !(fl & F.BRIDGE)) c += 0.55;
       else if (fl & F.ROAD) c -= 0.15;
-      return c;
+      return fl & F.WIRE ? c / WADI_WIRE.footSpeed : c;
     }
-    if (fl & (F.BUILDING | F.PREPARED | F.FOOT_ONLY)) return 0;
+    if (fl & (F.BUILDING | F.PREPARED | F.FOOT_ONLY | F.WIRE)) return 0;
     if (cls === MC.WHEEL && ((fl & (F.HEDGE | F.WALL)) || this.slope[n] > 0.32)) return 0;
     if (!cane && vegetation > 0.55) return 0;  // woods stop a tank
     const growth = cane ? vegetation * (1 / WADI_CANE.wheelSpeed - 1) / WADI_CANE.density : vegetation * 1.5;

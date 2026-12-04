@@ -5,6 +5,7 @@ export function groundInfo(T, x, y, building = -1) {
   if (here & F.WATER) return { label: 'Deep water', kind: 'open' };
   if ((here & (F.ROCK | F.BUILDING)) === (F.ROCK | F.BUILDING)) return { label: 'Solid structure · Impassable', kind: 'hard' };
   if (here & F.ROCK) return { label: 'Rock outcrop · Impassable', kind: 'hard' };
+  if (here & F.WIRE) return { label: 'Wire · Slow on foot · Vehicles use gate', kind: 'open' };
   if (here & F.BRIDGE) return { label: here & F.FOOT_ONLY ? 'Footbridge' : 'Road bridge', kind: 'open' };
   if (here & F.FOOT_ONLY) return { label: 'Shallow ford · Infantry only', kind: 'open' };
   if (building >= 0 || (here & F.BUILDING)) return { label: 'Building cover', kind: 'hard' };

@@ -8,7 +8,7 @@ import { FIRE_MODES, supportsFireControl } from './fire-control.js';
 import { firingPositionTargets, firingPositionQuality } from './firing-position.js';
 import { F } from '../world/terrain.js';
 import { Nav, MC, vehicleNavClass } from './nav.js';
-import { UNITS, VEHICLES, isVehicle, contactLabel, DEFAULT_FORCE, forceUnits, FORMS, formSlots, RULES, STANCE_H, STANCE_EYE, STANCE_SPOT, STAND, CROUCH, PRONE, OK, DEAD } from './data.js';
+import { UNITS, VEHICLES, isVehicle, contactLabel, DEFAULT_FORCE, forceUnits, FORMS, formSlots, RULES, STANCE_H, STANCE_EYE, STANCE_SPOT, STAND, CROUCH, PRONE, OK, DEAD, WADI_WIRE } from './data.js';
 import { stepCombat, stepShells, stepArtillery, callArtillery, throwSmoke, stepSmoke } from './combat.js';
 import { stepMorale } from './morale.js';
 import { stepVehicle, vehicleOrder, grenadeVolleyOrder, grenadeVolleyPlan } from './vehicles.js';
@@ -26,6 +26,7 @@ const STOOD = 12;      // a unit seen within this many metres of where it was fi
 const SPOT_EVERY = Math.round(RULES.spot.interval / RULES.dt), MORALE_EVERY = 5;      // in ticks: an accumulated float drifts a tick late
 const movementDestinationError = (flags, vehicle) => flags & F.WATER ? 'deep water: use a crossing'
   : flags & F.ROCK ? 'solid rock: choose clear ground'
+  : vehicle && (flags & F.WIRE) ? 'wire blocks vehicles: use the gate'
   : vehicle && (flags & F.FOOT_ONLY) ? 'infantry crossing: use a road bridge' : null;
 const FOOT_BLOCKED = F.WATER | F.ROCK;
 export const ORDER_TYPES = ['move', 'sneak', 'rush', 'defend', 'fire', 'hold', 'load', 'unload', ...Object.keys(SPECIAL)];
@@ -588,6 +589,7 @@ export class Game {
     // the men walk to their places
     const low = u.low && !u.fleeing;      // crawling, and lying low where it stopped
     const run = RULES.speed[u.fleeing ? 'flee' : low ? 'sneak' : (o.type === 'rush' && u.path) ? 'rush' : 'move'] * (UNITS[u.kind].speed || 1) * 1.25;
+    const hasWire = this.map.scenery?.wadi;
     let cx = 0, cy = 0;
     for (const m of fit) {
       const crossing = m.crossingPath;
@@ -599,7 +601,8 @@ export class Game {
       // stop a pace short and start again he did so ten times a second, and was up and down as often.)
       m.moving = (d > 0.4 || ((u.moving || waypoint) && d > 1e-4)) && !held;
       if (m.moving) {
-        const s = Math.min(d, run * (m.supp >= RULES.supp.suppressed && !u.fleeing ? 0.75 : 1) * dt);
+        const wireSpeed = hasWire && (this.T.flagsAt(m.x, m.y) & F.WIRE) ? WADI_WIRE.footSpeed : 1;
+        const s = Math.min(d, run * wireSpeed * (m.supp >= RULES.supp.suppressed && !u.fleeing ? 0.75 : 1) * dt);
         if (d > 0.02) m.dir = Math.atan2(ty - m.y, tx - m.x);      // closer than that the bearing is noise
         const x = m.x + (tx - m.x) / d * s, y = m.y + (ty - m.y) / d * s;
         if (!(this.T.flagsAt(x, y) & FOOT_BLOCKED)) {

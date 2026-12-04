@@ -1,11 +1,11 @@
-import { WADI_CANE, WADI_FOB, WADI_TERRAIN as W } from '../sim/data.js';
+import { WADI_CANE, WADI_FOB, WADI_WIRE, WADI_TERRAIN as W } from '../sim/data.js';
 import { clamp, distToSeg, fbm, lerp, smoothstep } from '../util.js';
 import { copyBattlefield, stampBuildings } from './battlefield.js';
 import { F, Terrain } from './terrain.js';
 import { digPositions, makePositions } from './positions.js';
 
 const TOC = { id: 'FOB', name: 'The TOC', x: 500, y: 210, def: [] };
-const TRACK = { w: 7, pts: [[500, 200], [500, 280], [503, 332], [503, 428],
+const TRACK = { w: 7, pts: [[500, 200], [500, 280], [495, 293], [511, 307], [503, 332], [503, 428],
   [513, 459], [505, 490], [484, 532], [501, 578], [534, 632], [529, 680], [491, 748], [506, 820]] };
 const LANDMARKS = [
   [TOC.name, TOC.x, TOC.y, 'flag'], ['The Gate', 500, 280, 'road'],
@@ -57,10 +57,27 @@ function wallBays(x, y, span, rot) {
   });
 }
 
+function wireBelts(T) {
+  const { limits: [west, east], belts, halfOpening, width } = WADI_WIRE;
+  const props = [];
+  for (const [y, centre] of belts) {
+    for (const [start, end] of [[west, centre - halfOpening], [centre + halfOpening, east]]) {
+      const x = (start + end) / 2, w = end - start;
+      T.stampRect(x, y, w, width, 0, k => { T.flags[k] |= F.WIRE; });
+      props.push({ kind: 'wire', x, y, w, h: width, rot: 0, height: 0 });
+    }
+    for (const x of [centre - halfOpening, centre + halfOpening]) {
+      props.push({ kind: 'gatepost', x, y, w: 1.2, h: 1.6, rot: 0, height: 1 });
+    }
+  }
+  return props;
+}
+
 function buildCompound(T, oldQalat) {
   const positions = makePositions(PREPARED.map(([name, kind, x, y, size]) => [name, kind, x, y, Math.PI / 2, size]));
   digPositions(T, positions);
   const props = [{ kind: 'helipad', x: 471, y: 192, w: 21, h: 21, rot: 0, height: 0 }];
+  props.push(...wireBelts(T));
   for (const p of positions) {
     if (p.kind !== 'nest') continue;
     for (const [dx, dy, w, h] of [[0, -2.8, 7, 1.9], [-3, 0, 1.9, 4], [3, 0, 1.9, 4]]) {

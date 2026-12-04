@@ -3,7 +3,7 @@ import { F } from '../world/terrain.js';
 import { OK, RULES, VEHICLES } from './data.js';
 import { distanceToHull } from './vehicle-cover.js';
 
-const BLOCKED = F.BUILDING | F.WALL | F.HEDGE | F.WRECK | F.PREPARED | F.WATER | F.ROCK;
+const BLOCKED = F.BUILDING | F.WALL | F.HEDGE | F.WRECK | F.PREPARED | F.WATER | F.ROCK | F.WIRE;
 const fail = why => ({ ok: false, why });
 export const transportStopped = u => !u.path && Math.abs(u.speed) <= 0.3;
 

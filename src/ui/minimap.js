@@ -53,6 +53,7 @@ export function bakeMapTerrain(T, canvas, change = null, urban = false, wadi = f
     if (fl & F.WALL) c = C.wall;
     if (fl & F.RUBBLE) c = C.ruin;
     if (fl & F.BUILDING) c = C.roof;
+    if (fl & F.WIRE) c = C.wall;
     if (fl & F.WATER) c = wadi ? WADI.water : C.water;
     else if (fl & F.BRIDGE) c = fl & F.FOOT_ONLY ? C.footbridge : C.bridge;
     else if (fl & F.FOOT_ONLY) c = C.ford;

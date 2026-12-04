@@ -15,6 +15,7 @@ export const F = {
   BRIDGE: 512,   // a raised crossing deck
   ROCK: 1024,    // solid rock: impassable
   CANE: 2048,    // crushable vegetation in irrigated plots
+  WIRE: 4096,    // infantry slow down; vehicles cannot cross
 };
 const CHANGE_HISTORY = 32;
 

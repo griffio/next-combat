@@ -85,7 +85,7 @@ function drive(g, u, spec, dt, duel = false) {
     const oldX = u.x, oldY = u.y;
     const x = u.x + Math.cos(u.dir) * u.speed * dt, y = u.y + Math.sin(u.dir) * u.speed * dt;
     const flags = T.flagsAt(x, y);
-    if (u.kind === 'tank' && !(flags & (F.WATER | F.FOOT_ONLY | F.ROCK))) { u.x = x; u.y = y; crush(g, u); }
+    if (u.kind === 'tank' && !(flags & (F.WATER | F.FOOT_ONLY | F.ROCK | F.WIRE))) { u.x = x; u.y = y; crush(g, u); }
     else if (u.kind !== 'tank' && T.inBounds(x, y) && g.nav.passable(MC.WHEEL, x, y) && !(flags & (F.WRECK | F.HEDGE | F.WALL | F.BUILDING | F.PREPARED | F.ROCK))) {
       u.x = x; u.y = y;
     } else {

@@ -233,3 +233,8 @@ export const WADI_FOB = {
   wallHP: 4, towerHP: 3, towerPlatform: 3.4, wallHeight: 1.8, wallWidth: 4,
   wallBay: 14, towerCapacity: 2, tocCapacity: 7, nestBank: 0.55,
 };
+
+export const WADI_WIRE = {
+  footSpeed: 0.35, width: 4, halfOpening: 10, limits: [350, 650],
+  belts: [[292, 490], [308, 512]], // world y and gate opening centre
+};

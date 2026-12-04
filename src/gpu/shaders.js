@@ -1483,6 +1483,17 @@ fn sceneryProp(in: VO) -> vec4f {
   let p = in.q;
   let trough = in.prm.x < 0.5;
   let size = in.hs - vec2f(0.047);
+  if (in.prm.x > 5.5) {
+    let t = clamp(p.y / size.y, -1.0, 1.0);
+    let turn = fract((p.x + size.x) * 0.75 - t * 0.32);
+    let coil = abs(length(vec2f((turn - 0.5) * 1.5, t * 0.61)) - 0.53);
+    let strand = min(coil, abs(abs(p.y) - size.y * 0.52));
+    let steel = 1.0 - smoothstep(0.06, 0.10 + AA * 0.55, strand);
+    let strip = (1.0 - smoothstep(0.54, 1.0, abs(t))) * 0.25;
+    let a = max(steel * 0.9, strip) * in.col.a;
+    let colour = visDim(mix(vec3f(0.25, 0.23, 0.19), vec3f(0.55, 0.54, 0.48), steel), in.wp);
+    return vec4f(lighting(in.wp, colour, 0.0) * a, a);
+  }
   if (in.prm.x > 4.5) {
     let vertical = size.y > size.x;
     let q = select(p, p.yx, vertical);

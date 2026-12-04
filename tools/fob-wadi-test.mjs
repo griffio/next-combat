@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict';
 import { explode } from '../src/sim/combat.js';
-import { PRONE, RULES, STANCE_H, W } from '../src/sim/data.js';
+import { PRONE, RULES, STANCE_H, W, WADI_WIRE } from '../src/sim/data.js';
 import { Game } from '../src/sim/game.js';
 import { MC } from '../src/sim/nav.js';
 import { builtinNames } from '../src/sim/names.js';
@@ -184,4 +184,57 @@ while (wall.state < 2 && wall.hp > 0) {
 base.nav.build(base.T.navRect);
 assert.equal(base.T.bldAt(wall.x, wall.y), -1);
 assert.ok(base.nav.passable(MC.INF, wall.x, wall.y), 'the destroyed bay opens a traversable breach');
-console.log('Hold the Wadi passed: terrain and cane behavior, deployment previews, FOB capacities, Fire Lanes, and breachable walls.');
+
+function gateFixture(kind) {
+  const game = new Game({ scenario, seed: setup.seed });
+  game.roster.push(...builtinNames(setup.seed, 7));
+  const unit = game.spawn(0, 'gate-test', kind, 448, 331, -Math.PI / 2);
+  game.startBattle();
+  return { game, unit };
+}
+
+const outerBelt = WADI_WIRE.belts.at(-1)[0];
+const onWire = { type: 'move', x: 448, y: outerBelt };
+for (const [y, centre] of WADI_WIRE.belts) {
+  for (const cls of [MC.WHEEL, MC.TRACK]) {
+    assert.ok(nav.passable(cls, centre, y), 'each belt has a clear gate opening');
+    for (let col = 0; col < nav.nx; col++) {
+      const x = (col + 0.5) * nav.cell;
+      if (nav.passable(cls, x, y)) assert.ok(Math.abs(x - centre) < WADI_WIRE.halfOpening, 'vehicles cross a belt only at its opening');
+    }
+  }
+}
+for (const kind of ['apc', 'tank']) {
+  const { game, unit } = gateFixture(kind);
+  assert.match(game.plan(0, unit.id, onWire).why, /use the gate/);
+  assert.equal(game.order(0, unit.id, onWire).ok, false, 'the order validator refuses a vehicle destination on wire');
+  const opening = { type: 'move', x: 500, y: 257 };
+  const preview = game.plan(0, unit.id, opening);
+  assert.ok(preview.ok && !preview.path.partial);
+  assert.ok(game.order(0, unit.id, opening).ok);
+  for (let tick = 0; tick < 1600 && unit.path; tick++) {
+    game.step();
+    assert.equal(game.T.flagsAt(unit.x, unit.y) & F.WIRE, 0, 'the driving simulation keeps vehicles off wire');
+  }
+  assert.ok(Math.hypot(unit.x - opening.x, unit.y - opening.y) < 2, `${kind} drove through the gate`);
+}
+
+const crossingTime = clear => {
+  const { game, unit } = gateFixture('rifle');
+  if (clear) {
+    for (let i = 0; i < game.T.flags.length; i++) game.T.flags[i] &= ~F.WIRE;
+    game.nav.build();
+  }
+  const destination = { type: 'move', x: 448, y: 300 };
+  assert.ok(game.order(0, unit.id, destination).ok);
+  let crossedWire = false;
+  for (let tick = 0; tick < 1600 && unit.y > outerBelt - 3; tick++) {
+    game.step();
+    crossedWire ||= !!(game.T.flagsAt(unit.x, unit.y) & F.WIRE);
+  }
+  assert.ok(unit.y <= outerBelt - 3, 'infantry complete the crossing');
+  assert.equal(crossedWire, !clear, 'the wire trial uses a belt instead of detouring to the gate');
+  return game.t;
+};
+assert.ok(crossingTime(false) > 1.2 * crossingTime(true), 'wire noticeably slows the same infantry crossing');
+console.log('Hold the Wadi passed: terrain, deployment and breaches, wire crossing and vehicle access through the gate.');
