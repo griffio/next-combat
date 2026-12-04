@@ -13,6 +13,7 @@ export const F = {
   WRECK: 128,    // wrecked vehicle: blocks movement, cover for infantry
   FOOT_ONLY: 256, // ford or footbridge
   BRIDGE: 512,   // a raised crossing deck
+  ROCK: 1024,    // solid rock: impassable
 };
 const CHANGE_HISTORY = 32;
 
@@ -22,7 +23,7 @@ export class Terrain {
     this.nx = Math.ceil(w / cell); this.ny = Math.ceil(h / cell);
     const n = this.nx * this.ny;
     this.ground = new Float32Array(n);    // metres above datum
-    this.obj = new Float32Array(n);       // obstacle height above ground (buildings, hedges, walls, rubble, wrecks)
+    this.obj = new Float32Array(n);       // obstacle height above ground (buildings, hedges, walls, rubble, wrecks, rocks)
     this.veg = new Float32Array(n);       // 0..1 vegetation density (concealment, slows movement)
     this.rubble = new Float32Array(n);    // 0..1 rubble / broken ground (dynamic; drawn by the terrain shader)
     this.splat = new Uint8Array(n * 4);   // static surface weights: stubble, ploughed, dirt track, cobbled road
@@ -55,6 +56,22 @@ export class Terrain {
   flagsAt(x, y) { return this.flags[this.idx(x, y)]; }
   bldAt(x, y) { return this.bld[this.idx(x, y)]; }
   topAt(x, y) { const i = this.idx(x, y); return this.ground[i] + this.obj[i]; }
+
+  // Walk the cells crossed by a segment between points inside the terrain.
+  segmentHasFlag(ax, ay, bx, by, flag) {
+    const c = this.cell, dx = bx - ax, dy = by - ay, sx = Math.sign(dx), sy = Math.sign(dy);
+    let x = Math.floor(ax / c), y = Math.floor(ay / c);
+    const endX = Math.floor(bx / c), endY = Math.floor(by / c);
+    const stepX = c / Math.abs(dx), stepY = c / Math.abs(dy);
+    let nextX = sx ? ((x + (sx > 0 ? 1 : 0)) * c - ax) / dx : Infinity;
+    let nextY = sy ? ((y + (sy > 0 ? 1 : 0)) * c - ay) / dy : Infinity;
+    while (true) {
+      if (this.flags[y * this.nx + x] & flag) return true;
+      if (x === endX && y === endY) return false;
+      if (x !== endX && (y === endY || nextX <= nextY)) { x += sx; nextX += stepX; }
+      else { y += sy; nextY += stepY; }
+    }
+  }
 
   // Line of sight from eye (ax,ay,aEye) to a target body spanning heights [bBase,bTop] (absolute metres).
   // Obstacles within ignoreA of the eye and ignoreB of the target are skipped, which is how a man at a window
@@ -209,7 +226,7 @@ export class Terrain {
     for (let cy = cy0; cy <= cy1; cy++) for (let cx = cx0; cx <= cx1; cx++) {
       if (cx < 0 || cy < 0 || cx >= this.nx || cy >= this.ny) continue;
       const k = cy * this.nx + cx;
-      if (this.flags[k] & (F.BUILDING | F.WRECK | F.WATER | F.BRIDGE | F.FOOT_ONLY)) continue;
+      if (this.flags[k] & (F.BUILDING | F.WRECK | F.WATER | F.BRIDGE | F.FOOT_ONLY | F.ROCK)) continue;
       const px = (cx + 0.5) * c, py = (cy + 0.5) * c;
       const d = Math.hypot(px - x, py - y) / r;
       if (d < 1) this.ground[k] -= depth * (1 - d * d);

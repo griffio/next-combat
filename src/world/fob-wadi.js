@@ -1,15 +1,137 @@
-import { Terrain } from './terrain.js';
+import { WADI_TERRAIN as W } from '../sim/data.js';
+import { clamp, distToSeg, fbm, lerp, smoothstep } from '../util.js';
+import { copyBattlefield, stampBuildings } from './battlefield.js';
+import { F, Terrain } from './terrain.js';
 
-// With the defender's south-up view, the smaller world y is the bottom of the screen.
-export function makeFobWadi(seed = 41) {
-  const terrain = new Terrain(1000, 1000);
-  const toc = { id: 'FOB', name: 'The TOC', x: 500, y: 210, def: [] };
+const TOC = { id: 'FOB', name: 'The TOC', x: 500, y: 210, def: [] };
+const TRACK = { w: 7, pts: [[500, 200], [500, 280], [503, 332], [503, 428],
+  [513, 459], [505, 490], [484, 532], [501, 578], [534, 632], [529, 680], [491, 748], [506, 820]] };
+const LANDMARKS = [
+  [TOC.name, TOC.x, TOC.y, 'flag'], ['The Gate', 500, 280, 'road'],
+  ['Cane Field West', 444, 411, 'field'], ['Cane Field East', 561, 411, 'field'],
+  ['Cross Ditch', 459, W.crossDitch.y, 'field'], ['The Dip', W.dip.x, W.dip.y, 'field'],
+  ['The Throat', 500, 540, 'hill'], ['Old Qalat', 565, 518, 'village'],
+  ['Gravel Bed', 500, 620, 'field'], ['North Pass', 500, 780, 'road'],
+  ['West Ridge', 285, 535, 'hill'], ['East Ridge', 715, 535, 'hill'],
+  ['West Tower', 416, 274, 'village'], ['East Tower', 584, 274, 'village'],
+].map(([name, x, y, kind]) => ({ name, x, y, kind }));
+
+// Small groups of exposed stones on the alluvial floor. Their rounded tops are part of the relief.
+const OUTCROPS = [
+  [448, 474, 4, 6, 1.3], [451, 481, 3, 3, 0.9], [545, 486, 6, 4, 1.5],
+  [430, 540, 8, 12, 3.7], [437, 550, 5, 6, 2.1], [550, 548, 6, 10, 2.8],
+  [468, 624, 4, 6, 1.4], [463, 618, 3, 3, 0.8], [567, 674, 6, 4, 1.6],
+  [571, 668, 3, 5, 1], [452, 693, 5, 3, 1.2],
+];
+
+function valleyEdges(y, seed) {
+  const row = W.sections.findIndex(section => section[0] >= y);
+  const i = row < 0 ? W.sections.length - 1 : row;
+  const upper = W.sections[i], lower = W.sections[Math.max(0, i - 1)];
+  const t = clamp((y - lower[0]) / (upper[0] - lower[0] || 1), 0, 1);
+  return [1, 2].map(side => lerp(lower[side], upper[side], t) + 12 * (fbm(side, y / 41, 3, seed) - 0.5));
+}
+
+function irrigate(T, k, x, y, height) {
+  const plot = W.plots, canal = W.canal;
+  // Two slightly skewed parcels with shallow earth rows and a transverse head ditch.
+  const offset = Math.abs(x - TOC.x - (y - W.crossDitch.y) * 0.032);
+  const margin = Math.min(offset - plot.inner, plot.outer - offset, y - plot.start, plot.end - y);
+  const field = smoothstep(-1, 2, margin);
+  const phase = (offset - plot.inner) / plot.ditchPitch;
+  const row = Math.abs(phase - Math.round(phase));
+  const furrow = 1 - smoothstep(0, 2.5, row * plot.ditchPitch);
+  const cross = (1 - smoothstep(0, W.crossDitch.halfWidth, Math.abs(y - W.crossDitch.y))) *
+    smoothstep(0, 3, plot.outer - offset);
+  // Leave the track and its earthen crossing intact.
+  const crossCut = cross * smoothstep(4, 7, Math.abs(x - 503));
+  height -= Math.max(furrow * field * plot.ditchDepth, crossCut * W.crossDitch.depth);
+  T.splat[k * 4 + 1] = Math.round(255 * Math.max(field * (0.74 + 0.26 * furrow), crossCut));
+
+  const axis = canal.x + 1.4 * Math.sin((y - 355) / 28);
+  const edge = Math.max(Math.abs(x - axis) - canal.halfWidth, canal.start - y, y - canal.end);
+  if (edge < canal.bank) {
+    const bed = canal.surface - canal.depth;
+    height = lerp(bed, height, smoothstep(0, canal.bank, edge));
+    if (height < canal.surface) T.flags[k] |= F.WATER;
+  }
+  return height;
+}
+
+function buildWadi(seed) {
+  const T = new Terrain(W.size, W.size);
+  T.water = W.canal.surface;
+  const { dip } = W;
+  for (let cy = 0; cy < T.ny; cy++) {
+    const y = (cy + 0.5) * T.cell;
+    const [west, east] = valleyEdges(y, seed);
+    const floor = lerp(W.benchHeight, W.floorHeight, smoothstep(...W.descent, y));
+    for (let cx = 0; cx < T.nx; cx++) {
+      const x = (cx + 0.5) * T.cell, k = cy * T.nx + cx;
+      const grain = fbm(x / 70, y / 62, 3, seed);
+      const rear = W.southEnd - y + 8 * Math.sin(x / 63);
+      const rim = y - W.northEnd + 4 * Math.sin(x / 44);
+      const side = Math.max(west - x, x - east), end = Math.max(rear, rim);
+      // Round the ends of the bowl where two slopes meet.
+      const edge = Math.max(side, end) + Math.max(0, 42 - Math.abs(side - end)) ** 2 / 168;
+      const ridge = smoothstep(-3, W.ridgeRun, edge);
+      const crags = fbm(x / 111 + y / 150, y / 83, 3, seed + 19);
+      const spur = fbm((x + y * 0.64) / 59, y / 25, 3, seed + 27);
+      // Broken shelves on the sloping faces give way to irregular scree on the ridge tops.
+      const face = 4 * ridge * (1 - ridge);
+      const shelf = Math.sin(edge / 4.7 + crags * 11 + y / 43) * smoothstep(0.35, 0.66, spur);
+      const hollow = smoothstep(1, 0, Math.hypot((x - dip.x) / dip.halfWidth, (y - dip.y) / dip.halfLength));
+      let height = floor + (grain - 0.5) * 0.48 - hollow * dip.depth;
+      height += ridge * (W.ridgeRise + (crags - 0.5) * 22 + (spur - 0.5) * 7);
+      height += face * ((spur - 0.5) * 12 + shelf * 0.65);
+      if (edge > 0) T.flags[k] |= F.ROCK;
+      const scree = smoothstep(-13, 9, edge + 5 * (grain - 0.5));
+      T.splat[k * 4] = Math.round(255 * scree);
+      const gravel = smoothstep(551, 608, y) * (1 - smoothstep(707, 803, y));
+      T.splat[k * 4 + 3] = Math.round(255 * (1 - scree) * gravel * (0.54 + 0.46 * grain));
+      if (y >= W.canal.start - W.canal.bank && y <= W.plots.end + W.canal.bank) {
+        height = irrigate(T, k, x, y, height);
+      }
+      T.ground[k] = height;
+    }
+  }
+
+  for (const [x, y, rx, ry, h] of OUTCROPS) {
+    T.stampRect(x, y, rx * 2, ry * 2, 0.3, (k, u, v) => {
+      const stone = smoothstep(1, 0, Math.hypot(u, v));
+      T.ground[k] += h * stone;
+      T.splat[k * 4] = Math.max(T.splat[k * 4], Math.round(255 * stone));
+    });
+  }
+  for (let i = 1; i < TRACK.pts.length; i++) {
+    const a = TRACK.pts[i - 1], b = TRACK.pts[i];
+    T.stampLine(...a, ...b, TRACK.w + 4, k => {
+      const x = (k % T.nx + 0.5) * T.cell, y = (Math.floor(k / T.nx) + 0.5) * T.cell;
+      const d = distToSeg(x, y, ...a, ...b);
+      const wear = smoothstep(TRACK.w / 2 + 2, TRACK.w / 2 - 1, d);
+      T.splat[k * 4 + 2] = Math.max(T.splat[k * 4 + 2], Math.round(wear * 255));
+      if (d < TRACK.w / 2) T.flags[k] |= F.ROAD;
+    });
+  }
+
+  // The two surviving wings use the existing damaged, garrisonable building state.
+  const buildings = stampBuildings(T, [
+    [565, 518, 15, 7, -0.16, 3.3, 'shed', 'Old Qalat'],
+    [570, 508, 6, 11, -0.16, 2.9, 'shed', 'Old Qalat annex'],
+  ]);
+  for (const b of buildings) { b.hp = Math.ceil(b.hp0 / 2); b.state = 1; }
   return {
-    name: 'Hold the Wadi', seed, w: terrain.w, h: terrain.h, terrain,
-    flags: [toc], landmarks: [{ name: toc.name, x: toc.x, y: toc.y, kind: 'flag' }],
+    name: 'Hold the Wadi', seed, w: T.w, h: T.h, terrain: T, buildings,
+    flags: [TOC], landmarks: LANDMARKS,
     zones: { defend: [400, 170, 600, 280], attack: [300, 760, 700, 820] },
     spawns: { defend: { face: Math.PI / 2 }, attack: { face: -Math.PI / 2 } },
-    buildings: [], trees: [], positions: [], walls: [], hedges: [], roads: [],
-    allowMines: false,
+    trees: [], positions: [], walls: [], hedges: [], roads: [TRACK],
+    scenery: { wadi: true }, allowMines: false,
   };
+}
+
+const built = new Map();
+export function makeFobWadi(seed = 41) {
+  if (!built.has(seed)) built.set(seed, buildWadi(seed));
+  return copyBattlefield(built.get(seed));
 }

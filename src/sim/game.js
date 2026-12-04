@@ -25,7 +25,9 @@ const num = (v) => typeof v === 'number' && Number.isFinite(v);      // null, ''
 const STOOD = 12;      // a unit seen within this many metres of where it was first seen standing has not moved (contacts' still)
 const SPOT_EVERY = Math.round(RULES.spot.interval / RULES.dt), MORALE_EVERY = 5;      // in ticks: an accumulated float drifts a tick late
 const movementDestinationError = (flags, vehicle) => flags & F.WATER ? 'deep water: use a crossing'
+  : flags & F.ROCK ? 'solid rock: choose clear ground'
   : vehicle && (flags & F.FOOT_ONLY) ? 'infantry crossing: use a road bridge' : null;
+const FOOT_BLOCKED = F.WATER | F.ROCK;
 export const ORDER_TYPES = ['move', 'sneak', 'rush', 'defend', 'fire', 'hold', 'load', 'unload', ...Object.keys(SPECIAL)];
 
 // a path with its last metres cut off (never all of it: the unit still turns the way it was sent)
@@ -269,7 +271,7 @@ export class Game {
     }
     // Commit formation and movement together only after every refusal check has passed.
     if (form !== u.form) { u.form = form; if (u.bld < 0) u.settled = false; }
-    if (this.T.water !== null) for (const m of u.men) m.crossingPath = null;
+    for (const m of u.men) m.crossingPath = null;
     if (goes) {
       u.path = path; u.pathI = 1; u.settled = false; u.bld = -1; u.position = -1; u.haltUntil = 0; u.nextHalt = this.t + 4;
       for (const m of u.men) m.inB = false;
@@ -297,7 +299,7 @@ export class Game {
     if (isVehicle(u.kind) || u.kind === 'mortar') return { ok: false, why: `${p.name}: infantry only` };
     const taken = this.units.filter(o => o !== u && o.alive && !o.path && !o.fleeing && o.position === p.id && (includeHidden || o.side === u.side || o.visT > this.t))
       .flatMap(o => o.men.filter(m => m.state === OK).map(m => [m.sx, m.sy]));
-    const slots = p.slots.filter(s => !taken.some(t => dist(...s, ...t) < 0.8));
+    const slots = p.slots.filter(s => !(this.T.flagsAt(...s) & F.ROCK) && !taken.some(t => dist(...s, ...t) < 0.8));
     const n = u.men.filter(m => m.state === OK).length;
     if (slots.length < n) return { ok: false, why: `${p.name}: ${slots.length} places free; team needs ${n}` };
     return { ok: true, position: p.id, places: slots.slice(0, n).map(s => [...s]), facing: p.facing };
@@ -316,6 +318,7 @@ export class Game {
     if (!num(x) || !num(y)) return { ok: false, why: 'no place given' };
     const z = this.zone(side), vehicle = isVehicle(u.kind), n = u.men.length;
     if (x < z[0] || x > z[2] || y < z[1] || y > z[3]) return { ok: false, why: 'outside the deployment zone' };
+    if (this.T.flagsAt(x, y) & F.ROCK) return { ok: false, why: 'solid rock: choose clear ground' };
     if (!this.nav.passable(vehicle ? vehicleNavClass(u.kind) : MC.INF, x, y)) return { ok: false, why: vehicle ? `a ${UNITS[u.kind].short.toLowerCase()} cannot stand there` : 'no standing there' };
     const prepared = this.positionPlan(u, x, y);
     if (prepared && !prepared.ok) return prepared;
@@ -332,8 +335,8 @@ export class Game {
       const free = b.slots.length - taken;
       if (free * 2 >= n && free >= Math.min(4, n)) { out.bld = b.id; return out; }
     }
-    const gap = RULES.form.gap[u.form], ca = Math.cos(out.facing), sa = Math.sin(out.facing);
-    out.places = formSlots(u.form, n).map(s => [x + (s[0] * ca - s[1] * sa) * gap, y + (s[0] * sa + s[1] * ca) * gap]);
+    const placement = { x, y, facing: out.facing, form: u.form };
+    out.places = formSlots(u.form, n).map((_, i) => this.slot(placement, i, n));
     return out;
   }
   // Put a unit there to start the battle from: its men at their windows or in cover, facing where the enemy is
@@ -409,10 +412,10 @@ export class Game {
     }
     const th = num(o.fx) && num(o.fy) ? { x: o.fx, y: o.fy } : (u.threat || this.defaultThreat(side));
     out.facing = Math.atan2(th.y - out.end[1], th.x - out.end[0]);
-    const gap = RULES.form.gap[form], ca = Math.cos(out.facing), sa = Math.sin(out.facing);
-    out.places = formSlots(form, n).map(s => {
-      const place = [out.end[0] + (s[0] * ca - s[1] * sa) * gap, out.end[1] + (s[0] * sa + s[1] * ca) * gap];
-      return this.T.water !== null && (this.T.flagsAt(...place) & F.WATER) ? [...out.end] : place;
+    const placement = { x: out.end[0], y: out.end[1], facing: out.facing, form };
+    out.places = formSlots(form, n).map((_, i) => {
+      const place = this.slot(placement, i, n);
+      return (this.T.flagsAt(...place) & F.WATER) ? [...out.end] : place;
     });
     return out;
   }
@@ -441,15 +444,19 @@ export class Game {
   // of a wedge swing round it as they come to it.
   slot(u, k, n, along = false) {
     const s = formSlots(u.form, n)[k], gap = RULES.form.gap[u.form];
-    if (!along || !u.path || u.path.length < 2) { const ca = Math.cos(u.facing), sa = Math.sin(u.facing); return [u.x + (s[0] * ca - s[1] * sa) * gap, u.y + (s[0] * sa + s[1] * ca) * gap]; }
+    if (!along || !u.path || u.path.length < 2) {
+      const ca = Math.cos(u.facing), sa = Math.sin(u.facing);
+      const place = [u.x + (s[0] * ca - s[1] * sa) * gap, u.y + (s[0] * sa + s[1] * ca) * gap];
+      return (this.T.flagsAt(...place) & F.ROCK) ? [u.x, u.y] : place;
+    }
     const P = u.path, D = this.pathDist(u), i = Math.min(Math.max(u.pathI, 1), P.length - 1), a = D[i - 1] + dist(P[i - 1][0], P[i - 1][1], u.x, u.y) + s[0] * gap;
     let j = 0; if (a >= D[P.length - 1]) j = P.length - 2; else while (j < P.length - 2 && D[j + 1] < a) j++;
     const L = (D[j + 1] - D[j]) || 1, dx = (P[j + 1][0] - P[j][0]) / L, dy = (P[j + 1][1] - P[j][1]) / L, t = a - D[j];      // before the path's start and past its end: straight on
     const x = P[j][0] + dx * t, y = P[j][1] + dy * t;
     const slot = [x - dy * s[1] * gap, y + dx * s[1] * gap];
-    // Keep formation wings on the crossing as the path squeezes against the river.
-    if (this.T.water !== null && (this.T.flagsAt(...slot) & F.WATER)) return [x, y];
-    return slot;
+    // Bring formation wings onto the path where an obstacle constricts it.
+    if (!(this.T.flagsAt(...slot) & FOOT_BLOCKED)) return slot;
+    return (this.T.flagsAt(x, y) & F.ROCK) ? [u.x, u.y] : [x, y];
   }
   pathDist(u) {
     if (u.pathRef === u.path) return u.pathD;
@@ -501,12 +508,15 @@ export class Game {
       const taken = new Set();
       for (const m of this.men) if (m.state === OK && m.unit !== u && m.unit.bld === b.id) taken.add(Math.round(m.sx) + ',' + Math.round(m.sy));
       const dx = th.x - b.x, dy = th.y - b.y, dl = Math.hypot(dx, dy) || 1;
-      const slots = b.slots.filter(s => !taken.has(Math.round(s[0]) + ',' + Math.round(s[1]))).map(s => ({ s,
+      const slots = b.slots.filter(s => !(T.flagsAt(s[0], s[1]) & F.ROCK) && !taken.has(Math.round(s[0]) + ',' + Math.round(s[1]))).map(s => ({ s,
         v: (s[2] * dx + s[3] * dy) / dl + this.rng() * 0.3 + (fit.length ? RULES.firingPosition.window * firingPositionQuality(T, fit[0], s[0], s[1], firingTargets, true) : 0) })).sort((a, c) => c.v - a.v);
       // a window each while they last; the rest of a big squad stand a pace behind a window, inside, as its reserve
       if (slots.length * 2 >= fit.length && slots.length >= Math.min(4, fit.length)) {
         u.bld = b.id;
-        fit.forEach((m, i) => { const s = slots[i % slots.length].s, back = i < slots.length ? 0 : 1.3; m.sx = s[0] - s[2] * back; m.sy = s[1] - s[3] * back; });
+        fit.forEach((m, i) => {
+          const s = slots[i % slots.length].s, back = i < slots.length ? 0 : 1.3, x = s[0] - s[2] * back, y = s[1] - s[3] * back;
+          [m.sx, m.sy] = (T.flagsAt(x, y) & F.ROCK) ? [s[0], s[1]] : [x, y];
+        });
         return;
       }
     }
@@ -523,7 +533,7 @@ export class Game {
         const r = k ? 1 + (reach - 1) * Math.sqrt((k - 0.5) / 13) : 0, a = k * GOLD + i * 1.3;
         const cx = clamp(ax + Math.cos(a) * r, 2, this.map.w - 2), cy = clamp(ay + Math.sin(a) * r, 2, this.map.h - 2);
         const fl = T.flagsAt(cx, cy);
-        if (fl & (F.BUILDING | F.WRECK | F.PREPARED | F.WATER)) continue;
+        if (fl & (F.BUILDING | F.WRECK | F.PREPARED | FOOT_BLOCKED)) continue;
         const frontCover = Math.min(T.coverToward(cx, cy, th.x, th.y), 1.8), localCover = Math.min(T.coverAny(cx, cy), 1.2), vegetation = T.vegAt(cx, cy);
         let s = frontCover * 1.2 + localCover * 0.5 + vegetation * 0.7 - r * 0.04;
         // A clearer lane breaks ties between covered places, without rewarding a bare patch in the open.
@@ -591,13 +601,12 @@ export class Game {
         const s = Math.min(d, run * (m.supp >= RULES.supp.suppressed && !u.fleeing ? 0.75 : 1) * dt);
         if (d > 0.02) m.dir = Math.atan2(ty - m.y, tx - m.x);      // closer than that the bearing is noise
         const x = m.x + (tx - m.x) / d * s, y = m.y + (ty - m.y) / d * s;
-        if (this.T.water === null || !(this.T.flagsAt(x, y) & F.WATER)) {
+        if (!(this.T.flagsAt(x, y) & FOOT_BLOCKED)) {
           m.x = x; m.y = y; m.anim += s * 1.4;
         } else {
-          // A formation can clip a bank on a bend even when its centre has a clear route.
-          // Rejoin over the crossing instead of trying to walk straight to the new slot.
-          const wet = this.T.flagsAt(m.sx, m.sy) & F.WATER;
-          m.crossingPath = this.nav.find(MC.INF, m.x, m.y, wet ? u.x : m.sx, wet ? u.y : m.sy);
+          // A man can meet an obstacle on a bend even when the team's centre has a clear route.
+          const blocked = this.T.flagsAt(m.sx, m.sy) & FOOT_BLOCKED;
+          m.crossingPath = this.nav.find(MC.INF, m.x, m.y, blocked ? u.x : m.sx, blocked ? u.y : m.sy);
           m.moving = false;
         }
       } else if (!m.target && this.t - m.firedT > 2 && u.bld < 0) {      // halted with nothing to shoot at, he turns to face the way his team faces
@@ -610,7 +619,10 @@ export class Game {
       else if (this.t - m.upT > 1.2) m.stance = (low || u.state === 'pinned' || m.supp >= RULES.supp.suppressed) ? PRONE : CROUCH;
       cx += m.x; cy += m.y;
     }
-    if (!u.path) { u.x = cx / fit.length; u.y = cy / fit.length; }
+    if (!u.path) {
+      const x = cx / fit.length, y = cy / fit.length;
+      if (!(this.T.flagsAt(x, y) & F.ROCK)) { u.x = x; u.y = y; }
+    }
     // a mortar that moves must be set up again where it stops, and has lost what it had ranged
     if (u.kind === 'mortar' && u.moving) { u.readyAt = this.t + RULES.mortar.setup; if (u.reg.length) u.reg = []; }
   }

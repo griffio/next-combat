@@ -74,7 +74,8 @@ export function showBattleReview(root, game, review, side, sign) {
   const map = { w: game.map.w, h: game.map.h };
   const names = game.sides.map(({ name }) => name);
   const terrain = document.createElement('canvas');
-  bakeMapTerrain(makeScenarioMap(game.scenario, game.map.seed).terrain, terrain, null, game.map.urban);
+  const battlefield = makeScenarioMap(game.scenario, game.map.seed);
+  bakeMapTerrain(battlefield.terrain, terrain, null, battlefield.urban, battlefield.scenery?.wadi);
   const list = root.querySelector('#db-moments');
   const viewpoints = [...root.querySelectorAll('[data-perspective]')];
   const radio = root.querySelector('#db-radio');

@@ -15,8 +15,10 @@ const SIDE = ['#6fb1e6', '#e8705a'], INK = '#e9e6d6', AMBER = '#e6b455';
 const C = { meadow: [92, 114, 62], stubble: [172, 154, 108], plough: [104, 84, 62], dirt: [150, 134, 106], cobble: [132, 130, 124],
   wood: [50, 72, 38], hedge: [38, 58, 28], wall: [156, 152, 142], roof: [164, 104, 78], ruin: [118, 110, 100],
   water: [58, 107, 116], ford: [118, 137, 112], footbridge: [179, 151, 111], bridge: [178, 174, 160] };
+const WADI = { sand: [189, 163, 132], scree: [142, 123, 106], gravel: [175, 154, 129],
+  field: [123, 108, 73], track: [201, 177, 142], water: [61, 101, 93] };
 
-export function bakeMapTerrain(T, canvas, change = null, urban = false) {
+export function bakeMapTerrain(T, canvas, change = null, urban = false, wadi = false) {
   const sx = T.nx / N, sy = T.ny / N;
   let x0 = 0, y0 = 0, x1 = N, y1 = N;
   if (change) {
@@ -26,6 +28,7 @@ export function bakeMapTerrain(T, canvas, change = null, urban = false) {
   } else if (canvas.width !== N || canvas.height !== N) { canvas.width = canvas.height = N; }
   const w = x1 - x0, ctx = canvas.getContext('2d'), img = ctx.createImageData(w, y1 - y0), d = img.data;
   const colour = [0, 0, 0];
+  const base = wadi ? WADI.sand : C.meadow;
   const court = urban ? [166, 152, 125] : C.plough, paving = urban ? [120, 124, 121] : C.cobble;
   const mix = (b, t) => {
     colour[0] += (b[0] - colour[0]) * t;
@@ -34,16 +37,22 @@ export function bakeMapTerrain(T, canvas, change = null, urban = false) {
   };
   for (let py = y0; py < y1; py++) for (let px = x0; px < x1; px++) {
     const cx = Math.min(T.nx - 1, Math.floor((px + 0.5) * sx)), cy = Math.min(T.ny - 1, Math.floor((py + 0.5) * sy)), k = cy * T.nx + cx, fl = T.flags[k];
-    colour[0] = C.meadow[0]; colour[1] = C.meadow[1]; colour[2] = C.meadow[2];
-    mix(C.stubble, T.splat[k * 4] / 255); mix(court, T.splat[k * 4 + 1] / 255);
-    mix(C.dirt, T.splat[k * 4 + 2] / 255); mix(paving, T.splat[k * 4 + 3] / 255);
-    if (T.veg[k] > 0.25 && !(fl & F.ROAD)) mix(C.wood, Math.min(1, (T.veg[k] - 0.25) * 2.2));
+    colour[0] = base[0]; colour[1] = base[1]; colour[2] = base[2];
+    const s = k * 4;
+    if (wadi) {
+      mix(WADI.scree, T.splat[s] / 255); mix(WADI.gravel, T.splat[s + 3] / 255);
+      mix(WADI.field, T.splat[s + 1] / 255); mix(WADI.track, T.splat[s + 2] / 255);
+    } else {
+      mix(C.stubble, T.splat[s] / 255); mix(court, T.splat[s + 1] / 255);
+      mix(C.dirt, T.splat[s + 2] / 255); mix(paving, T.splat[s + 3] / 255);
+      if (T.veg[k] > 0.25 && !(fl & F.ROAD)) mix(C.wood, Math.min(1, (T.veg[k] - 0.25) * 2.2));
+    }
     let c = colour;
     if (fl & F.HEDGE) c = C.hedge;
     if (fl & F.WALL) c = C.wall;
     if (fl & F.RUBBLE) c = C.ruin;
     if (fl & F.BUILDING) c = C.roof;
-    if (fl & F.WATER) c = C.water;
+    if (fl & F.WATER) c = wadi ? WADI.water : C.water;
     else if (fl & F.BRIDGE) c = fl & F.FOOT_ONLY ? C.footbridge : C.bridge;
     else if (fl & F.FOOT_ONLY) c = C.ford;
     // hills: lighter where the ground faces the north-west, darker where it faces away; higher ground a little paler
@@ -75,9 +84,9 @@ export class Minimap {
   setGame(g) { this.g = g; this.terrainRevision = null; this.acc = 1; }
 
   bake() {
-    const T = this.g.T, changes = T.changesSince(this.terrainRevision);
-    if (!changes) bakeMapTerrain(T, this.base, null, this.g.map.urban);
-    else for (const rect of changes) bakeMapTerrain(T, this.base, rect, this.g.map.urban);
+    const { T, map } = this.g, changes = T.changesSince(this.terrainRevision);
+    if (!changes) bakeMapTerrain(T, this.base, null, map.urban, map.scenery?.wadi);
+    else for (const rect of changes) bakeMapTerrain(T, this.base, rect, map.urban, map.scenery?.wadi);
     this.terrainRevision = T.revision;
   }
 

@@ -26,7 +26,7 @@ function crush(g, u) {
   const T = g.T, ca = Math.cos(u.dir), sa = Math.sin(u.dir);
   for (const lat of [-1.3, 0, 1.3]) {
     const x = u.x + ca * 3.4 - sa * lat, y = u.y + sa * 3.4 + ca * lat, k = T.idx(x, y), fl = T.flags[k];
-    if (!(fl & (F.HEDGE | F.WALL))) continue;
+    if ((fl & F.ROCK) || !(fl & (F.HEDGE | F.WALL))) continue;
     T.rubble[k] = Math.max(T.rubble[k], fl & F.WALL ? 0.8 : 0.3);
     T.flags[k] &= ~(F.HEDGE | F.WALL); T.obj[k] = fl & F.WALL ? 0.2 : 0.05; T.veg[k] = 0;
     const cx = k % T.nx, cy = (k / T.nx) | 0; T.markDirty(cx, cy, cx, cy);
@@ -82,8 +82,8 @@ function drive(g, u, spec, dt, duel = false) {
   if (u.speed > 0.02) {
     const x = u.x + Math.cos(u.dir) * u.speed * dt, y = u.y + Math.sin(u.dir) * u.speed * dt;
     const flags = T.flagsAt(x, y);
-    if (u.kind === 'tank' && !(flags & (F.WATER | F.FOOT_ONLY))) { u.x = x; u.y = y; crush(g, u); }
-    else if (u.kind !== 'tank' && T.inBounds(x, y) && g.nav.passable(MC.WHEEL, x, y) && !(flags & (F.WRECK | F.HEDGE | F.WALL | F.BUILDING | F.PREPARED))) {
+    if (u.kind === 'tank' && !(flags & (F.WATER | F.FOOT_ONLY | F.ROCK))) { u.x = x; u.y = y; crush(g, u); }
+    else if (u.kind !== 'tank' && T.inBounds(x, y) && g.nav.passable(MC.WHEEL, x, y) && !(flags & (F.WRECK | F.HEDGE | F.WALL | F.BUILDING | F.PREPARED | F.ROCK))) {
       u.x = x; u.y = y;
     } else {
       u.speed = 0;

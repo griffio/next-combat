@@ -3,7 +3,7 @@ import { F } from '../world/terrain.js';
 import { OK, RULES, VEHICLES } from './data.js';
 import { distanceToHull } from './vehicle-cover.js';
 
-const BLOCKED = F.BUILDING | F.WALL | F.HEDGE | F.WRECK | F.PREPARED | F.WATER;
+const BLOCKED = F.BUILDING | F.WALL | F.HEDGE | F.WRECK | F.PREPARED | F.WATER | F.ROCK;
 const fail = why => ({ ok: false, why });
 export const transportStopped = u => !u.path && Math.abs(u.speed) <= 0.3;
 
@@ -22,7 +22,8 @@ export function loadCheck(g, carrier, squad) {
     const d = dist(m.x, m.y, carrier.x, carrier.y);
     for (let i = 2; i < d; i += 1.5) {
       const x = m.x + (carrier.x - m.x) * i / d, y = m.y + (carrier.y - m.y) * i / d;
-      if ((g.T.flagsAt(x, y) & (BLOCKED & ~F.PREPARED)) && !(m.inB && g.T.bldAt(x, y) === squad.bld)) return fail('the squad needs a clear path to the APC');
+      const flags = g.T.flagsAt(x, y);
+      if ((flags & F.ROCK) || ((flags & (BLOCKED & ~F.PREPARED)) && !(m.inB && g.T.bldAt(x, y) === squad.bld))) return fail('the squad needs a clear path to the APC');
     }
   }
   return { ok: true, fit };
@@ -86,7 +87,9 @@ export function releaseRifle(g, carrier, squad, fit, places) {
     m.x = m.px = m.sx = sx; m.y = m.py = m.sy = sy;
     x += sx; y += sy;
   });
-  Object.assign(squad, { x: fit.length ? x / fit.length : carrier.x, y: fit.length ? y / fit.length : carrier.y, moving: false, settled: true, refused: null });
+  if (fit.length) { x /= fit.length; y /= fit.length; }
+  if (!fit.length || (g.T.flagsAt(x, y) & F.ROCK)) { x = carrier.x; y = carrier.y; }
+  Object.assign(squad, { x, y, moving: false, settled: true, refused: null });
   squad.px = squad.x; squad.py = squad.y;
   squad.order = g.startOrder(squad);
   if (!g.started) squad.home = { x: squad.x, y: squad.y };

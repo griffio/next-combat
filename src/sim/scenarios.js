@@ -54,7 +54,7 @@ export const SCENARIOS = new Map([
   ['fob-wadi', {
     seed: 41, sky: 'dusk', objective: 'hold', makeMap: makeFobWadi,
     blueRole: 'defend', manualDeployment: true, sideNames: ['US Marines', 'Insurgents'],
-    camera: { x: 500, y: 420, width: 820, height: 680 },
+    camera: { x: 500, y: 505, width: 720, height: 840 },
     forces: [{}, {}],
     briefing: 'You command the US Marines (Blue). Hold the TOC against the Insurgents (Red).',
     guide: ['HOLD THE WADI', 'Defend the TOC.'],

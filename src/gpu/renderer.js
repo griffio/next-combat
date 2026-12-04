@@ -26,7 +26,8 @@ const GRAVEL_BAR_AT = FIELD_ROWS_AT + 4;
 const QUARRY_CUT_AT = GRAVEL_BAR_AT + 4;
 const RELAY_APPROACH_AT = QUARRY_CUT_AT + 4;
 const EAST_SADDLE_AT = RELAY_APPROACH_AT + 4;
-const UFLOATS = EAST_SADDLE_AT + 4;
+const WADI_AT = EAST_SADDLE_AT + 4;
+const UFLOATS = WADI_AT + 4;
 
 export class InstanceList {
   constructor(cap = 4096) { this.data = new Float32Array(cap * IFLOATS); this.n = 0; }
@@ -258,6 +259,7 @@ export class Renderer {
     this.uniformData.set(map.scenery?.quarryCut ?? [0, 0, 0, 0], QUARRY_CUT_AT);
     this.uniformData.set(map.scenery?.relayApproach ?? [0, 0, 0, 0], RELAY_APPROACH_AT);
     this.uniformData.set(map.scenery?.eastSaddle ?? [0, 0, 0, 0], EAST_SADDLE_AT);
+    this.uniformData[WADI_AT] = map.scenery?.wadi ? 1 : 0;
     const lane = map.roads?.find(road => road.profile === 1);
     this.uniformData.set(lane ? [...lane.pts[0], ...lane.pts.at(-1)] : [0, 0, 0, 0], FARM_LANE_AT);
     this.crossingData = new Float32Array(8);

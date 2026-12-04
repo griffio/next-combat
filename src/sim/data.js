@@ -206,3 +206,21 @@ export const RULES = {
   breakShare: 0.66,         // a side gives up when this share of its units is broken or gone (two thirds: the mortar team sits in the rear and outlives the rest)
   building: { cover: [0.35, 0.55], spot: 0.12, spotFiring: 0.6, ignore: 3.2 },   // exposure intact / damaged; how hard a garrison is to see
 };
+
+// Hold the Wadi heightfield. Cross sections run from the back of the bench towards the mouth.
+// Each row gives world y and the x coordinates of the two toes of the scree.
+export const WADI_TERRAIN = {
+  size: 1000, southEnd: 155, northEnd: 825,
+  sections: [
+    [155, 393, 602], [210, 372, 625], [280, 380, 619], [375, 361, 626],
+    [435, 377, 626], [475, 383, 608], [505, 407, 587], [540, 422, 562],
+    [573, 435, 585], [617, 401, 611], [681, 373, 672], [730, 318, 701],
+    [780, 278, 728], [825, 268, 738],
+  ],
+  benchHeight: 9, floorHeight: 4, descent: [282, 543],
+  dip: { x: 500, y: 480, halfWidth: 79, halfLength: 27, depth: 3.3 },
+  ridgeRise: 31, ridgeRun: 79,
+  canal: { x: 488, start: 328, end: 448, halfWidth: 2.8, bank: 3.5, surface: 4.8, depth: 0.9 },
+  plots: { inner: 14, outer: 95, start: 330, end: 450, ditchPitch: 16, ditchDepth: 0.44 },
+  crossDitch: { y: 380, halfWidth: 3.5, depth: 0.85 },
+};

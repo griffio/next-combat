@@ -30,6 +30,7 @@ struct U {
   quarryCut: vec4f, // rock face centre, half length, cut depth
   relayApproach: vec4f, // bounds of the south approach to Relay Hut, or zero
   eastSaddle: vec4f, // bounds between East Saddle and South Pine Draw, or zero
+  wadi: vec4f,   // x: use the Wadi terrain palette
 };
 @group(0) @binding(0) var<uniform> u: U;
 @group(0) @binding(3) var samp: sampler;               // clamp, trilinear
@@ -130,7 +131,7 @@ fn visDim(c: vec3f, p: vec2f) -> vec3f {
 export const TERRAIN_WGSL = COMMON + /* wgsl */`
 @group(0) @binding(1) var terr: texture_2d<f32>;       // ground m, obstacle height m, vegetation 0..1 (-1 in buildings, -0.5 under wrecks), rubble 0..1
 @group(0) @binding(2) var decal: texture_2d<f32>;
-@group(0) @binding(14) var splatTex: texture_2d<f32>;  // stubble field, ploughed earth, dirt track, cobbled road
+@group(0) @binding(14) var splatTex: texture_2d<f32>;  // stubble, ploughed earth, dirt track, cobbles (Wadi: scree, irrigated earth, track, gravel)
 @group(0) @binding(17) var<storage, read> roadIndex: array<u32>;
 @group(0) @binding(18) var plotTone: texture_2d<f32>;
 @group(0) @binding(19) var riverProfile: texture_2d<f32>; // west bank, east bank, rail centre, rail slope
@@ -654,57 +655,83 @@ fn contour(h: f32, iv: f32, hw: f32, wpx: f32) -> f32 {
   return 1.0 - smoothstep(wpx * 0.5, wpx * 0.5 + 1.0, abs(fract(h / iv + 0.5) - 0.5) * iv / hw);
 }
 
-@fragment fn fs(in: VO) -> @location(0) vec4f {
-  let p = u.cam.xy + (in.pos.xy - u.view.xy * 0.5) / u.cam.z;
-  let cell = u.map.z;
-  // close in, the 2 m terrain grid (and the decal grid) would read as blur or blocks: warp the lookups with
-  // sub-cell noise so edges turn organic instead
-  let fdw = detailFade(0.6);
-  var warp = vec2f(0.0);
-  if (fdw > 0.0) {
-    let wn = textureSampleLevel(noiseTex, nsamp, p * 0.7 * NS, 0.0);
-    let wf = textureSampleLevel(noiseTex, nsamp, (p * 2.6 + vec2f(3.3, 8.1)) * NS, 0.0);
-    warp = ((wn.ba - 0.5) * 1.1 + (wf.rg - 0.5) * 0.35) * fdw;
+fn wadiGround(p: vec2f, h: f32, slope: f32, heightPerPixel: f32, weights: vec4f, veg: f32,
+    rubble: f32, grain: f32, grit: f32, detail: bool) -> vec3f {
+  let sun = normalize(u.sun.xyz).xy;
+  let flecks = vnoiseR(p * 0.20 + vec2f(9.2, 13.6));
+  let deposit = vnoiseR(p * 0.031 + vec2f(15.7, 8.3));
+  let sand = surfaceMaterial(p * 1.27, MPX * 1.27, 3, vec3f(0.59, 0.52, 0.41), sun);
+  var surface = sand * vec3f(1.24, 1.24, 1.28) * (0.92 + 0.14 * grain + 0.11 * deposit);
+
+  let screeWeight = smoothstep(0.11, 0.86, weights.r + (grain - 0.5) * 0.19);
+  let gravelWeight = smoothstep(0.09, 0.87, weights.a + (grain - 0.5) * 0.13);
+  if (max(screeWeight, gravelWeight) > 0.004) {
+    // Loose rock fans alternate between dusty fines and pockets of angular, sun-bleached stone.
+    let stones = surfaceMaterial(p * 1.42 + vec2f(2.8, 7.6), MPX * 1.42, 13, vec3f(0.57, 0.54, 0.48), sun);
+    let bank = mix(sand * vec3f(1.04, 0.99, 0.92), stones * vec3f(1.22, 1.15, 1.04), 0.36 + 0.60 * flecks);
+    if (screeWeight > 0.004) {
+      // Bent, discontinuous beds follow the slope, with erosion exposing ledges between loose deposits.
+      let broken = smoothstep(0.30, 0.73, deposit * 0.60 + flecks * 0.40);
+      let bedding = h + dot(p, vec2f(-0.025, 0.051)) + 7.1 * deposit + 1.8 * grain;
+      let seam = fract(bedding / 5.9);
+      let ledge = smoothstep(0.04, 0.23, seam) * (1.0 - smoothstep(0.38, 0.73, seam));
+      let recess = 1.0 - smoothstep(0.01, 0.62, min(seam, 1.0 - seam));
+      let beddingWeight = smoothstep(0.10, 0.38, slope) * (0.22 + 0.78 * broken)
+        * (1.0 - smoothstep(1.2, 3.6, heightPerPixel));
+      let fractured = surfaceMaterial(p * 0.68 + vec2f(5.6, 9.3), MPX * 0.68, 6, vec3f(0.54, 0.47, 0.42), sun);
+      let mineral = mix(vec3f(0.91, 0.95, 1.00), vec3f(1.24, 1.17, 1.05), deposit);
+      let fragments = mix(bank, fractured * mineral, 0.22 + 0.56 * broken);
+      let layering = select(0.45, 1.0, detail) * beddingWeight;
+      let rock = fragments * (0.81 + 0.19 * grain + 0.13 * flecks)
+        * (1.0 + layering * (0.33 * ledge - 0.21 * recess));
+      surface = mix(surface, rock, screeWeight);
+    }
+    surface = mix(surface, bank, gravelWeight);
   }
+
+  let field = smoothstep(0.26, 0.70, weights.g + (grain - 0.5) * 0.11);
+  if (field > 0.004) {
+    let tilled = surfaceMaterial(p, MPX, 2, vec3f(0.40, 0.31, 0.24), sun);
+    let growth = smoothstep(0.08, 0.46, veg + (grain - 0.5) * 0.25);
+    let earth = tilled * mix(vec3f(1.22, 1.18, 1.05), vec3f(0.89, 1.27, 0.77), growth);
+    surface = mix(surface, earth * (0.89 + 0.24 * grain), field);
+  }
+
+  let track = smoothstep(0.15, 0.78, weights.b + (grain - 0.5) * 0.14);
+  if (track > 0.004) {
+    let traffic = sand * vec3f(1.30, 1.28, 1.26) * (0.92 + 0.13 * grit + 0.05 * flecks);
+    var tread = 0.0;
+    if (detail && u.surface.w > 0.0) {
+      let road = indexedRoadAt(p, 0u);
+      let across = road.shape.x + (flecks - 0.5) * 0.23;
+      let rut = surfaceStroke(abs(across - min(1.08, road.shape.y * 0.40)), 0.36, MPX);
+      let onRoad = 1.0 - smoothstep(road.shape.y - 0.3, road.shape.y + 0.3, across);
+      tread = rut * onRoad * detailFade(0.78) * (0.40 + 0.60 * vnoise(vec2f(road.along * 0.27, 8.1)));
+    }
+    surface = mix(surface, traffic * (1.0 - 0.15 * tread), track);
+  }
+
+  if (rubble > 0.004) {
+    let debris = surfaceMaterial(p, MPX, 6, vec3f(0.54, 0.47, 0.42), sun);
+    surface = mix(surface, debris, rubble);
+  }
+  return surface;
+}
+
+struct GroundSurface {
+  colour: vec3f,
+  dirt: f32,
+  cobble: f32,
+  forest: f32,
+  quarry: f32,
+  relayApproach: bool,
+  eastSaddle: bool,
+  road: RoadHit,
+};
+
+fn temperateGround(p: vec2f, warp: vec2f, sp: vec4f, sr: vec4f, veg: f32, rubW: f32,
+    n1: f32, n2: f32, n3: f32, big: vec2f, eN: f32, enhanced: bool) -> GroundSurface {
   let uv0 = p / u.map.xy;
-  let uv = (p + warp) / u.map.xy;
-  let outside = max(max(-p.x, p.x - u.map.x), max(-p.y, p.y - u.map.y));   // metres beyond the map edge
-  let texelsPerPx = 1.0 / (u.cam.z * cell);
-  LOD = max(0.0, log2(texelsPerPx));
-  let t0 = T(uv0);     // straight lookup: heights, contours, building floors
-  var t = t0;
-  if (fdw > 0.0) { t = T(uv); }  // warped lookup: vegetation, rubble, hedges, walls
-  // masks vary cell to cell; blend in the next mip so close up they read as soft patches broken up by noise
-  // rather than a 2 m mosaic
-  let tb = textureSampleLevel(terr, samp, uv, LOD + 1.3);
-  let veg = mix(t.z, tb.z, 0.6);
-  let rub = mix(t.w, tb.w, 0.3);
-  // hillshade from the next mip over a wider baseline: the gradient of bilinear heights is constant per cell and
-  // would show the 2 m grid as a mosaic of flat facets when zoomed in
-  let e = vec2f(cell, cell) * 1.5 * max(1.0, texelsPerPx) / u.map.xy;
-  let gl = LOD + 1.0;
-  let hL = textureSampleLevel(terr, samp, uv0 - vec2f(e.x, 0.0), gl).x; let hR = textureSampleLevel(terr, samp, uv0 + vec2f(e.x, 0.0), gl).x;
-  let hU = textureSampleLevel(terr, samp, uv0 - vec2f(0.0, e.y), gl).x; let hD = textureSampleLevel(terr, samp, uv0 + vec2f(0.0, e.y), gl).x;
-  let grad = vec2f(hR - hL, hD - hU) / (3.0 * cell * max(1.0, texelsPerPx));
-  // local mean height (about 10 m) for ambient occlusion in craters and hollows
-  let hMean = textureSampleLevel(terr, samp, uv0, LOD + 2.3).x;
-  let h = t0.x;
-  let hw = max(fwidth(h), 1e-5);      // (uniform control flow) for the contour lines
-
-  // noise: n1 broad (12 m and finer), n2 about 1 m, n3 about 3 m, big slow patches
-  let n1 = fbm(p * 0.08);
-  var n2 = 0.5; var n3 = 0.5;
-  let fd2 = detailFade(1.0); let fd3 = detailFade(0.35);
-  if (fd2 > 0.0) { n2 = mix(0.5, vnoiseR(p * 1.0), fd2); }
-  if (fd3 > 0.0) { n3 = mix(0.5, vnoiseR(p * 0.35), fd3); }
-  let big = textureSampleLevel(noiseTex, nsamp, (p * 0.011 + vec2f(2.7, 6.1)) * NS, 0.0).ga;
-  MP = p; MPX = 1.0 / u.cam.z; MK = vnoise(p * 0.11 + vec2f(4.2, 1.7));
-  ACC_C = vec3f(0.0); ACC_N = vec2f(0.0); CLOSE = smoothstep(2.5, 9.0, u.cam.z);
-
-  // ---------- ground: material weights, layered bottom to top ----------
-  let sp = textureSampleLevel(splatTex, samp, uv, LOD);        // fields: ragged edges
-  let sr = textureSampleLevel(splatTex, samp, uv0, LOD);       // roads: straight ones
-  let enhanced = u.surface.y > 0.5;
   var entrance = vec3f(0.0);
   if (enhanced && any(u.farmLane.xy != u.farmLane.zw)) { entrance = farmEntrance(p, n3, n2); }
   var quarryArea = 0.0;
@@ -712,13 +739,11 @@ fn contour(h: f32, iv: f32, hw: f32, wpx: f32) -> f32 {
     let fromYard = (p - u.quarryCut.xy - vec2f(44.0, 1.0)) / vec2f(81.0, 88.0);
     quarryArea = 1.0 - smoothstep(0.74, 1.06, length(fromYard));
   }
-  let eN = (n3 - 0.5) * 0.5 + (n2 - 0.5) * 0.22;        // breaks the edges up
   let stubW = smoothstep(0.34, 0.66, sp.r + eN);
   let plowW = smoothstep(0.34, 0.66, sp.g + eN);
   let dirtW = max(smoothstep(0.30, 0.70, sr.b + eN * 0.6), entrance.x * 0.93);
   let cobW = smoothstep(0.40, 0.60, sr.a + (n2 - 0.5) * 0.12);
   let forW = smoothstep(0.36, 0.64, veg + (n1 - 0.5) * 0.35 + eN * 0.4);   // forest floor under the woods, meadow at their edges
-  let rubW = smoothstep(0.22, 0.55, rub + eN * 0.7);
   // effective weights = own weight x what every later layer leaves visible
   let k6 = 1.0 - rubW;
   let k4 = k6 * (1.0 - cobW);
@@ -873,39 +898,106 @@ fn contour(h: f32, iv: f32, hw: f32, wpx: f32) -> f32 {
     land = mix(land, land * vec3f(0.80, 0.86, 0.66), verge * 0.55);
     land = mix(land, textureSampleLevel(matAlb, matSamp, vec2f(0.5), 3, 9.0).rgb * 0.9, verge * smoothstep(0.55, 0.75, n2 + (n3 - 0.5) * 0.6) * 0.5);
   }
+  return GroundSurface(land, dirtW, cobW, forW, quarryArea, onRelayApproach, onEastSaddle, roadHit);
+}
+
+@fragment fn fs(in: VO) -> @location(0) vec4f {
+  let p = u.cam.xy + (in.pos.xy - u.view.xy * 0.5) / u.cam.z;
+  let cell = u.map.z;
+  // close in, the 2 m terrain grid (and the decal grid) would read as blur or blocks: warp the lookups with
+  // sub-cell noise so edges turn organic instead
+  let fdw = detailFade(0.6);
+  var warp = vec2f(0.0);
+  if (fdw > 0.0) {
+    let wn = textureSampleLevel(noiseTex, nsamp, p * 0.7 * NS, 0.0);
+    let wf = textureSampleLevel(noiseTex, nsamp, (p * 2.6 + vec2f(3.3, 8.1)) * NS, 0.0);
+    warp = ((wn.ba - 0.5) * 1.1 + (wf.rg - 0.5) * 0.35) * fdw;
+  }
+  let uv0 = p / u.map.xy;
+  let uv = (p + warp) / u.map.xy;
+  let outside = max(max(-p.x, p.x - u.map.x), max(-p.y, p.y - u.map.y));   // metres beyond the map edge
+  let texelsPerPx = 1.0 / (u.cam.z * cell);
+  LOD = max(0.0, log2(texelsPerPx));
+  let t0 = T(uv0);     // straight lookup: heights, contours, building floors
+  var t = t0;
+  if (fdw > 0.0) { t = T(uv); }  // warped lookup: vegetation, rubble, hedges, walls
+  // masks vary cell to cell; blend in the next mip so close up they read as soft patches broken up by noise
+  // rather than a 2 m mosaic
+  let tb = textureSampleLevel(terr, samp, uv, LOD + 1.3);
+  let veg = mix(t.z, tb.z, 0.6);
+  let rub = mix(t.w, tb.w, 0.3);
+  // hillshade from the next mip over a wider baseline: the gradient of bilinear heights is constant per cell and
+  // would show the 2 m grid as a mosaic of flat facets when zoomed in
+  let e = vec2f(cell, cell) * 1.5 * max(1.0, texelsPerPx) / u.map.xy;
+  let gl = LOD + 1.0;
+  let hL = textureSampleLevel(terr, samp, uv0 - vec2f(e.x, 0.0), gl).x; let hR = textureSampleLevel(terr, samp, uv0 + vec2f(e.x, 0.0), gl).x;
+  let hU = textureSampleLevel(terr, samp, uv0 - vec2f(0.0, e.y), gl).x; let hD = textureSampleLevel(terr, samp, uv0 + vec2f(0.0, e.y), gl).x;
+  let grad = vec2f(hR - hL, hD - hU) / (3.0 * cell * max(1.0, texelsPerPx));
+  // local mean height (about 10 m) for ambient occlusion in craters and hollows
+  let hMean = textureSampleLevel(terr, samp, uv0, LOD + 2.3).x;
+  let h = t0.x;
+  let hw = max(fwidth(h), 1e-5);      // (uniform control flow) for the contour lines
+
+  // noise: n1 broad (12 m and finer), n2 about 1 m, n3 about 3 m, big slow patches
+  let n1 = fbm(p * 0.08);
+  var n2 = 0.5; var n3 = 0.5;
+  let fd2 = detailFade(1.0); let fd3 = detailFade(0.35);
+  if (fd2 > 0.0) { n2 = mix(0.5, vnoiseR(p * 1.0), fd2); }
+  if (fd3 > 0.0) { n3 = mix(0.5, vnoiseR(p * 0.35), fd3); }
+  let big = textureSampleLevel(noiseTex, nsamp, (p * 0.011 + vec2f(2.7, 6.1)) * NS, 0.0).ga;
+  MP = p; MPX = 1.0 / u.cam.z; MK = vnoise(p * 0.11 + vec2f(4.2, 1.7));
+  ACC_C = vec3f(0.0); ACC_N = vec2f(0.0); CLOSE = smoothstep(2.5, 9.0, u.cam.z);
+
+  // ---------- ground: material weights, layered bottom to top ----------
+  let sp = textureSampleLevel(splatTex, samp, uv, LOD);        // fields: ragged edges
+  let sr = textureSampleLevel(splatTex, samp, uv0, LOD);       // roads: straight ones
+  let enhanced = u.surface.y > 0.5;
+  let wadi = u.wadi.x > 0.5;
+  let eN = (n3 - 0.5) * 0.5 + (n2 - 0.5) * 0.22;
+  let rubW = smoothstep(0.22, 0.55, rub + eN * 0.7);
+  var ground: GroundSurface;
+  if (wadi) {
+    let weights = vec4f(sp.rg, sr.b, sp.a);
+    ground.colour = wadiGround(p, h, length(grad), hw, weights, veg, rubW, n1, n2, enhanced);
+  } else {
+    ground = temperateGround(p, warp, sp, sr, veg, rubW, n1, n2, n3, big, eN, enhanced);
+  }
+  var land = ground.colour;
   let tn = ACC_N;
   // ambient occlusion from local relief: hollows and craters darken, crests catch light
   let ao = clamp(1.0 + (h - hMean) * 0.5, 0.6, 1.08);
   // the lie of the land over about 60 m: gullies and the feet of slopes darker, crests and spurs lighter
   let hBroad = textureSampleLevel(terr, samp, uv0, max(LOD + 1.0, 5.0)).x;
-  let crest = clamp((h - hBroad) * RELIEF_CREST, -0.2, 0.14);
+  let crest = clamp((h - hBroad) * select(RELIEF_CREST, 0.034, wadi), -0.2, 0.14);
   // height tint: high ground drier and lighter, low ground lusher and darker
-  land *= mix(vec3f(0.9, 0.96, 0.93), vec3f(1.1, 1.06, 0.93), smoothstep(RELIEF_LOW, RELIEF_HIGH, h));
+  if (!wadi) {
+    land *= mix(vec3f(0.9, 0.96, 0.93), vec3f(1.1, 1.06, 0.93), smoothstep(RELIEF_LOW, RELIEF_HIGH, h));
+  }
   // relief shading: how far the ground tilts toward or away from the sun, strongly exaggerated (these hills rise a
   // few metres in a hundred) and softly limited so a crater's steep sides go neither black nor white; the
   // material's micro-normals ride on top
   let sun = normalize(u.sun.xyz);
-  let tilt = -dot(grad, sun.xy) / sun.z * RELIEF;
+  let tilt = -dot(grad, sun.xy) / sun.z * select(RELIEF, 3.8, wadi);
   let relief = tilt / (1.0 + 0.55 * abs(tilt));
   let micro = dot(normalize(vec3f(tn.x * 0.5, -tn.y * 0.5, 1.0)), sun) / sun.z;
   let shade = clamp(micro * 0.94 * (1.0 + 0.62 * relief) * (1.0 + crest), 0.3, 1.5) * ao;
   var col = land * shade;
   var debris = rubW;
-  if (quarryArea > 0.0) {
-    let surface = quarrySurface(p, quarryArea, rubW, n3, n2, sun.xy);
+  if (ground.quarry > 0.0) {
+    let surface = quarrySurface(p, ground.quarry, rubW, n3, n2, sun.xy);
     // Newly collapsed walls and roofs still use the normal debris treatment.
     let quarryWeight = surface.a * (1.0 - smoothstep(0.71, 0.92, rub));
     col = mix(col, surface.rgb * clamp(shade, 0.70, 1.24), quarryWeight);
     debris *= 1.0 - quarryWeight;
   }
-  if (onRelayApproach) {
+  if (ground.relayApproach) {
     let exposed = smoothstep(17.5, 31.0, h);
-    let approach = relayApproachSurface(p, roadHit, exposed, n3, n2, sun.xy);
+    let approach = relayApproachSurface(p, ground.road, exposed, n3, n2, sun.xy);
     let diffuse = mix(0.55, 0.73, exposed);
     col = mix(col, approach.rgb * clamp(shade, diffuse, 1.22), approach.a * (1.0 - rubW));
   }
-  if (onEastSaddle) {
-    let saddle = eastSaddleSurface(col, p, roadHit, h, veg, shade, n3, sun.xy);
+  if (ground.eastSaddle) {
+    let saddle = eastSaddleSurface(col, p, ground.road, h, veg, shade, n3, sun.xy);
     col = mix(saddle, col, rubW);
   }
   var waterM = 1.0 - smoothstep(-1.65, -1.18, t0.z);
@@ -935,7 +1027,7 @@ fn contour(h: f32, iv: f32, hw: f32, wpx: f32) -> f32 {
       }
       let mudFlat = max(bank, 1.0 - smoothstep(0.0, 5.0, bankDistance));
       // Lower the influence of the simulation height step in the wet band.
-      col = mix(col, mud * mix(clamp(shade, 0.74, 1.14), 0.91, mudFlat), bank * (1.0 - 0.68 * dirtW) * (1.0 - rubW));
+      col = mix(col, mud * mix(clamp(shade, 0.74, 1.14), 0.91, mudFlat), bank * (1.0 - 0.68 * ground.dirt) * (1.0 - rubW));
     }
     let bar = u.gravelBar;
     let eastBank = x - row.y;
@@ -949,8 +1041,8 @@ fn contour(h: f32, iv: f32, hw: f32, wpx: f32) -> f32 {
       let exposed = (1.0 - smoothstep(width - 0.9, width + 1.7 + MPX, eastBank)) * smoothstep(0.03, 0.50, barReach);
       col = mix(col, barGravel * clamp(shade, 0.76, 1.14), exposed * (1.0 - rubW));
     }
-    let rail = railBed(p, (x - row.z) * inverseSqrt(1.0 + row.w * row.w), row.w, dirtW, n3, sun.xy);
-    col = mix(col, rail.rgb * clamp(shade, 0.69, 1.30), rail.a * (1.0 - cobW));
+    let rail = railBed(p, (x - row.z) * inverseSqrt(1.0 + row.w * row.w), row.w, ground.dirt, n3, sun.xy);
+    col = mix(col, rail.rgb * clamp(shade, 0.69, 1.30), rail.a * (1.0 - ground.cobble));
   }
   let ford = fordBed(p, waterM, bankDistance, n1, sun.xy);
   var deck = bridgeDeck(p, sun.xy);
@@ -1010,6 +1102,13 @@ fn contour(h: f32, iv: f32, hw: f32, wpx: f32) -> f32 {
   // building footprints: a dark floor, seen through a fading or holed roof
   // Water also uses negative vegetation. The authored river edge can run through those cells.
   var floorM = smoothstep(-0.72, -0.92, t0.z) * (1.0 - max(ford.a, deck.a));
+  if (wadi) {
+    // A wet-cell edge interpolates through the same values as a building floor.
+    let building = 1.0 - smoothstep(0.02, 0.18, abs(t0.z + 1.0));
+    floorM *= building * smoothstep(0.10, 0.70, t0.y);
+    let wetBank = smoothstep(0.42, 1.38, -t0.z) * (1.0 - waterM) * (1.0 - floorM);
+    col *= 1.0 - 0.19 * wetBank;
+  }
   if (river && floorM > 0.0) {
     let fordEdge = (1.0 - smoothstep(u.ford.w + 1.1, u.ford.w + 3.8, abs(p.y - u.ford.z)))
       * (1.0 - smoothstep(7.8, 10.7, bankDistance));
@@ -1019,8 +1118,8 @@ fn contour(h: f32, iv: f32, hw: f32, wpx: f32) -> f32 {
 
   // ---------- elevation contours: every 5 m, bold every 20 m; with the contour view on, every metre as well ----------
   let cs = u.misc.x;
-  let c5 = contour(h, 5.0, hw, 1.2) * mix(0.17, 0.62, cs);
-  let c20 = contour(h, 20.0, hw, 2.2) * mix(0.3, 0.85, cs);
+  let c5 = contour(h, 5.0, hw, 1.2) * mix(select(0.17, 0.033, wadi), 0.62, cs);
+  let c20 = contour(h, 20.0, hw, 2.2) * mix(select(0.3, 0.08, wadi), 0.85, cs);
   let c1 = contour(h, 1.0, hw, 1.0) * 0.3 * cs * smoothstep(0.22, 0.07, hw);   // fades where lines would crowd
   col = mix(col, vec3f(0.20, 0.12, 0.06), max(max(c5, c20), c1) * (1.0 - floorM) * step(outside, 0.0));
   // Wet cells use a separate range in the vegetation channel. The ford has the same current over a pale bed.
@@ -1033,6 +1132,11 @@ fn contour(h: f32, iv: f32, hw: f32, wpx: f32) -> f32 {
     let shallow = mix(vec3f(0.34, 0.41, 0.34), vec3f(0.24, 0.37, 0.37), smoothstep(-0.1, 0.6, bedDepth));
     let wetGravel = mix(shallow, ford.rgb * 0.77 + vec3f(0.018, 0.055, 0.06), ford.a);
     var current = mix(wetGravel, vec3f(0.095, 0.23, 0.26), depth) + glint * vec3f(0.095, 0.12, 0.13);
+    if (wadi) {
+      let shallows = vec3f(0.36, 0.40, 0.29);
+      let channel = mix(vec3f(0.13, 0.28, 0.28), vec3f(0.26, 0.40, 0.37), ripple);
+      current = mix(shallows, channel, smoothstep(0.30, 1.0, waterM)) + glint * vec3f(0.08, 0.12, 0.11);
+    }
     if (river) {
       let channel = smoothstep(0.4, 17.0, -bankDistance);
       let flowFine = vnoise(vec2f(riverAcross * 0.60, p.y * 0.17 - u.cam.w * 0.76));
@@ -1056,7 +1160,7 @@ fn contour(h: f32, iv: f32, hw: f32, wpx: f32) -> f32 {
   let lowSh = max(smoothstep(0.5, 1.05, oS) * smoothstep(-0.05, -0.01, tS.z), 0.55 * smoothstep(0.6, 1.1, tS2.y) * smoothstep(-0.05, -0.01, tS2.z));
   // (under the trees the crowns hide most of the ground: their massed shadow there is lighter)
   let cloud = cloudAt(p);
-  let sh = max(shadowAt(in.pos.xy) * (1.0 - 0.45 * forW), lowSh * (1.0 - max(hedgeM, wallM)) * 0.8 * u.sun.w) * (1.0 - 0.55 * cloud);      // under a cloud the light is flat
+  let sh = max(shadowAt(in.pos.xy) * (1.0 - 0.45 * ground.forest), lowSh * (1.0 - max(hedgeM, wallM)) * 0.8 * u.sun.w) * (1.0 - 0.55 * cloud);      // under a cloud the light is flat
   col *= shadowTint(sh);
   if (u.sky.z > 0.0) {
     // ground mist: it lies in the low ground and thins up the slopes, in slow drifting banks

@@ -45,7 +45,7 @@ export class Nav {
   // movement cost of a nav cell for a class, 0 = impassable
   cost(cls, n, o = {}) {
     const fl = this.fl[n];
-    if (fl & (F.WRECK | F.WATER)) return 0;
+    if (fl & (F.WRECK | F.WATER | F.ROCK)) return 0;
     if (cls === MC.INF) {
       let c = 1 + this.veg[n] * 0.7 + this.slope[n] * 1.5 + (o.coverW || 0) * (1 - this.veg[n]);
       if (fl & F.BUILDING) c += 2;              // through a door and across the rooms
@@ -66,7 +66,7 @@ export class Nav {
   }
   passable(cls, x, y, o = {}) { return this.cost(cls, this.idx(x, y), o) > 0; }
 
-  nearestPassable(cls, x, y, o = {}, maxR = 30) {
+  nearestPassable(cls, x, y, o = {}, maxR = 30, reachable = null) {
     const cx = clamp((x / this.cell) | 0, 0, this.nx - 1), cy = clamp((y / this.cell) | 0, 0, this.ny - 1);
     if (this.cost(cls, cy * this.nx + cx, o) > 0) return [x, y];
     for (let r = 1; r <= maxR; r++) {
@@ -77,7 +77,8 @@ export class Nav {
         if (X < 0 || Y < 0 || X >= this.nx || Y >= this.ny) continue;
         if (this.cost(cls, Y * this.nx + X, o) > 0) {
           const d = i * i + j * j;
-          if (d < bd) { bd = d; best = [(X + 0.5) * this.cell, (Y + 0.5) * this.cell]; }
+          const px = (X + 0.5) * this.cell, py = (Y + 0.5) * this.cell;
+          if (d < bd && (!reachable || reachable(px, py))) { bd = d; best = [px, py]; }
         }
       }
       if (best) return best;
@@ -128,11 +129,14 @@ export class Nav {
     }
     const costs = profile.values;
     let s = this.idx(sx, sy);
+    const rockMargin = this.fl[s] & F.ROCK;
     const goalP = this.nearestPassable(cls, tx, ty, o, 12);
     if (!goalP) return null;
     const t = this.idx(goalP[0], goalP[1]);
     if (this.cost(cls, s, o) === 0) {
-      const p = this.nearestPassable(cls, sx, sy, o, 6);
+      const clear = rockMargin ? (x, y) => !this.T.segmentHasFlag(sx, sy, x, y, F.ROCK) : null;
+      const p = this.nearestPassable(cls, sx, sy, o, 6, clear);
+      if (!p && rockMargin) return null;
       if (p) s = this.idx(p[0], p[1]);
     }
     const gen = ++this.gen;
@@ -184,6 +188,7 @@ export class Nav {
     if (cells.length === 0) return null;
     const pts = this.smooth(cls, cells, o);
     if (found) pts[pts.length - 1] = [goalP[0], goalP[1]];
+    if (rockMargin) pts.unshift([sx, sy]);
     pts.partial = !found;
     return pts;
   }
