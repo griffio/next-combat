@@ -120,6 +120,10 @@ export class Game {
 
   spawn(side, id, kind, x, y, facing) {
     const spec = UNITS[kind], foot = (k) => k === 'rifle' || k === 'commando';
+    const reinforcement = !!spec.scenario;
+    if (reinforcement && (spec.scenario !== this.scenario || spec.role !== this.sides[side]?.role)) {
+      throw new Error(`${kind} is reserved for the ${spec.scenario} ${spec.role} side`);
+    }
     const first = foot(kind) && !this.units.some(o => o.side === side && foot(o.kind));      // the side's first squad: its leader is the captain
     // label: what messages call the unit (Rifle Sq 1); cmdr: a tank's commander
     const u = {
@@ -135,7 +139,7 @@ export class Game {
     };
     if (this.illumination && side === this.defender && kind === 'rifle') u.flares = this.lighting.flares.flare.stock;
     if (isVehicle(kind)) {
-      u.cmdr = `${spec.ranks[0]} ${this.roster[this.rosterI++].last}`;
+      u.cmdr = reinforcement ? u.label : `${spec.ranks[0]} ${this.roster[this.rosterI++].last}`;
       Object.assign(u, { dir: facing, pdir: facing, tdir: facing, ptdir: facing, speed: 0, hp: VEHICLES[kind].hp, immob: false, cdMain: kind === 'tank' ? 2 : 0, cdCoax: 1,
         target: null, aimT: 0, shockT: -99, duelT: -99, firedT: -99, wreck: false, recoil: 0 });
       this.vehicles.push(u);
@@ -147,8 +151,9 @@ export class Game {
         stance: CROUCH, supp: 0, state: OK, cd: this.rng.range(0.5, 2.5), aimT: 0, pickT: this.rng() * 0.6, target: null, tFrac: 0, tConceal: 0,
         visT: -1, firedT: -99, upT: -99, moving: false, inB: false, anim: this.rng() * 6, bodySeen: false, si: i, w0: w };      // si: his place in the formation; w0: the weapon he came with (w changes hands when its man falls)
       m.px = m.sx = m.x; m.py = m.sy = m.y;
-      const nm = this.roster[this.rosterI++];
-      m.rank = i === 0 && first ? 'Capt' : spec.ranks[i] || 'Pvt'; m.first = nm.first; m.last = nm.last; m.name = `${m.rank} ${m.last}`;      // name: as messages give it
+      const nm = reinforcement ? { first: '', last: `${id}-${i + 1}` } : this.roster[this.rosterI++];
+      m.rank = i === 0 && first ? 'Capt' : spec.ranks[i] || (reinforcement ? spec.ranks[0] : 'Pvt');
+      m.first = nm.first; m.last = nm.last; m.name = `${m.rank} ${m.last}`;
       u.men.push(m); this.men.push(m);
     });
     return u;

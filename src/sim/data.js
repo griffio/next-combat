@@ -13,12 +13,14 @@ export const OK = 0, DOWN = 1, DEAD = 2;          // a man's state: fit, down (o
 // the man down); aim: seconds to lay on a new target; proj: shell speed (m/s) for weapons whose round is seen in
 // flight; he: blast power and radius; pen: armour (mm) it defeats; vsVeh: damage to a vehicle it penetrates;
 // vsStruct: building hit points per hit.
+const ROCKET = { name: 'rocket launcher', eff: 120, range: 220, min: 12, rate: 8, burst: 1, acc: 0.75, sup: 0, aim: 1.5, proj: 95, he: { power: 1.6, r: 5 }, pen: 120, vsVeh: 130, vsStruct: 1 };
 export const W = {
   rifle:  { name: 'assault rifle', eff: 200, range: 400, rate: 2.4, burst: 3, acc: 0.42, sup: 6, lethal: 0.5, aim: 0.6 },
   lmg:    { name: 'machine gun', eff: 220, range: 450, rate: 2.0, burst: 6, acc: 0.34, sup: 9, lethal: 0.5, aim: 0.5 },      // the commandos' weapon: long bursts that keep heads down
   hmg:    { name: 'heavy machine gun', eff: 340, range: 620, rate: 1.8, burst: 11, acc: 0.25, sup: 11, lethal: 0.5, aim: 0.7 },
   sniper: { name: 'sniper rifle', eff: 500, range: 800, rate: 5, burst: 1, acc: 0.9, sup: 14, lethal: 0.75, aim: 2.2, fear: 5 },
-  rocket: { name: 'rocket launcher', eff: 120, range: 220, min: 12, rate: 8, burst: 1, acc: 0.75, sup: 0, aim: 1.5, proj: 95, he: { power: 1.6, r: 5 }, pen: 120, vsVeh: 130, vsStruct: 1 },
+  rocket: ROCKET,
+  rpg:    { ...ROCKET, pen: 0, vsVeh: 0 },
   cannon: { name: 'tank gun', eff: 600, range: 1000, min: 20, rate: 6, burst: 1, acc: 0.85, sup: 0, aim: 1.2, proj: 420, he: { power: 2.4, r: 8 }, pen: 110, vsVeh: 120, vsStruct: 1.5 },
   coax:   { name: 'coaxial MG', eff: 400, range: 700, rate: 1.7, burst: 8, acc: 0.3, sup: 11, lethal: 0.5, aim: 0.4 },
   shell:  { name: 'artillery', he: { power: 2.4, r: 14 }, pen: 40, vsVeh: 90, vsStruct: 2 },
@@ -38,7 +40,7 @@ export const W = {
 // The rest are what sets a kind apart: frags / smokes: grenades the team carries; rockets; he / smk: mortar rounds;
 // speed: how much faster than the others it moves; suppTaken: the share of suppression it takes (and it sheds it
 // faster by the same token); moraleLoss: the share of every morale loss it takes.
-export const UNITS = {
+const FORCE_UNITS = {
   rifle:    { name: 'Rifle squad', short: 'Rifle', letter: 'R', label: 'Rifle Sq', ranks: ['Sgt', 'Cpl', 'Pvt', 'Pvt', 'Pvt', 'Pvt', 'Pvt'], men: ['rifle', 'rifle', 'rifle', 'rifle', 'rifle', 'rifle', 'rifle'], eyeQ: 1, frags: 8, smokes: 3, cost: 100, max: 8,
     desc: 'Seven men with assault rifles, frag and smoke grenades. Holds buildings, takes flags.' },
   commando: { name: 'Commandos', short: 'Commando', letter: 'C', label: 'Commando', ranks: ['Lt', 'Sgt', 'Cpl', 'Cpl'], men: ['lmg', 'lmg', 'lmg', 'lmg'], eyeQ: 1.2, frags: 8, smokes: 2, cost: 150, max: 4, speed: 1.3, suppTaken: 0.6, moraleLoss: 0.6,
@@ -62,7 +64,17 @@ export const UNITS = {
   humvee: { name: 'MK19 Humvee', short: 'Humvee', letter: 'H', label: 'Humvee', ranks: ['Cpl'], men: [], eyeQ: 0.6, he: 18, smk: 4, cost: 135, max: 2,
     desc: 'Fast, lightly armoured fire support with 18 HE and 4 smoke rounds. HE fires in short bursts on command.' },
 };
-export const KINDS = Object.keys(UNITS);
+export const KINDS = Object.keys(FORCE_UNITS);
+
+const WADI_ATTACKER = { scenario: 'fob-wadi', role: 'attack' };
+export const UNITS = {
+  ...FORCE_UNITS,
+  fighter: { ...WADI_ATTACKER, name: 'Fighter group', short: 'Fighters', letter: 'I', label: 'Fighters', ranks: ['Fighter'],
+    men: ['rifle', 'rifle', 'rifle', 'rifle', 'rifle'], eyeQ: 1, accuracy: 0.85, frags: 2 },
+  rpg: { ...WADI_ATTACKER, name: 'RPG team', short: 'RPG team', letter: 'K', label: 'RPG team', ranks: ['Gunner', 'Assistant'],
+    men: ['rocket', 'rifle'], eyeQ: FORCE_UNITS.rocket.eyeQ, launcher: 'rpg', rockets: 3 },
+  technical: { ...WADI_ATTACKER, name: 'Technical', short: 'Technical', letter: 'V', label: 'Technical', men: [], eyeQ: FORCE_UNITS.humvee.eyeQ },
+};
 // What each side has to spend, by role, and the most units a force may have. The defender has the buildings and the
 // first shot; the attacker has more points and more artillery (RULES.arty).
 export const BUDGET = { attack: 1500, defend: 1050 }, MAX_UNITS = { attack: 14, defend: 12 };
@@ -86,6 +98,7 @@ export const forceCost = (f) => KINDS.reduce((s, k) => s + (f[k] || 0) * UNITS[k
 export const forceSize = (f) => KINDS.reduce((s, k) => s + (f[k] || 0), 0);
 // null if the force may take the field in that role, else why not
 export function checkForce(f, role) {
+  for (const k of Object.keys(f)) if (f[k] && UNITS[k]?.scenario) return `${UNITS[k].name} is available to scripted reinforcements only`;
   for (const k of KINDS) {
     const n = f[k] || 0, spec = UNITS[k];
     if (!Number.isInteger(n) || n < 0) return 'a count must be a whole number';
@@ -124,10 +137,12 @@ export function formSlots(form, n) {
 // front about seven times in ten and the side and rear always; the tank gun (88 to 132) beats the front half the time.
 // len/wid are the ground footprint for mines and wrecks. The live silhouette also defines the screen it casts.
 export const TANK = { len: 7, wid: 3.4, height: 2.5, hullLength: 9.1, hullWidth: 4.42, coverHeight: 1.9, road: 7, cross: 4.5, accel: 1.4, turn: 0.6, turret: 0.8, hp: 300, armor: [110, 45, 25], sight: 600 };
+const HUMVEE = { len: 4.9, wid: 2.38, hullLength: 4.9, hullWidth: 2.38, height: 2.2, coverHeight: 1.65, road: 14, cross: 7.5, accel: 3.5, turn: 1.4, turret: 2.2, hp: 75, armor: [13, 9, 6], sight: 500 };
 export const VEHICLES = {
   tank: TANK,
   apc: { len: 6.8, wid: 3, hullLength: 6.8, hullWidth: 3, height: 2.2, coverHeight: 1.9, road: 11, cross: 6, accel: 2.6, turn: 1.0, hp: 165, armor: [35, 25, 17], sight: 470, seats: 7 },
-  humvee: { len: 4.9, wid: 2.38, hullLength: 4.9, hullWidth: 2.38, height: 2.2, coverHeight: 1.65, road: 14, cross: 7.5, accel: 3.5, turn: 1.4, turret: 2.2, hp: 75, armor: [13, 9, 6], sight: 500 },
+  humvee: HUMVEE,
+  technical: { ...HUMVEE, hp: 45, armor: [0, 0, 0], crew: ['driver', 'gunner'], weapon: 'hmg' },
 };
 export const isVehicle = kind => Object.hasOwn(VEHICLES, kind);
 export const contactLabel = kind => !isVehicle(kind) ? 'infantry' : kind === 'tank' ? 'tank' : UNITS[kind].short;

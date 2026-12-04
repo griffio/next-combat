@@ -275,6 +275,7 @@ export class Scene {
     let xr1 = A.n;
     for (const u of g.vehicles) {
       const spec = VEHICLES[u.kind];
+      const model = u.kind === 'technical' ? 'humvee' : u.kind;
       const wreck = !!u.wreck;
       if (!wreck && !(u.side === side || reveal || u.visT > t)) {
         const old = this.em.get(u); if (old) old.x = null;
@@ -283,13 +284,13 @@ export class Scene {
       const st = this.st(u);
       if (!wreck && dt > 0) stampVehicleTracks(this.r, map, u, st);
       const x = lerp(u.px, u.x), y = lerp(u.py, u.y);
-      const dir = u.pdir + normAngle(u.dir - u.pdir) * ik, vs = Math.min(2.2, Math.max(1, 2.3 * pxm)) * VEHICLE_RENDER_SCALE[u.kind];
+      const dir = u.pdir + normAngle(u.dir - u.pdir) * ik, vs = Math.min(2.2, Math.max(1, 2.3 * pxm)) * VEHICLE_RENDER_SCALE[model];
       const hw = spec.hullLength / 2 * vs, hh = spec.hullWidth / 2 * vs, height = (wreck ? spec.coverHeight - 0.1 : spec.height) * vs;
       const penumbra = 0.3;
       if (shadowInView(x, y, hw, hh, height, penumbra)) SW.push(x, y, hw, hh, dir, 1, height, 0.72, 0, 0, 0, penumbra);
       if (!inView(x, y, 14)) continue;
       const tdir = u.ptdir + normAngle(u.tdir - u.ptdir) * ik, ca = Math.cos(dir), sa = Math.sin(dir);
-      const [hull, tur] = sp.vehicles[u.kind][u.side];
+      const [hull, tur] = sp.vehicles[model][u.side];
       const damage = vehicleDamage(u), finish = wreck ? 1 : -damage.wear;
       if (hull) {
         const k = spec.hullLength / hull.len * vs, ox = -hull.shift * k;
@@ -405,7 +406,7 @@ export class Scene {
       if (s.lob) continue;      // a thrown grenade is drawn by the effects (fx.js, 'throw')
       const gone = Math.hypot(s.x - s.sx, s.y - s.sy), back = Math.min(gone, (s.speed || W[s.w].proj) * 0.05 * (1 - ik));
       const ca = Math.cos(s.dir), sa = Math.sin(s.dir), x = s.x - ca * back, y = s.y - sa * back;
-      if (s.w === 'rocket') {
+      if (s.w === 'rocket' || s.w === 'rpg') {
         const st = this.st(s);
         if (st.x === null) { st.x = s.sx; st.y = s.sy; }
         if (dt > 0) {

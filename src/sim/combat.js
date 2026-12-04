@@ -95,7 +95,7 @@ function shoot(g, m, tg, d) {
   else for (st = m.moving ? STAND : PRONE; st >= topStance(m); st--) { L = losMan(g, m, tg, st); if (L.frac > 0.15) break; }   // as low as still gives a line
   if (!L || L.frac <= 0.15) { m.cd = 0.5; m.pickT = 0; m.target = null; return; }
   if (!m.moving) { m.stance = Math.max(st, 0); m.upT = g.t; m.dir = Math.atan2(tg.y - m.y, tg.x - m.x); }
-  const mod = STANCE_AIM[st] * (1 - m.supp / 130) * (m.moving ? 0.35 : 1) * (u.state === 'shaken' ? 0.85 : u.state === 'pinned' ? 0.7 : 1);
+  const mod = STANCE_AIM[st] * (1 - m.supp / 130) * (m.moving ? 0.35 : 1) * (u.state === 'shaken' ? 0.85 : u.state === 'pinned' ? 0.7 : 1) * (UNITS[u.kind].accuracy ?? 1);
   burst(g, w, m.side, u, m.x, m.y, tg, d, mod, L.frac, L.conceal);
   m.firedT = g.t; u.firedAt = g.t; springAmbush(g, u, d <= RULES.ambushClose ? 'close' : 'target');
   m.cd = w.rate * (0.6 + 0.9 * d / w.range) * g.rng.range(0.8, 1.2) * (m.supp >= S.pinned ? 2.2 : 1);
@@ -115,6 +115,7 @@ function areaFire(g, m) {
   if (L.frac <= 0 && (L.blockD < 0 || L.blockD < d - 14)) { m.cd = 1.5; return; }    // no line to the place or to the wall in front of it
   m.stance = st; m.upT = g.t; m.dir = Math.atan2(o.fy - m.y, o.fx - m.x);
   const s = 3 + d * 0.02;
+  const accuracy = UNITS[u.kind].accuracy ?? 1;
   for (let r = 0; r < w.burst; r++) {
     const px = o.fx + g.rng.gauss() * s, py = o.fy + g.rng.gauss() * s;
     for (const e of g.men) {
@@ -127,7 +128,7 @@ function areaFire(g, m) {
       }
       if (exposed <= 0) continue;
       if (falloff > 0) suppress(g, e, w.sup * (1 - dd / S.near) * 0.8 * exposed * falloff, m.x, m.y);
-      if (dd < 1.2 && g.rng() < 0.06 * exposed * falloff * (e.inB ? B.cover[0] : STANCE_EXPOSE[e.stance])) casualty(g, e, w.lethal, u);
+      if (dd < 1.2 && g.rng() < 0.06 * exposed * falloff * (e.inB ? B.cover[0] : STANCE_EXPOSE[e.stance]) * accuracy) casualty(g, e, w.lethal, u);
     }
   }
   g.ev({ type: 'shot', w: w.name, side: m.side, x: m.x, y: m.y, tx: o.fx, ty: o.fy, n: w.burst, hit: false });
@@ -138,13 +139,13 @@ function areaFire(g, m) {
 
 // the man with the launcher: the enemy tank first, then a place he was ordered to hit, then a garrison in sight
 function stepRocket(g, m, dt) {
-  const u = m.unit, w = W.rocket, T = g.T;
+  const u = m.unit, launcher = UNITS[u.kind].launcher ?? 'rocket', w = W[launcher], T = g.T;
   if (u.rockets <= 0) { m.w = 'rifle'; m.target = null; return; }
   if ((m.pickT -= dt) <= 0) {
     m.pickT = 0.8;
     const hold = ambushWaiting(u);
     let tg = null;
-    for (const tk of g.vehicles) {
+    if (w.vsVeh) for (const tk of g.vehicles) {
       if (tk.side === m.side || !tk.alive || tk.visT <= g.t) continue;
       const d = dist(m.x, m.y, tk.x, tk.y), b = T.groundAt(tk.x, tk.y);
       if (d >= w.min && d <= w.range && mayEngage(u, tk.x, tk.y, m.x, m.y) && T.los(m.x, m.y, T.groundAt(m.x, m.y) + 1.5, tk.x, tk.y, b, b + VEHICLES[tk.kind].height, m.inB ? B.ignore : 1.2, 3).frac > 0.3) { tg = { tank: tk }; break; }
@@ -167,7 +168,7 @@ function stepRocket(g, m, dt) {
   m.stance = CROUCH; m.upT = g.t; m.dir = Math.atan2(ty - m.y, tx - m.x);
   const p = w.acc * rangeFactor(w, d) * (1 - m.supp / 130) * (u.state === 'shaken' ? 0.85 : 1) * (tg.tank && Math.abs(tg.tank.speed) > 1 ? 0.7 : 1);
   const hit = g.rng() < p, sc = hit ? 0 : 2 + d * 0.05;
-  fireShell(g, { w: 'rocket', side: m.side, by: u, x: m.x, y: m.y, tx: tx + g.rng.gauss() * sc, ty: ty + g.rng.gauss() * sc, hitUnit: hit && tg.tank ? tg.tank : null });
+  fireShell(g, { w: launcher, side: m.side, by: u, x: m.x, y: m.y, tx: tx + g.rng.gauss() * sc, ty: ty + g.rng.gauss() * sc, hitUnit: hit && tg.tank ? tg.tank : null });
   springAmbush(g, u, d <= RULES.ambushClose ? 'close' : 'target');
   u.rockets--; m.firedT = g.t; u.firedAt = g.t; u.sprung = true; m.pickT = 0; m.target = null;
   m.cd = w.rate * (u.men.some(o => o !== m && o.state === OK) ? 1 : 2);      // with his mate gone he loads for himself: half the rate

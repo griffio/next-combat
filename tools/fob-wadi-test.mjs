@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict';
 import { explode } from '../src/sim/combat.js';
-import { PRONE, RULES, STANCE_H, W, WADI_WIRE } from '../src/sim/data.js';
+import { checkForce, forceUnits, KINDS, PRONE, RULES, STANCE_H, UNITS, VEHICLES, W, WADI_WIRE } from '../src/sim/data.js';
 import { Game } from '../src/sim/game.js';
 import { MC } from '../src/sim/nav.js';
 import { builtinNames } from '../src/sim/names.js';
@@ -276,4 +276,50 @@ for (let i = 0; i < RULES.spot.interval * 30 / RULES.dt; i++) entries.step();
 assert.deepEqual(entries.contacts(0), [], 'the defender has no confirmed contacts at entry');
 assert.deepEqual(entries.roughContacts(0), [], 'the defender has no rough contacts at entry');
 
-console.log('Hold the Wadi passed: terrain, deployment, entry and gate movement, and opening fog.');
+const reinforcements = new Game({ scenario, seed: setup.seed });
+const otherMap = new Game({ seed: setup.seed });
+const kinds = ['fighter', 'rpg', 'technical'];
+const [fighters, rpg, technical] = kinds.map((kind, i) => {
+  const id = `${UNITS[kind].letter}1`, [x, y] = reinforcements.map.entryLanes[i].spawn;
+  assert.ok(!KINDS.includes(kind), `${kind} is excluded from the force builder`);
+  assert.match(checkForce({ rifle: 1, [kind]: 1 }, 'attack'), /scripted reinforcements only/);
+  assert.deepEqual(forceUnits({ rifle: 1, [kind]: 1 }), [['R1', 'rifle']]);
+  assert.throws(() => otherMap.spawn(otherMap.attacker, id, kind, x, y, 0), /reserved/);
+  assert.throws(() => reinforcements.spawn(reinforcements.defender, id, kind, x, y, 0), /reserved/);
+  return reinforcements.spawn(reinforcements.attacker, id, kind, x, y, -Math.PI / 2);
+});
+assert.equal(reinforcements.rosterI, 0, 'unnamed arrivals do not need or consume roster names');
+assert.deepEqual(fighters.men.map(man => man.w), Array(5).fill('rifle'));
+assert.ok(fighters.men.every(man => !man.first && man.name.startsWith('Fighter I1-')));
+assert.deepEqual([fighters.frags, fighters.smokes], [2, 0]);
+assert.deepEqual(rpg.men.map(man => man.w), ['rocket', 'rifle']);
+assert.equal(rpg.rockets, 3);
+assert.deepEqual(reinforcements.vehicles, [technical]);
+assert.equal(technical.hp, VEHICLES.technical.hp);
+assert.ok(technical.hp < VEHICLES.humvee.hp);
+assert.deepEqual(VEHICLES.technical.crew, ['driver', 'gunner']);
+assert.equal(VEHICLES.technical.weapon, 'hmg');
+assert.equal(technical.cmdr, 'Technical 1');
+
+reinforcements.startBattle();
+const [tx, ty] = reinforcements.map.entryLanes[2].waypoints[0];
+const oldY = technical.y;
+assert.ok(reinforcements.order(technical.side, technical.id, { type: 'move', x: tx, y: ty }).ok);
+assert.ok(reinforcements.order(rpg.side, rpg.id, { type: 'fire', x: rpg.x, y: rpg.y - 40 }).ok);
+let rpgLaunch = false;
+for (let i = 0; i < 6 / RULES.dt; i++) {
+  reinforcements.step();
+  if (reinforcements.shells.some(shell => shell.by === rpg && shell.w === 'rpg')) rpgLaunch = true;
+}
+assert.ok(technical.y < oldY - 5 && technical.alive, 'the technical drives as a wheeled vehicle');
+assert.equal(rpg.rockets, 2, 'the RPG team can fire through the ordinary order and combat paths');
+assert.ok(rpgLaunch);
+const hull = technical.hp;
+explode(reinforcements, technical.x, technical.y, W.rpg, rpg);
+assert.equal(technical.hp, hull, 'the RPG round has no hull damage');
+const bastion = reinforcements.buildings.find(b => b.kind === 'bastion');
+const bastionHP = bastion.hp;
+explode(reinforcements, bastion.x, bastion.y, W.rpg, rpg);
+assert.ok(bastion.hp < bastionHP, 'the RPG round damages fortifications');
+
+console.log('Hold the Wadi passed: terrain, deployment, entry and gate movement, opening fog, and scripted unit spawns.');

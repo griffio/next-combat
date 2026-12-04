@@ -334,4 +334,12 @@ assert.equal(perf.report.meta.ambient_light, 0.04);
 assert.deepEqual(perf.report.meta.sources, { flares: 1, flashes: 1, fires: 1 });
 assert.deepEqual(perf.report.results.map(row => row.local_lighting), [false, true, false, true, false, true]);
 
+const technical = night.spawn(night.attacker, 'V1', 'technical', 500, 415, -Math.PI / 2);
+nightGfx.scene.build(night, { cam: { x: technical.x, y: technical.y, zoom: 5 }, reveal: true }, [475, 390, 525, 440]);
+const placeholder = nightGfx.scene.sp.vehicles.humvee[technical.side][0];
+const { n, data } = nightGfx.scene.alpha;
+const sprites = Array.from({ length: n }, (_, i) => data.subarray(i * IFLOATS, (i + 1) * IFLOATS));
+assert.ok(sprites.some(sprite => sprite[5] === K.ATLAS && placeholder.uv.every((value, i) => Math.fround(value) === sprite[12 + i])),
+  'the technical uses an existing vehicle sprite until its art is added');
+
 console.log('Battlefield graphics: scenery, terrain damage, flame rendering, Wadi light map, per-pass GPU timing and terrain comparison passed.');
