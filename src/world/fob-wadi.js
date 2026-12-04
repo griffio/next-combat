@@ -1,4 +1,4 @@
-import { WADI_TERRAIN as W } from '../sim/data.js';
+import { WADI_CANE, WADI_TERRAIN as W } from '../sim/data.js';
 import { clamp, distToSeg, fbm, lerp, smoothstep } from '../util.js';
 import { copyBattlefield, stampBuildings } from './battlefield.js';
 import { F, Terrain } from './terrain.js';
@@ -55,6 +55,10 @@ function irrigate(T, k, x, y, height) {
     height = lerp(bed, height, smoothstep(0, canal.bank, edge));
     if (height < canal.surface) T.flags[k] |= F.WATER;
   }
+  if (margin >= 0 && crossCut < 0.3 && furrow < 0.75 && edge >= canal.bank && !(T.flags[k] & F.ROCK)) {
+    T.flags[k] |= F.CANE;
+    T.veg[k] = WADI_CANE.density;
+  }
   return height;
 }
 
@@ -110,7 +114,10 @@ function buildWadi(seed) {
       const d = distToSeg(x, y, ...a, ...b);
       const wear = smoothstep(TRACK.w / 2 + 2, TRACK.w / 2 - 1, d);
       T.splat[k * 4 + 2] = Math.max(T.splat[k * 4 + 2], Math.round(wear * 255));
-      if (d < TRACK.w / 2) T.flags[k] |= F.ROAD;
+      if (d < TRACK.w / 2) {
+        T.flags[k] = (T.flags[k] & ~F.CANE) | F.ROAD;
+        T.veg[k] = 0;
+      }
     });
   }
 

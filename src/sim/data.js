@@ -224,3 +224,7 @@ export const WADI_TERRAIN = {
   plots: { inner: 14, outer: 95, start: 330, end: 450, ditchPitch: 16, ditchDepth: 0.44 },
   crossDitch: { y: 380, halfWidth: 3.5, depth: 0.85 },
 };
+
+export const WADI_CANE = {
+  density: 0.96, walkSpeed: 0.8, wheelSpeed: 0.8, crushRadius: 1.7, blastShare: 0.45,
+};

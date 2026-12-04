@@ -692,9 +692,12 @@ fn wadiGround(p: vec2f, h: f32, slope: f32, heightPerPixel: f32, weights: vec4f,
   let field = smoothstep(0.26, 0.70, weights.g + (grain - 0.5) * 0.11);
   if (field > 0.004) {
     let tilled = surfaceMaterial(p, MPX, 2, vec3f(0.40, 0.31, 0.24), sun);
-    let growth = smoothstep(0.08, 0.46, veg + (grain - 0.5) * 0.25);
-    let earth = tilled * mix(vec3f(1.22, 1.18, 1.05), vec3f(0.89, 1.27, 0.77), growth);
-    surface = mix(surface, earth * (0.89 + 0.24 * grain), field);
+    let growth = smoothstep(0.10, 0.70, veg);
+    let earth = tilled * vec3f(1.22, 1.18, 1.05) * (0.89 + 0.24 * grain);
+    let leaf = vnoiseR(p * vec2f(0.95, 0.27));
+    let blades = surfaceMaterial(p * 1.6, MPX * 1.6, 5, vec3f(0.31, 0.38, 0.19), sun);
+    let canopy = mix(vec3f(0.22, 0.27, 0.12), vec3f(0.40, 0.48, 0.23), smoothstep(0.22, 0.79, leaf));
+    surface = mix(surface, mix(earth, mix(canopy, blades, 0.28), growth), field);
   }
 
   let track = smoothstep(0.15, 0.78, weights.b + (grain - 0.5) * 0.14);

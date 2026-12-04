@@ -1,6 +1,7 @@
 // Navigation grid (4 m cells) and A* pathfinding for infantry and vehicles.
 import { F } from '../world/terrain.js';
 import { clamp } from '../util.js';
+import { WADI_CANE } from './data.js';
 
 export const MC = { INF: 0, TRACK: 1, WHEEL: 2 };
 export const vehicleNavClass = kind => kind === 'tank' ? MC.TRACK : MC.WHEEL;
@@ -46,8 +47,11 @@ export class Nav {
   cost(cls, n, o = {}) {
     const fl = this.fl[n];
     if (fl & (F.WRECK | F.WATER | F.ROCK)) return 0;
+    const cane = fl & F.CANE;
+    const vegetation = this.veg[n];
     if (cls === MC.INF) {
-      let c = 1 + this.veg[n] * 0.7 + this.slope[n] * 1.5 + (o.coverW || 0) * (1 - this.veg[n]);
+      const growth = cane ? vegetation * (1 / WADI_CANE.walkSpeed - 1) / WADI_CANE.density : vegetation * 0.7;
+      let c = 1 + growth + this.slope[n] * 1.5 + (o.coverW || 0) * (1 - vegetation);
       if (fl & F.BUILDING) c += 2;              // through a door and across the rooms
       if (fl & (F.HEDGE | F.WALL)) c += 3;      // climbed
       if (fl & F.RUBBLE) c += 1.5;
@@ -57,8 +61,9 @@ export class Nav {
     }
     if (fl & (F.BUILDING | F.PREPARED | F.FOOT_ONLY)) return 0;
     if (cls === MC.WHEEL && ((fl & (F.HEDGE | F.WALL)) || this.slope[n] > 0.32)) return 0;
-    if (this.veg[n] > 0.55) return 0;           // woods stop a tank
-    let c = 1 + this.veg[n] * 1.5 + this.slope[n] * 3;
+    if (!cane && vegetation > 0.55) return 0;  // woods stop a tank
+    const growth = cane ? vegetation * (1 / WADI_CANE.wheelSpeed - 1) / WADI_CANE.density : vegetation * 1.5;
+    let c = 1 + growth + this.slope[n] * 3;
     if (fl & (F.HEDGE | F.WALL)) c += 4;        // flattened on the way through
     if (fl & F.RUBBLE) c += 3;
     if (fl & F.ROAD) c -= 0.45;

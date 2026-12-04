@@ -14,6 +14,7 @@ export const F = {
   FOOT_ONLY: 256, // ford or footbridge
   BRIDGE: 512,   // a raised crossing deck
   ROCK: 1024,    // solid rock: impassable
+  CANE: 2048,    // crushable vegetation in irrigated plots
 };
 const CHANGE_HISTORY = 32;
 
@@ -56,6 +57,21 @@ export class Terrain {
   flagsAt(x, y) { return this.flags[this.idx(x, y)]; }
   bldAt(x, y) { return this.bld[this.idx(x, y)]; }
   topAt(x, y) { const i = this.idx(x, y); return this.ground[i] + this.obj[i]; }
+
+  flattenCane(x, y, radius) {
+    const c = this.cell, r2 = radius * radius;
+    const x0 = Math.max(0, Math.floor((x - radius) / c)), x1 = Math.min(this.nx - 1, Math.floor((x + radius) / c));
+    const y0 = Math.max(0, Math.floor((y - radius) / c)), y1 = Math.min(this.ny - 1, Math.floor((y + radius) / c));
+    let changed = false;
+    for (let cy = y0; cy <= y1; cy++) for (let cx = x0; cx <= x1; cx++) {
+      const k = cy * this.nx + cx;
+      if (!(this.flags[k] & F.CANE) || ((cx + 0.5) * c - x) ** 2 + ((cy + 0.5) * c - y) ** 2 > r2) continue;
+      this.flags[k] &= ~F.CANE;
+      this.veg[k] = 0;
+      changed = true;
+    }
+    if (changed) this.markDirty(x0, y0, x1, y1);
+  }
 
   // Walk the cells crossed by a segment between points inside the terrain.
   segmentHasFlag(ax, ay, bx, by, flag) {

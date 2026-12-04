@@ -8,7 +8,7 @@ import { clamp, dist, normAngle } from '../util.js';
 import { battleLOS, hullOcclusion } from './vehicle-cover.js';
 import { F } from '../world/terrain.js';
 import { mortarMission, watch, PLUME } from './mortar.js';
-import { W, RULES, UNITS, VEHICLES, isVehicle, contactLabel, STANCE_H, STANCE_EYE, STANCE_EXPOSE, STANCE_AIM, STAND, CROUCH, PRONE, OK, DOWN, DEAD } from './data.js';
+import { W, RULES, UNITS, VEHICLES, isVehicle, contactLabel, STANCE_H, STANCE_EYE, STANCE_EXPOSE, STANCE_AIM, STAND, CROUCH, PRONE, OK, DOWN, DEAD, WADI_CANE } from './data.js';
 import { dismountPlaces, releaseRifle } from './transport.js';
 
 const S = RULES.supp, B = RULES.building, G = RULES.grenade;
@@ -330,6 +330,7 @@ export function explode(g, x, y, w, by, struck = null, { excludeSide, cause = 'b
   const b = bid >= 0 ? g.buildings[bid] : g.buildingNear(x, y, 3);
   if (b && w.vsStruct) damageBuilding(g, b, w.vsStruct * (bid >= 0 ? 1 : 0.5), by);
   if (he.power >= 1.3 && bid < 0) T.addCrater(x, y, he.r * 0.3, he.power * 0.3);
+  if (g.map.scenery?.wadi) T.flattenCane(x, y, he.r * WADI_CANE.blastShare);
   let torn = false;
   if (he.power >= 1.3) for (const tr of g.map.trees) {      // shells tear trees down; a grenade does not
     if (tr.state === 2) continue;

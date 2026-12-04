@@ -2,7 +2,7 @@
 import { clamp, dist, normAngle, turnToward } from '../util.js';
 import { F } from '../world/terrain.js';
 import { MC, vehicleNavClass } from './nav.js';
-import { W, TANK, VEHICLES, UNITS, RULES, OK, STANCE_H } from './data.js';
+import { W, TANK, VEHICLES, UNITS, RULES, OK, STANCE_H, WADI_CANE } from './data.js';
 import { rangeFactor, tankCoax, tankCannon, fireShell } from './combat.js';
 import { battleLOS } from './vehicle-cover.js';
 
@@ -72,7 +72,9 @@ function drive(g, u, spec, dt, duel = false) {
     } else {
       const a = Math.atan2(p[1] - u.y, p[0] - u.x), err = Math.abs(normAngle(a - u.dir));
       u.dir = turnToward(u.dir, a, spec.turn * dt);
-      const vmax = ((T.flagsAt(u.x, u.y) & F.ROAD) ? spec.road : spec.cross) * (1 - T.vegAt(u.x, u.y) * 0.5) * (o.type === 'rush' ? 1 : o.type === 'sneak' ? 0.4 : 0.75);
+      const flags = T.flagsAt(u.x, u.y);
+      const growth = flags & F.CANE ? WADI_CANE.wheelSpeed : 1 - T.vegAt(u.x, u.y) * 0.5;
+      const vmax = (flags & F.ROAD ? spec.road : spec.cross) * growth * (o.type === 'rush' ? 1 : o.type === 'sneak' ? 0.4 : 0.75);
       want = vmax * clamp(1 - err / 0.9, 0, 1);
       if (last) want = Math.min(want, 0.8 + d * 0.5);
       else if (u.kind !== 'tank') want = Math.min(want, 1.4 + d * 0.95);
@@ -80,6 +82,7 @@ function drive(g, u, spec, dt, duel = false) {
   } else if (u.immob) u.path = null;
   u.speed += clamp(want - u.speed, -spec.accel * 2.5 * dt, spec.accel * dt);
   if (u.speed > 0.02) {
+    const oldX = u.x, oldY = u.y;
     const x = u.x + Math.cos(u.dir) * u.speed * dt, y = u.y + Math.sin(u.dir) * u.speed * dt;
     const flags = T.flagsAt(x, y);
     if (u.kind === 'tank' && !(flags & (F.WATER | F.FOOT_ONLY | F.ROCK))) { u.x = x; u.y = y; crush(g, u); }
@@ -95,6 +98,7 @@ function drive(g, u, spec, dt, duel = false) {
         }
       }
     }
+    if (g.map.scenery?.wadi && (u.x !== oldX || u.y !== oldY)) T.flattenCane(u.x, u.y, WADI_CANE.crushRadius);
   }
   u.moving = u.speed > 0.3;
 }

@@ -42,6 +42,7 @@ export function bakeMapTerrain(T, canvas, change = null, urban = false, wadi = f
     if (wadi) {
       mix(WADI.scree, T.splat[s] / 255); mix(WADI.gravel, T.splat[s + 3] / 255);
       mix(WADI.field, T.splat[s + 1] / 255); mix(WADI.track, T.splat[s + 2] / 255);
+      if (fl & F.CANE) mix(C.wood, T.veg[k]);
     } else {
       mix(C.stubble, T.splat[s] / 255); mix(court, T.splat[s + 1] / 255);
       mix(C.dirt, T.splat[s + 2] / 255); mix(paving, T.splat[s + 3] / 255);

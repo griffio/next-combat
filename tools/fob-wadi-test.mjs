@@ -1,10 +1,11 @@
 import assert from 'node:assert/strict';
-import { RULES } from '../src/sim/data.js';
+import { explode } from '../src/sim/combat.js';
+import { PRONE, RULES, STANCE_H, W } from '../src/sim/data.js';
 import { Game } from '../src/sim/game.js';
 import { MC } from '../src/sim/nav.js';
 import { SCENARIOS } from '../src/sim/scenarios.js';
 import { ScriptedCommander } from '../src/sim/scripted.js';
-import { sightLine } from '../src/ui/viewshed.js';
+import { sightLine, viewshedTerrainUpdate } from '../src/ui/viewshed.js';
 import { F } from '../src/world/terrain.js';
 
 const scenario = 'fob-wadi';
@@ -25,7 +26,7 @@ assert.equal(toc.name, 'The TOC');
 assert.ok(game.T.inBounds(toc.x, toc.y));
 assert.equal(toc.owner, 0);
 
-const terrainLayers = ['ground', 'splat', 'flags'];
+const terrainLayers = ['ground', 'splat', 'flags', 'veg'];
 const terrainSamples = terrainLayers.map(layer => game.T[layer][0]);
 for (const layer of terrainLayers) game.T[layer][0] += 1;
 const replay = new Game({ scenario, seed: setup.seed });
@@ -111,4 +112,30 @@ for (let i = 0; i < ticks; i++) {
 assert.ok(game.t > 5);
 assert.equal(toc.owner, 0);
 assert.deepEqual([game.units, game.men, game.vehicles], [[], [], []]);
-console.log('Hold the Wadi passed: empty defender opening, Blue-held TOC, valley terrain, isolated maps, and scripted ticks.');
+
+const crop = [464, 414];
+assert.ok(T.flagsAt(...crop) & F.CANE);
+assert.equal(T.flagsAt(503, 414) & F.CANE, 0, 'cane leaves the irrigation track clear');
+assert.equal(T.flagsAt(...ditch) & F.CANE, 0, 'cross ditch stays clear');
+const sight = sightLine(T, 464, 442, 1.6, 464, 415, 1.2, STANCE_H[PRONE]);
+assert.equal(sight.state, 'concealed', 'the Sight ruler reports cane concealment');
+assert.equal(sight.frac, 1, 'cane adds no solid obstruction');
+const cropCell = nav.idx(...crop), cropCost = nav.cost(MC.INF, cropCell);
+assert.ok(nav.passable(MC.WHEEL, ...crop), 'vehicles can enter cane');
+const revision = T.revision;
+explode(game, ...crop, W.frag, null);
+assert.equal(T.vegAt(...crop), 0, 'a blast flattens nearby cane');
+assert.ok(viewshedTerrainUpdate(T, revision).patches.length, 'flattening invalidates the Sight overlay');
+game.step();
+assert.ok(nav.cost(MC.INF, cropCell) < cropCost, 'flattening removes the movement penalty');
+assert.ok(replay.T.vegAt(...crop) > 0, 'flattening stays in this match');
+
+replay.roster.push({ first: 'Alex', last: 'Hill' });
+const apc = replay.spawn(0, 'A1', 'apc', 464, 394, Math.PI / 2);
+replay.startBattle();
+assert.ok(replay.order(0, apc.id, { type: 'move', x: 464, y: 436 }).ok);
+assert.ok(replay.T.flagsAt(464, 409) & F.CANE);
+for (let i = 0; i < 800 && apc.y < 411; i++) replay.step();
+assert.ok(apc.y >= 411, 'the APC moves through the cane');
+assert.equal(replay.T.flagsAt(464, 409) & F.CANE, 0, 'the vehicle leaves a flattened trail');
+console.log('Hold the Wadi passed: valley terrain, isolated maps, empty opening, and cane concealment, movement and flattening.');

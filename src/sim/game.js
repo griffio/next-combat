@@ -816,6 +816,7 @@ export class Game {
   step(dt = RULES.dt) {
     if (this.over) return;
     this.startBattle();
+    if (this.map.scenery?.wadi && this.T.navRect) this.nav.build(this.T.navRect);
     this.t += dt; this.tickN++;
     for (const m of this.men) { m.px = m.x; m.py = m.y; }
     for (const u of this.units) { u.px = u.x; u.py = u.y; }
