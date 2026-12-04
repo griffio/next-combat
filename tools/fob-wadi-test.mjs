@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict';
 import { explode } from '../src/sim/combat.js';
-import { PRONE, RULES, STANCE_H, W, WADI_WIRE } from '../src/sim/data.js';
+import { CROUCH, DEAD, PRONE, RULES, STANCE_H, W, WADI_WIRE } from '../src/sim/data.js';
 import { Game } from '../src/sim/game.js';
 import { lightAt } from '../src/sim/light.js';
 import { MC } from '../src/sim/nav.js';
@@ -11,7 +11,7 @@ import { sightLine, viewshedTerrainUpdate } from '../src/ui/viewshed.js';
 import { deploymentPreview } from '../src/ui/deployment-preview.js';
 import { fireLanes, fireLaneSources } from '../src/ui/fire-lanes.js';
 import { mapCoordinate, viewSignForRole, worldProjection } from '../src/ui/camera.js';
-import { F } from '../src/world/terrain.js';
+import { F, Terrain } from '../src/world/terrain.js';
 
 const scenario = 'fob-wadi';
 const setup = SCENARIOS.get(scenario);
@@ -319,4 +319,64 @@ for (let i = 0; i < 30; i++) {
 }
 assert.equal(first.fires.length, 0);
 assert.equal(lightAt(500, 500, first.t, first), first.ambientLight);
-console.log('Hold the Wadi passed: terrain, deployment, gate and entry movement, opening fog and deterministic light.');
+
+function spottingFixture(distance, time, scoped = false) {
+  const game = new Game({ scenario, seed: setup.seed });
+  game.T = new Terrain(1000, 200);
+  game.t = time;
+  game.roster.push(...builtinNames(setup.seed, 14));
+  for (const side of [0, 1]) {
+    const x = 100 + side * distance;
+    const unit = game.spawn(side, 'probe', scoped ? 'sniper' : 'rifle', x, 100, 0);
+    unit.fireMode = 'free';
+    for (const m of unit.men) {
+      Object.assign(m, { x, y: 100, stance: CROUCH });
+      if (!m.leader) m.state = DEAD;
+    }
+  }
+  return game;
+}
+function bodyChance(game, observerSide = 0) {
+  const { x, y, stance } = game.units[1 - observerSide].men[0];
+  return game.spotChance(game.eyes(observerSide), x, y, 0, STANCE_H[stance], 1, 1.2, true, null);
+}
+const dusk = spottingFixture(120, 0);
+const midnight = spottingFixture(120, 1140);
+const bright = spottingFixture(120, 0);
+bright.lighting = { ...bright.lighting, ambient: [[0, 1]] };
+assert.ok(bodyChance(bright) > bodyChance(dusk) && bodyChance(dusk) > bodyChance(midnight));
+assert.equal(bodyChance(midnight), 0);
+assert.ok(bodyChance(spottingFixture(30, 1140)) > 0, 'an unscoped observer can still see a nearby silhouette');
+assert.equal(bodyChance(spottingFixture(41, 1140)), 0, 'unlit infantry at the darkest point fade out beyond 40 m');
+assert.ok(bodyChance(spottingFixture(24, 1140)) >= 0.8, 'close-range detection still works at night');
+const scoped = spottingFixture(120, 1140, true), scopedDark = bodyChance(scoped);
+scoped.lighting = bright.lighting;
+assert.ok(Math.abs(scopedDark / bodyChance(scoped) - 0.54) < 1e-8, 'a scope recovers half the lost body-spotting chance');
+
+const lamp = midnight.units[1];
+midnight.lighting = { ...midnight.lighting, wreck: { ...midnight.lighting.wreck, strength: 0.7 } };
+midnight.fires.push({ x: lamp.x, y: lamp.y, start: 1140, until: 1145 });
+assert.equal(bodyChance(midnight), bodyChance(bright), 'a sustained local light of 0.7 restores the full spotting response');
+assert.equal(bodyChance(midnight, 1), 0, 'light at the observer does not light the other side of the field');
+midnight.fires[0].x = midnight.units[0].x;
+assert.equal(bodyChance(midnight, 1), bodyChance(bright), 'the same local light reveals a target on either side');
+
+const flashes = spottingFixture(250, 1140);
+flashes.rng = () => 0.15;
+const shooter = flashes.units[1].men[0];
+for (let i = 0; i < 2; i++) {
+  shooter.firedT = flashes.t;
+  flashes.ev({ type: 'shot', x: shooter.x, y: shooter.y });
+  flashes.stepSpotting();
+  assert.equal(flashes.roughContacts(0).length, 1, 'firing gives an unconfirmed cue at 250 m');
+  assert.equal(flashes.roughContacts(1).length, 0, 'the cue stays private');
+  assert.equal(flashes.contacts(0).length, 0, 'repeated firing cues alone never confirm the shooter');
+  flashes.t += RULES.spot.interval;
+}
+const screenedShot = spottingFixture(250, 1140);
+screenedShot.rng = () => 0;
+screenedShot.T.stampRect(225, 100, 4, 8, 0, k => { screenedShot.T.obj[k] = 5; });
+screenedShot.units[1].men[0].firedT = screenedShot.t;
+screenedShot.stepSpotting();
+assert.deepEqual(screenedShot.roughContacts(0), [], 'solid cover prevents a firing cue');
+console.log('Hold the Wadi passed: terrain and deployment, entry and gate movement, deterministic light and night spotting.');

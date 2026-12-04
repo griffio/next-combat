@@ -18,7 +18,7 @@ function lightFrom(x, y, source, { radius, strength }) {
 }
 
 // Sample the supplied simulation state. Ambient and overlapping sources use their maximum.
-export function lightAt(x, y, time, state) {
+export function lightAt(x, y, time, state, includeFlashes = true) {
   const { lighting } = state;
   if (!lighting) return 1;
   let light = ambientLightAt(time, lighting);
@@ -26,7 +26,7 @@ export function lightAt(x, y, time, state) {
     if (time < fire.start || time >= fire.until) continue;
     light = Math.max(light, lightFrom(x, y, fire, fire.kind === 'flame' ? lighting.flame : lighting.wreck));
   }
-  for (const flash of state.lightFlashes) {
+  if (includeFlashes) for (const flash of state.lightFlashes) {
     if (time < flash.start || time >= flash.until) continue;
     const fade = clamp((flash.until - time) / lighting.flash.duration, 0, 1);
     light = Math.max(light, lightFrom(x, y, flash, lighting.flash) * fade);

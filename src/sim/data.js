@@ -246,4 +246,8 @@ export const WADI_LIGHT = {
   wreck: { radius: 24, strength: 0.64 },
   flame: { radius: 15, strength: 0.52 },
   flash: { radius: 12, strength: 0.72, duration: 0.2 },
+  spotting: {
+    darkest: 0.04, fullLight: 0.70, darkRange: 40, darkChance: 0.08, rangeFade: 0.80,
+    scopeRelief: 0.5, cueChance: 0.78, cueFade: 215, cueRange: 270, cueConceal: 0.8,
+  },
 };

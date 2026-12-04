@@ -1,7 +1,7 @@
 // The simulation. No browser or GPU imports: it runs headless in Node (tools/sim-test.mjs) and in the page alike.
 // One Game is one match, stepped at a fixed 20 Hz from a seeded RNG.
 // Orders come in through order() and callArtillery() from the player, the scripted commander or the LLM commander.
-import { makeRng, clamp, dist } from '../util.js';
+import { makeRng, clamp, dist, lerp, smoothstep } from '../util.js';
 import { TacticalRoutes } from './routing.js';
 import { manObserver } from './sight.js';
 import { FIRE_MODES, supportsFireControl } from './fire-control.js';
@@ -19,7 +19,7 @@ import { stepMines } from './mines.js';
 import { battleLOS } from './vehicle-cover.js';
 import { SPECIAL, specialPlan, orderSpecial, stepSpecial, stepFlameFires, detectMines } from './specialists.js';
 import { makeScenarioMap, SCENARIOS } from './scenarios.js';
-import { ambientLightAt } from './light.js';
+import { ambientLightAt, lightAt } from './light.js';
 
 const GOLD = 2.39996;
 const num = (v) => typeof v === 'number' && Number.isFinite(v);      // null, '' and undefined are not coordinates (+null is 0)
@@ -658,18 +658,30 @@ export class Game {
       const vehicle = VEHICLES[u.kind];
       if (vehicle) out.push({ x: u.x, y: u.y, z: this.T.groundAt(u.x, u.y) + vehicle.height, q: UNITS[u.kind].eyeQ, R: vehicle.sight, ig: 1.2, tank: u });
       else for (const m of u.men) if (m.state === OK && !(u.state === 'broken'))
-        out.push({ x: m.x, y: m.y, z: this.T.groundAt(m.x, m.y) + manObserver(this.T, m).eyeH, q: UNITS[u.kind].eyeQ * (m.supp >= RULES.supp.pinned ? 0.4 : 1), R: RULES.spot.R, ig: m.inB ? RULES.building.ignore : 1.2 });
+        out.push({ x: m.x, y: m.y, z: this.T.groundAt(m.x, m.y) + manObserver(this.T, m).eyeH, q: UNITS[u.kind].eyeQ * (m.supp >= RULES.supp.pinned ? 0.4 : 1), R: RULES.spot.R, ig: m.inB ? RULES.building.ignore : 1.2, scoped: m.w === 'sniper' });
     }
     return out;
   }
-  spotChance(eyes, x, y, base, top, mult, ig, still, target, sight) {
+  spotChance(eyes, x, y, base, top, mult, ig, still, target, sight, firing = false) {
     let best = 0;
+    const night = this.lighting?.spotting;
+    // A shooter's own brief flash supplies a separate cue. Sustained light can identify the body.
+    const clarity = night ? smoothstep(night.darkest, night.fullLight, lightAt(x, y, this.t, this, !firing)) : 1;
+    const cue = night && firing ? (1 - clarity) * night.cueChance : 0;
+    if (sight) sight.cueChance = 0;
     for (const e of eyes) {
       const d = dist(e.x, e.y, x, y); if (d > e.R) continue;
-      const pb = clamp(1.15 - d / e.R, 0.04, 1) * e.q * mult * (still && d > 60 ? clamp(1.3 - d / 250, 0.1, 1) : 1);   // a still, silent target is hard to pick out at range
-      if (pb <= best && d >= 25) continue;
+      let pb = clamp(1.15 - d / e.R, 0.04, 1) * e.q * mult * (still && d > 60 ? clamp(1.3 - d / 250, 0.1, 1) : 1);   // a still, silent target is hard to pick out at range
+      if (clarity < 1) {
+        const effective = e.scoped ? lerp(clarity, 1, night.scopeRelief) : clarity;
+        const range = lerp(night.darkRange, e.R, effective);
+        pb *= lerp(night.darkChance, 1, effective) * (1 - smoothstep(range * night.rangeFade, range, d));
+      }
+      const flash = cue && d < night.cueRange ? cue * (1 - smoothstep(night.cueFade, night.cueRange, d)) : 0;
+      if (pb <= best && d >= 25 && !flash) continue;
       const L = battleLOS(this, e.x, e.y, e.z, x, y, base, top, e.ig, ig, e.tank, target);
       if (L.frac <= 0) continue;
+      if (flash && sight) sight.cueChance = Math.max(sight.cueChance, flash * Math.exp(-night.cueConceal * L.conceal));
       let p = pb * Math.pow(L.frac, 0.6) * Math.exp(-1.6 * L.conceal);
       if (d < 25 && L.smoke < 1) p = Math.max(p, 0.8);      // this close he is seen, unless smoke lies between
       if (p > best) {
@@ -679,17 +691,19 @@ export class Game {
     }
     return best;
   }
-  observeTarget(eyes, sight, unit, target, height, mult, ignore, still) {
+  observeTarget(eyes, sight, unit, target, height, mult, ignore, still, firing) {
     const S = RULES.spot, t = this.t, { x, y } = target, vehicle = target === unit;
     const base = this.T.groundAt(x, y), near = vehicle ? S.confirmTank : S.confirmInfantry;
-    if (this.rng() >= this.spotChance(eyes, x, y, base, base + height, mult, ignore, still, vehicle ? unit : null, sight)) return;
-    if (sight.distance <= near || target.visT > t || t - (target.glimpseAt ?? -Infinity) <= S.confirmWithin) {
+    const roll = this.rng();
+    const identified = roll < this.spotChance(eyes, x, y, base, base + height, mult, ignore, still, vehicle ? unit : null, sight, firing);
+    if (!identified && (roll >= sight.cueChance || target.visT > t)) return;
+    if (identified && (sight.distance <= near || target.visT > t || t - (target.glimpseAt ?? -Infinity) <= S.confirmWithin)) {
       target.visT = t + S.hold;
       target.glimpseAt = null;
       return;
     }
-    // A single distant glimpse reports a patch of ground. Only another glimpse of the same target can confirm it.
-    target.glimpseAt = t;
+    // Only a body glimpse can contribute to confirmation. A firing cue reports a patch of ground.
+    if (identified) target.glimpseAt = t;
     if (unit.roughContact?.t === t) return;
     const grid = S.roughGrid;
     unit.roughContact = {
@@ -707,8 +721,9 @@ export class Game {
         const vehicle = VEHICLES[u.kind];
         let seen = false, vt = -1;
         if (vehicle) {
-          const mult = (u.kind === 'tank' ? 1.6 : 1.3) * (Math.abs(u.speed) > 0.3 ? 1.6 : 1) * (t - u.firedT < S.fired ? 3 : 1);
-          this.observeTarget(eyes, sight, u, u, vehicle.height, mult, 1.2, false);
+          const firing = t - u.firedT < S.fired;
+          const mult = (u.kind === 'tank' ? 1.6 : 1.3) * (Math.abs(u.speed) > 0.3 ? 1.6 : 1) * (firing ? 3 : 1);
+          this.observeTarget(eyes, sight, u, u, vehicle.height, mult, 1.2, false, firing);
           seen = u.visT > t;
         } else {
           for (const m of u.men) {
@@ -717,7 +732,7 @@ export class Game {
             let mult = STANCE_SPOT[m.stance] * (m.moving ? (u.low ? RULES.sneakSpot : 1.6) : 1) * (firing ? 3 : 1);
             if (m.inB) mult *= firing ? B.spotFiring : B.spot;
             if ((u.fireMode === 'hold' || u.fireMode === 'ambush') && !firing && !m.moving) mult *= 0.5;
-            this.observeTarget(eyes, sight, u, m, STANCE_H[m.stance], mult, m.inB ? B.ignore : 1.2, !firing && (!m.moving || u.low));
+            this.observeTarget(eyes, sight, u, m, STANCE_H[m.stance], mult, m.inB ? B.ignore : 1.2, !firing && (!m.moving || u.low), firing);
             if (m.visT > vt) vt = m.visT;
           }
           u.visT = vt; seen = vt > t;      // the team is in sight for as long as any of its men is
