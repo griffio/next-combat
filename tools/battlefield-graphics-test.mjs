@@ -6,7 +6,7 @@ import { LightMap } from '../src/gpu/light-map.js';
 import { IFLOATS, Renderer } from '../src/gpu/renderer.js';
 import { buildRoadIndex, ROAD_TILE, ROAD_SEGMENT_WORDS } from '../src/gpu/road-index.js';
 import { surfaceTones, groundCover } from '../src/gpu/ground-detail.js';
-import { TerrainPerf } from '../src/ui/terrain-perf.js';
+import { prepareWadiNight, TerrainPerf } from '../src/ui/terrain-perf.js';
 import { stampVehicleTracks, vehicleDamage, vehicleSurface } from '../src/gpu/vehicle-effects.js';
 import { DK, K } from '../src/kinds.js';
 import { damageBuilding, damageVehicle } from '../src/sim/combat.js';
@@ -293,5 +293,45 @@ try {
 } finally {
   globalThis.fetch = fetchPerf;
 }
+
+const night = new Game({ scenario: 'fob-wadi', seed: 41 });
+night.startBattle();
+prepareWadiNight(night);
+let rendered;
+const nightGfx = new Gfx({ ...r, canvas: { width: 1024, height: 768 }, syncTerrain() {}, setVis() {},
+  render(_camera, env) { rendered = env; } }, night);
+const nightView = { cam: camera, time: 0, terrainDetail: false, localLighting: false };
+nightGfx.frame(nightView);
+assert.equal(rendered.lightMap, null);
+assert.equal(nightGfx.lightMap.time, null, 'ambient fallback does not rasterize a light map');
+const nightExposure = rendered.ambient;
+nightGfx.frame({ ...nightView, localLighting: true });
+assert.ok(rendered.lightMap);
+assert.equal(rendered.ambient, nightExposure, 'both modes retain the night grade');
+
+Object.assign(testApp, { game: night, localLighting: false, terrainDetail: false, lowPower: true });
+perf.setMap(night.map);
+const fixtureHash = night.hash();
+perf.begin();
+const nightStart = perf.run.since;
+let baselineCamera;
+for (let i = 0; i < 6; i++) {
+  const phase = nightStart + i * 3601;
+  assert.ok(perf.frame(phase + 900));
+  assert.equal(testApp.terrainDetail, false, 'the lighting sweep holds terrain detail fixed');
+  assert.equal(testApp.localLighting, i % 2 === 1);
+  if (testApp.localLighting) assert.deepEqual(testApp.cam, baselineCamera);
+  else baselineCamera = { ...testApp.cam };
+  perf.draw(phase + 900);
+  perf.draw(phase + 933);
+  perf.frame(phase + 3601);
+}
+assert.equal(night.hash(), fixtureHash, 'benchmarks never advance the battle');
+assert.equal(testApp.localLighting, false, 'the lighting sweep restores the original setting');
+assert.equal(testApp.lowPower, true);
+assert.equal(perf.report.meta.fps_cap, 30);
+assert.equal(perf.report.meta.ambient_light, 0.04);
+assert.deepEqual(perf.report.meta.sources, { flares: 1, flashes: 1, fires: 1 });
+assert.deepEqual(perf.report.results.map(row => row.local_lighting), [false, true, false, true, false, true]);
 
 console.log('Battlefield graphics: scenery, terrain damage, flame rendering, Wadi light map, per-pass GPU timing and terrain comparison passed.');

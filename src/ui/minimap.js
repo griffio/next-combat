@@ -115,7 +115,11 @@ export class Minimap {
       ctx.textAlign = labelX < px * 0.43 ? 'right' : labelX > px * 0.57 ? 'left' : 'center';
       ctx.textBaseline = 'bottom'; ctx.font = `600 ${8 * dpr}px sans-serif`;
       ctx.lineWidth = 2.5 * dpr; ctx.strokeStyle = '#14170f'; ctx.fillStyle = INK;
-      ctx.strokeText(l.name, labelX, labelY); ctx.fillText(l.name, labelX, labelY);
+      const pad = 2 * dpr, maxWidth = px - 2 * pad;
+      const width = Math.min(ctx.measureText(l.name).width, maxWidth);
+      const anchor = ctx.textAlign === 'right' ? width : ctx.textAlign === 'left' ? 0 : width / 2;
+      const x = clamp(labelX, pad + anchor, px - pad - width + anchor);
+      ctx.strokeText(l.name, x, labelY, maxWidth); ctx.fillText(l.name, x, labelY, maxWidth);
     }
     ctx.strokeStyle = '#d5bd8b'; ctx.lineWidth = 1.5 * dpr;
     for (const p of g.map.positions || []) {

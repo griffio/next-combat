@@ -637,6 +637,8 @@ saves the frame timings, render size and available GPU timings on the local serv
 The **Terrain detail** button switches between the two versions at the current camera position.
 Use `/?scenario=mill-crossing&perf=1` for a sweep over the river, ford and both bridges.
 Use `/?scenario=market-ward&perf=1` for the whole ward, Tram Gate, Market Court and the depot siding.
+Use `/?scenario=fob-wadi&perf=1` for a paused night sweep over the gully, cane fields and canal.
+**Run lighting comparison** holds terrain detail fixed and compares the local light map with the ambient grade alone. Select **30 FPS** before starting to measure the capped mode. Use `?scenario=fob-wadi&lightmap=0` to play with the cheaper ambient grade. Spotting uses the simulation’s light sources in either mode.
 Open `/?perf=firefight` and tap **Run firefight** to compare the same 15 seconds at Mill Bridge
 with moving units, smoke and terrain impacts. Each pass starts with a short warmup and uses
 the same camera path and render resolution. **Send report** uploads the results as usual.

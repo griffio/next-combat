@@ -165,3 +165,19 @@ The paired browser captures use the same south-up camera at (500, 418), zoom 3.6
 
 - [Rifle flash and wreck fire](../screenshots/fob-wadi-local-lights.jpg)
 - [Illumination over the cane field](../screenshots/fob-wadi-illumination.jpg)
+
+### Night readability and performance
+
+`?scenario=fob-wadi&perf=1` opens a paused fixture at 1140 s with one illumination mission, one flash, one fire and a last-seen contact. The lighting comparison holds the camera path, terrain detail, render size and FPS cap fixed across both modes. Reports record the ambient level, active source counts and which passes used the light map. `&lightmap=0` selects the ambient fallback at startup.
+
+The minimum-light captures show the selected rifle squad and its card, the TOC and clock, the south-up minimap and the red last-seen diamond by Cross Ditch. [Desktop capture](../screenshots/fob-wadi-night-hud.jpg) · [Emulated touch capture](../screenshots/fob-wadi-night-hud-touch.jpg)
+
+Chromium Headless Shell with SwiftShader was software-limited to about 2.2–2.5 FPS at 680 × 520 in both modes. A follow-up kept the same viewport and reduced the render target to 109 × 83 to test the FPS scheduler. Uncapped draws averaged 39–53 FPS across the six passes. With the 30 FPS button enabled, the live fixture drew 195 frames and advanced 129 simulation ticks in 6.5 seconds.
+
+| View at 30 FPS | Ambient frame p95 (ms) | Local light frame p95 (ms) | Ambient GPU p95 (ms) | Local light GPU p95 (ms) |
+| --- | ---: | ---: | ---: | ---: |
+| Gully | 33.4 | 33.4 | 14.32 | 13.02 |
+| Cane fields | 33.4 | 33.4 | 13.03 | 13.49 |
+| Canal and cross ditch | 33.4 | 50.0 | 13.01 | 13.80 |
+
+GPU p95 is total measured pass time. Native Metal Chromium did not start in this environment, so performance on the target desktop GPU and iPad remains unverified.

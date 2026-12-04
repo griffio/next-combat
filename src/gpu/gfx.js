@@ -106,7 +106,7 @@ export class Gfx {
     r.setVis(view.vis || null, view.time);
     this.scene.build(g, view, rect, sky.sun);
     const env = { time: view.time || 0, tint: sky.tint, ambient: sky.ambient, sun: sky.sun, shadow: sky.shadow, sky, contours: view.contours ? 1 : 0, terrainDetail: view.terrainDetail,
-      lights: this.lightMap ? [] : this.scene.lights(g, rect, MAX_LIGHTS), lightMap: this.lightMap?.sample(g) };
+      lights: this.lightMap ? [] : this.scene.lights(g, rect, MAX_LIGHTS), lightMap: view.localLighting !== false ? this.lightMap?.sample(g) : null };
     r.render({ x: cx, y: cy, zoom: cam.zoom }, env, this.scene.alpha, this.scene.add, this.scene.shadows);
   }
 }

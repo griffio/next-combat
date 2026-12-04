@@ -1,4 +1,6 @@
 import { FIREFIGHT, FirefightReplay } from './firefight-replay.js';
+import { RULES } from '../sim/data.js';
+import { builtinNames } from '../sim/names.js';
 
 const PHASE_MS = 3600;
 const WARMUP_MS = 800;
@@ -9,7 +11,23 @@ const CROSSROADS_VIEWS = [
   { name: 'close', x: 249, y: 477, dx: 1.5, dy: -20, span: 43, minZoom: 10 },
 ];
 const comparisonViews = map => map.scenery?.perfViews ?? (map.scenery?.groundCover ? CROSSROADS_VIEWS : null);
+const OPEN_COMPARISON = 'Open Crossroads, Mill Crossing, Market Ward or Hold the Wadi to run the comparison.';
 const round = value => Number(value.toFixed(2));
+
+// Only the direct performance URL starts here. The ordinary scenario opens at dusk.
+export function prepareWadiNight(game) {
+  const [darkest] = game.lighting.ambient.reduce((lowest, sample) => sample[1] < lowest[1] ? sample : lowest);
+  game.t = darkest - game.lighting.flares.illumination.delay;
+  game.order(game.defender, null, { type: 'illumination', x: 446, y: 408 });
+  game.t = darkest;
+  game.tickN = Math.round(darkest / RULES.dt);
+  game.roster.push(...builtinNames(game.seed, 14, new Set(game.roster.map(name => name.last.toLowerCase()))));
+  game.spawn(game.defender, 'R1', 'rifle', 510, 405, Math.PI / 2);
+  const contact = game.spawn(game.attacker, 'R1', 'rifle', 538, 558, -Math.PI / 2);
+  contact.lastSeen = { x: 457, y: 380, t: darkest - 12, men: contact.fit };
+  game.fires.push({ x: 563, y: 373, r: 3, start: darkest - 5, until: darkest + 20 });
+  game.ev({ type: 'shot', x: 510, y: 405, tx: 510, ty: 488, n: 1, side: game.defender });
+}
 
 function percentile(values, fraction) {
   if (!values.length) return null;
@@ -42,7 +60,8 @@ export class TerrainPerf {
     this.status = el('#perf-status'); this.output = el('#perf-output');
     this.start.addEventListener('click', () => this.run ? this.finish('Comparison cancelled.') : this.begin());
     this.detail.addEventListener('click', () => {
-      app.terrainDetail = !app.terrainDetail;
+      if (this.lightingComparison) app.localLighting = !app.localLighting;
+      else app.terrainDetail = !app.terrainDetail;
       app.viewRevision++;
       this.updateDetail();
     });
@@ -57,9 +76,12 @@ export class TerrainPerf {
     panel.hidden = false;
   }
 
+  get lightingComparison() { return !this.firefight && !!this.app.game?.lighting?.localLight; }
+
   updateDetail() {
-    const enabled = this.app.terrainDetail;
-    this.detail.textContent = enabled ? 'Terrain detail on' : 'Terrain detail off';
+    const lighting = this.lightingComparison;
+    const enabled = lighting ? this.app.localLighting : this.app.terrainDetail;
+    this.detail.textContent = `${lighting ? 'Local lights' : 'Terrain detail'} ${enabled ? 'on' : 'off'}`;
     this.detail.setAttribute('aria-pressed', String(enabled));
   }
 
@@ -80,21 +102,24 @@ export class TerrainPerf {
       return;
     }
     const views = comparisonViews(map);
+    this.start.textContent = this.lightingComparison ? 'Run lighting comparison' : 'Run comparison';
+    this.updateDetail();
     if (views) this.status.textContent = `Compare ${views.length} views in about ${Math.round(views.length * 2 * PHASE_MS / 1000)} seconds.`;
-    else this.status.textContent = 'Open Crossroads, Mill Crossing or Market Ward to run the comparison.';
+    else this.status.textContent = OPEN_COMPARISON;
   }
 
   begin() {
     const app = this.app, g = app.game, r = app.gfx?.r;
     const views = this.firefight ? [FIREFIGHT.camera] : g && comparisonViews(g.map);
     if (!r || app.screen !== 'battle' || !views) {
-      this.status.textContent = 'Open Crossroads, Mill Crossing or Market Ward to run the comparison.';
+      this.status.textContent = OPEN_COMPARISON;
       return;
     }
     this.clearReport();
     const now = performance.now();
     this.run = {
-      game: g, cam: { ...app.cam }, paused: app.paused, fly: app.fly, terrainDetail: app.terrainDetail,
+      game: g, cam: { ...app.cam }, paused: app.paused, fly: app.fly, terrainDetail: app.terrainDetail, localLighting: app.localLighting,
+      compareLighting: this.lightingComparison,
       index: 0, since: now, visualTime: app.time, results: [], views,
       duration: this.firefight ? FIREFIGHT_MS : PHASE_MS,
       warmup: this.firefight ? FIREFIGHT.warmup * 1000 : WARMUP_MS,
@@ -103,6 +128,11 @@ export class TerrainPerf {
         fps_cap: app.lowPower ? 30 : 'display', gpu_timestamps: !!r.qset, road_segments: r.roadCount,
         browser: navigator.userAgent },
     };
+    if (this.run.compareLighting) {
+      const active = sources => sources.filter(source => source.start <= g.t && g.t < source.until).length;
+      Object.assign(this.run.meta, { comparison: 'local-lighting', ambient_light: round(g.ambientLight), terrain_detail: app.terrainDetail,
+        sources: { flares: active(g.flares), flashes: active(g.lightFlashes), fires: active(g.fires) } });
+    }
     if (this.firefight) {
       this.run.meta.segment = { id: FIREFIGHT.id, start_s: FIREFIGHT.start, end_s: FIREFIGHT.end, warmup_s: FIREFIGHT.warmup, camera: FIREFIGHT.camera };
       this.run.meta.time = FIREFIGHT.start;
@@ -121,9 +151,11 @@ export class TerrainPerf {
     const mode = enhanced ? 'enhanced' : 'baseline';
     run.since = now;
     run.current = { view, mode, frames: 0, frameMs: [], worldMs: [], overlayMs: [], simMs: [], gpu: [], maxCover: 0, lastDraw: null, lastGpu: null };
-    this.app.terrainDetail = enhanced;
+    if (run.compareLighting) this.app.localLighting = enhanced;
+    else this.app.terrainDetail = enhanced;
     this.updateDetail();
-    this.status.textContent = `${view} · ${mode} (${run.index + 1}/${run.views.length * 2})`;
+    const label = run.compareLighting ? (enhanced ? 'local lights' : 'ambient only') : mode;
+    this.status.textContent = `${view} · ${label} (${run.index + 1}/${run.views.length * 2})`;
     if (this.firefight) {
       run.replay = new FirefightReplay();
       run.replayFrame = null;
@@ -163,6 +195,7 @@ export class TerrainPerf {
     if (now - run.since >= run.duration) {
       const { view, mode, frames, frameMs, worldMs, overlayMs, simMs, gpu, maxCover, zoom } = run.current;
       const pass = { view, zoom, ...summarize(frames, frameMs, worldMs, overlayMs, gpu, maxCover, mode) };
+      if (run.compareLighting) pass.local_lighting = this.app.localLighting;
       if (run.replay) {
         pass.sim_cpu_p95 = percentile(simMs, 0.95);
         pass.activity = run.replay.activity;
@@ -211,14 +244,15 @@ export class TerrainPerf {
       app.fly = run.fly;
     }
     app.terrainDetail = run.terrainDetail;
+    app.localLighting = run.localLighting;
     app.viewRevision++;
-    this.start.textContent = this.firefight ? 'Run firefight' : 'Run comparison';
+    this.start.textContent = this.firefight ? 'Run firefight' : this.lightingComparison ? 'Run lighting comparison' : 'Run comparison';
     this.detail.disabled = false;
     this.updateDetail();
     if (message) { this.status.textContent = message; return; }
     this.status.textContent = 'Comparison complete. Send the report when ready.';
     this.report = { version: 1, completedAt: new Date().toISOString(), meta: run.meta, results: run.results };
-    this.output.value = ['Next Combat terrain comparison (ms, except FPS)',
+    this.output.value = [`Next Combat ${run.compareLighting ? 'lighting' : 'terrain'} comparison (ms, except FPS)`,
       JSON.stringify(run.meta),
       ...run.results.map(result => JSON.stringify(result))].join('\n');
     this.output.hidden = false;

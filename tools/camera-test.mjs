@@ -100,4 +100,15 @@ const fresh = raster();
 bakeMapTerrain(T, fresh);
 assert.deepEqual(map.base.pixels, fresh.pixels, 'incremental terrain refresh matches a full rebuild');
 assert.ok(map.base.updates[1] < 250 * 250 / 10, 'a crater only updates a small region of the minimap');
+
+const small = canvas();
+small.clientWidth = 128;
+const wadiMap = new Minimap(small, { ...map.app, viewSign: -1 });
+wadiMap.setGame(new Game({ scenario: 'fob-wadi', seed: 41 }));
+wadiMap.bake = () => {};
+wadiMap.draw(1);
+const labelX = name => small.calls.find(call => call[0] === 'fillText' && call[1] === name)[2];
+assert.ok(labelX('East Terraces') >= small.ctx.measureText('East Terraces').width + 2);
+assert.ok(labelX('West Ditch') + small.ctx.measureText('West Ditch').width <= small.clientWidth - 2);
+
 console.log('PASS: both orientations, mouse/touch zoom anchors, minimap terrain updates and clicks, deployment overlay, facing arcs and positional sound');

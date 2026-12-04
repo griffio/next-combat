@@ -24,7 +24,7 @@ import { FireLaneCache } from './ui/fire-lanes.js';
 import { deploymentPreview, deploymentObserver, deploymentLaneUnits } from './ui/deployment-preview.js';
 import { Minimap } from './ui/minimap.js';
 import { BattleReview, saveDeployment, restoreDeployment } from './ui/battle-review.js';
-import { TerrainPerf } from './ui/terrain-perf.js';
+import { prepareWadiNight, TerrainPerf } from './ui/terrain-perf.js';
 import { FIREFIGHT } from './ui/firefight-replay.js';
 
 const Q = new URLSearchParams(location.search);
@@ -56,6 +56,7 @@ class App {
     this.gl = $('gl'); this.ov = $('ov'); this.overlay = new Overlay(this.ov); this.hud = new Hud(this); this.minimap = new Minimap($('minimap'), this);
     this.viewW = 1; this.viewH = 1; this.dpr = 1; this.scale = 0;
     this.terrainDetail = Q.get('terrain') !== '0';
+    this.localLighting = Q.get('lightmap') !== '0';
     const perfMode = Q.get('perf');
     this.perf = perfMode === '1' || perfMode === 'firefight'
       ? new TerrainPerf(this, $('terrain-perf'), { firefight: perfMode === 'firefight' }) : null;
@@ -89,7 +90,15 @@ class App {
       const { x, y, span } = FIREFIGHT.camera;
       Object.assign(this.cam, { x, y, zoom: Math.min(30, Math.min(this.viewW, this.viewH) / span) });
     }
-    else if (SCENARIOS.has(Q.get('scenario'))) this.startScenario(Q.get('scenario'));
+    else if (SCENARIOS.has(Q.get('scenario'))) {
+      this.startScenario(Q.get('scenario'));
+      if (this.perf && this.game.scenario === 'fob-wadi') {
+        prepareWadiNight(this.game);
+        this.scripted[1] = null;
+        this.hud.newGame(this.game);
+        this.hud.update();
+      }
+    }
     else if (Q.has('autoplay')) this.start({ role: Q.get('role') || 'attack', tier: Q.get('tier') || 'recruit', force, sky: Q.get('sky') });
     else if (Q.has('role')) { if (Q.get('names') !== '0') this.muster(); this.begin({ role: Q.get('role'), tier: Q.get('tier') || 'recruit', force, sky: Q.get('sky') }); }
     else if (this.perf) {
@@ -726,7 +735,8 @@ class App {
   }
   stepSim(dt) {
     const g = this.game;
-    if (this.remote) { this.remote.tick(dt); if (this.remote.standIn) this.scripted[1].tick(dt); } else this.scripted[1].tick(dt);
+    if (this.remote) this.remote.tick(dt);
+    if (!this.remote || this.remote.standIn) this.scripted[1]?.tick(dt);
     if (this.scripted[0]) this.scripted[0].tick(dt);
     g.step(dt);
     const battle = this.screen === 'battle';
@@ -906,7 +916,7 @@ class App {
     const worldStart = stats ? performance.now() : 0;
     this.gfx.frame({ cam: { x: this.cam.x, y: this.cam.y, zoom: this.cam.zoom * this.scale }, px: this.scale, k: this.k, side: this.side, selected: this.selected, dt: this.fxTime,
       time: this.perf?.run?.visualTime ?? this.time, fixedCamera: this.perf?.run?.replayFrame != null,
-      reveal: this.reveal || !battle || !!g.over, contours: this.contours, vis: this.vis, terrainDetail: this.terrainDetail });
+      reveal: this.reveal || !battle || !!g.over, contours: this.contours, vis: this.vis, terrainDetail: this.terrainDetail, localLighting: this.localLighting });
     this.fxTime = 0;
     const worldEnd = stats ? performance.now() : 0;
     if (battle) {

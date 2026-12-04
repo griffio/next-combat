@@ -240,7 +240,11 @@ function buildWadi(seed) {
     entryLanes: ENTRY_LANES,
     threats: [{ x: 500, y: 780 }, { x: TOC.x, y: TOC.y }],
     trees: [], positions, walls: [], hedges: [], roads: TRACKS,
-    scenery: { wadi: true, props },
+    scenery: { wadi: true, props, perfViews: [
+      { name: 'Gully', x: 500, y: 520, dx: 0, dy: -30, span: 760 },
+      { name: 'Cane fields', x: 501, y: 415, dx: -26, dy: 13, span: 260 },
+      { name: 'Canal and cross ditch', x: 483, y: 380, dx: -18, dy: 12, span: 58 },
+    ] },
     allowMines: false,
   };
 }
