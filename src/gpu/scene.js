@@ -4,7 +4,7 @@ import { InstanceList, IFLOATS } from './renderer.js';
 import { COVER_COLORS, COVER_TILE, groundCover, SCENERY_SHAPE } from './ground-detail.js';
 import { FX } from './fx.js';
 import { K } from '../kinds.js';
-import { VEHICLES, W, STANCE_H, RULES } from '../sim/data.js';
+import { DEAD, DOWN, VEHICLES, W, STANCE_H, RULES } from '../sim/data.js';
 import { flarePoseAt } from '../sim/flares.js';
 import { normAngle, clamp, smoothstep, makeRng } from '../util.js';
 import { stampVehicleTracks, vehicleDamage, vehicleSurface } from './vehicle-effects.js';
@@ -315,9 +315,9 @@ export class Scene {
     // ---- casualties: own side, or where the enemy has been seen to fall
     const size = Math.max(SOL_SIZE, SOL_MIN_PX * pxm);
     for (const m of g.men) {
-      if (m.state === 0 || !(m.side === side || reveal || m.bodySeen) || !inView(m.x, m.y, 4)) continue;
-      const s = uniforms.down[m.side][m.state === 2 ? 1 : 0]; if (!s) continue;
-      const k = s.unit ? size * 1.25 / s.unit : size * SOL_LIFE, c = soldierTint[m.side], dim = m.state === 2 ? 0.82 : 0.95;
+      if ((m.state !== DEAD && m.state !== DOWN) || !(m.side === side || reveal || m.bodySeen) || !inView(m.x, m.y, 4)) continue;
+      const s = uniforms.down[m.side][m.state === DEAD ? 1 : 0]; if (!s) continue;
+      const k = s.unit ? size * 1.25 / s.unit : size * SOL_LIFE, c = soldierTint[m.side], dim = m.state === DEAD ? 0.82 : 0.95;
       A.push(m.x, m.y, s.hx * k, s.hy * k, m.dir, K.ATLAS, 2, 0, c[0] * dim, c[1] * dim, c[2] * dim, 0.96, s.uv[0], s.uv[1], s.uv[2], s.uv[3]);
     }
 

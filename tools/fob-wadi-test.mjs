@@ -118,7 +118,8 @@ for (let i = 0; i < ticks; i++) {
 }
 assert.ok(game.t > 5);
 assert.equal(toc.owner, 0);
-assert.ok(game.units.every(unit => unit.side === game.defender && unit.alive));
+assert.ok(game.units.filter(unit => unit.side === game.defender).every(unit => unit.alive));
+assert.equal(game.units.filter(unit => unit.side === game.attacker).length, 3, 'the first arrivals enter only after deployment');
 
 const crop = [464, 414];
 assert.ok(T.flagsAt(...crop) & F.CANE);
@@ -358,6 +359,7 @@ assert.equal(retried.hash(), defense.hash());
 
 const toWest = { type: 'move', x: westNest.x, y: westNest.y };
 assert.match(defense.plan(0, gun.id, toWest).why, /during a lull/);
+defense.wave = null; // this test drives the lull clock directly
 defense.startBattle();
 assert.match(defense.order(0, gun.id, toWest).why, /during a lull/);
 defense.setWadiLull(defense.t + WADI_MARINES.resiteTime - RULES.dt);

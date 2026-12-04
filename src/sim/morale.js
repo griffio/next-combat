@@ -55,7 +55,7 @@ export function stepMorale(g, dt) {
       // said once per spell: a team under fire flickers in and out of pinned
       if ((u.state === 'pinned' || u.state === 'broken' || prev === 'broken') && !(u.saidState === u.state && g.t - u.saidT < 30)) { u.saidState = u.state; u.saidT = g.t; g.say(u.side, 'state', `${u.label} (${g.leaderName(u)}) is ${u.state}`, u.x, u.y); }
     }
-    if (u.mstate === 'broken') flee(g, u);
+    if (u.mstate === 'broken' && !u.wadiExit) flee(g, u);
   }
 }
 
@@ -67,6 +67,7 @@ function breakUnit(g, u) {
   for (const o of g.units) if (o !== u && o.side === u.side && o.alive && !isVehicle(o.kind) && o.carrierUid == null && dist(o.x, o.y, u.x, u.y) < M.breakRadius) o.morale = Math.max(0, o.morale - M.nearBreak * (UNITS[o.kind].moraleLoss || 1));
 }
 function rally(g, u) {
+  if (u.wadiExit) return;     // once committed to an exit, regroup off the battlefield
   u.fleeing = false; u.path = null; u.settled = false;
   u.order = { type: 'hold', x: u.x, y: u.y, fx: null, fy: null, ambush: u.fireMode === 'ambush', t: g.t };
   for (const m of u.men) m.crossingPath = null;
@@ -91,6 +92,10 @@ function flee(g, u) {
   if (!best) return;
   const path = g.nav.find(MC.INF, u.x, u.y, best[0], best[1]);
   if (!path || path.length < 2) return;
+  fleeAlong(g, u, path);
+}
+
+export function fleeAlong(g, u, path) {
   u.path = path; u.pathI = 1; u.fleeing = true; u.fleeAt = g.t; u.bld = -1; u.position = -1; u.settled = false;
   for (const m of u.men) { m.inB = false; m.crossingPath = null; }
 }

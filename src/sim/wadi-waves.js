@@ -1,0 +1,169 @@
+import { dist, makeRng } from '../util.js';
+import { isVehicle, OK, UNITS, WITHDRAWN } from './data.js';
+import { MC, vehicleNavClass } from './nav.js';
+import { fleeAlong } from './morale.js';
+import { abandonTechnical } from './combat.js';
+
+const EPS = 1e-8;     // tolerate round-off on fixed-step times
+const due = (time, target) => time + EPS >= target;
+
+export function createWadiWaves(rules, seed) {
+  return {
+    rules, rng: makeRng(seed), index: -1, phase: 'ready', current: null,
+    nextAt: rules.schedule[0].start, counts: {}, history: [], flareCalls: 0,
+  };
+}
+
+function announce(g, type, text) {
+  g.say(g.defender, type, text);
+  g.ev({ type, side: g.defender, wave: g.wave.index + 1 });
+}
+
+function startWave(g, wave) {
+  const spec = wave.rules.schedule[++wave.index];
+  const startsAt = Math.max(wave.nextAt, spec.start);
+  const lanes = [...g.map.entryLanes];
+  for (let i = lanes.length - 1; i > 0; i--) {
+    const j = wave.rng.int(0, i);
+    [lanes[i], lanes[j]] = [lanes[j], lanes[i]];
+  }
+  const { arrivalEvery, arrivalGap, stagingDepth } = wave.rules;
+  // Fill each arrival packet with one group per lane. Mix kinds between packets.
+  const remaining = { ...spec.force };
+  const arrivals = [];
+  while (Object.values(remaining).some(n => n > 0)) {
+    for (const kind of Object.keys(remaining)) {
+      if (remaining[kind] <= 0) continue;
+      remaining[kind]--;
+      const slot = arrivals.length % lanes.length, packet = Math.floor(arrivals.length / lanes.length);
+      const lane = lanes[slot];
+      const count = wave.counts[kind] = (wave.counts[kind] ?? 0) + 1;
+      const depth = packet * stagingDepth;
+      arrivals.push({ kind, id: UNITS[kind].letter + count, lane: lane.id, depth,
+        x: lane.spawn[0], y: lane.spawn[1] + depth,
+        at: startsAt + packet * arrivalEvery + slot * arrivalGap, uid: null });
+    }
+  }
+  g.setWadiLull();
+  wave.current = {
+    number: wave.index + 1, startsAt, timeoutAt: startsAt + spec.limit, finalRush: !!spec.finalRush,
+    arrivals, nextArrival: 0, firstContactAt: null, timedOut: false,
+    lostAtStart: g.sides.map(s => s.lost), flaresAtStart: wave.flareCalls,
+  };
+  wave.phase = 'inbound';
+  announce(g, 'wave-inbound', `Wave ${wave.current.number} inbound`);
+}
+
+function beginLull(g, wave) {
+  const next = wave.rules.schedule[wave.index + 1];
+  if (!next || g.flags[0].owner !== g.defender || !due(g.t, next.start - wave.rules.lull)) return;
+  wave.phase = 'lull';
+  wave.nextAt = Math.max(next.start, g.t + wave.rules.lull);
+  g.setWadiLull(wave.nextAt);
+  g.resupplyFlares();
+  announce(g, 'wave-lull', 'Lull before the next wave');
+}
+
+function leaveMap(g, u) {
+  if (u.passengerUid != null) {
+    const squad = g.units[u.passengerUid];
+    u.passengerUid = squad.carrierUid = null;
+    leaveMap(g, squad);
+  }
+  Object.assign(u, { alive: false, path: null, moving: false, withdrawnAt: g.t, visT: -1, roughContact: null, fit: 0 });
+  if (isVehicle(u.kind)) { u.speed = 0; u.target = null; }
+  for (const man of u.men) if (man.state === OK) {
+    Object.assign(man, { state: WITHDRAWN, target: null, moving: false, inB: false });
+  }
+}
+
+function atScreenedExit(g, rules, u, depth) {
+  if (u.visT > g.t) return false;
+  return g.map.entryLanes.some(({ spawn: [x, y] }) => {
+    const crest = y - rules.stagingDepth;
+    if (u.y < crest || dist(u.x, u.y, x, y) > rules.exitRadius + depth) return false;
+    return u.men.every(m => m.state !== OK ||
+      (m.visT <= g.t && m.y >= crest && dist(m.x, m.y, u.x, u.y) <= rules.exitRadius));
+  });
+}
+
+function withdraw(g, rules, arrival, u) {
+  const lanes = g.map.entryLanes;
+  const cls = isVehicle(u.kind) ? vehicleNavClass(u.kind) : MC.INF;
+  if (u.carrierUid != null) return;     // exits along with the carrier or after a dismount
+  if (u.kind === 'technical' && u.immob) {
+    abandonTechnical(g, u);
+    u.withdrawnAt = g.t;
+    u.visT = -1;
+    return;
+  }
+  if (!u.wadiExit) {
+    u.wadiExit = { retryAt: g.t };
+    u.path = null;
+    u.order = g.startOrder(u);
+    if (!isVehicle(u.kind)) g.setFireMode(u.side, u.id, 'hold');
+  }
+  // Depart only behind a crest and after the last fit man has reached the exit unseen.
+  if (atScreenedExit(g, rules, u, arrival.depth)) {
+    leaveMap(g, u);
+    return;
+  }
+  if (u.path || !due(g.t, u.wadiExit.retryAt)) return;
+  u.wadiExit.retryAt = g.t + rules.rerouteEvery;
+  const ordered = [...lanes].sort((a, b) => dist(u.x, u.y, ...a.spawn) - dist(u.x, u.y, ...b.spawn));
+  for (const lane of ordered) {
+    const path = g.nav.find(cls, u.x, u.y, ...lane.spawn);
+    if (!path || path.partial || path.length < 2) continue;
+    if (!isVehicle(u.kind)) {
+      fleeAlong(g, u, path);
+      break;
+    }
+    if (g.order(u.side, u.id, { type: 'rush', x: lane.spawn[0], y: lane.spawn[1] }).ok) break;
+  }
+}
+
+export function stepWadiWaves(g) {
+  const wave = g.wave;
+  if (!wave) return;
+  if (wave.phase === 'cleared') return beginLull(g, wave);
+  if (wave.phase === 'ready' || wave.phase === 'lull') {
+    if (!due(g.t, wave.nextAt)) return;
+    startWave(g, wave);
+  }
+  const current = wave.current;
+  const { arrivals } = current;
+  while (current.nextArrival < arrivals.length && due(g.t, arrivals[current.nextArrival].at)) {
+    const entry = arrivals[current.nextArrival++];
+    const unit = g.spawn(g.attacker, entry.id, entry.kind, entry.x, entry.y, g.map.spawns.attack.face);
+    entry.uid = unit.uid;
+    unit.wave = current.number;
+    unit.entryLane = entry.lane;
+  }
+  if (wave.phase === 'inbound' && arrivals.some(({ uid }) => {
+    if (uid === null) return false;
+    const u = g.units[uid];
+    return u.lastSeen || u.hitAt >= current.startsAt || u.firedAt >= current.startsAt || u.firedT >= current.startsAt;
+  })) {
+    wave.phase = 'engaged';
+    current.firstContactAt = g.t;
+    announce(g, 'wave-contact', `Contact in wave ${current.number}`);
+  }
+  const live = arrivals.filter(({ uid }) => uid !== null && g.units[uid].alive);
+  if (live.length && !current.timedOut && due(g.t, current.timeoutAt)) {
+    current.timedOut = true;
+    announce(g, 'wave-withdrawal', `Wave ${current.number} withdrawing`);
+  }
+  for (const entry of live) {
+    const u = g.units[entry.uid];
+    if (current.timedOut || u.state === 'broken' || u.wadiExit) withdraw(g, wave.rules, entry, u);
+  }
+  if (current.nextArrival < arrivals.length || live.some(({ uid }) => g.units[uid].alive)) return;
+  const { number, startsAt, firstContactAt, timedOut } = current;
+  wave.history.push({ number, startsAt, firstContactAt, clearedAt: g.t, timedOut,
+    losses: g.sides.map((s, side) => s.lost - current.lostAtStart[side]),
+    flares: wave.flareCalls - current.flaresAtStart,
+    withdrew: arrivals.filter(({ uid }) => g.units[uid].withdrawnAt !== undefined).length });
+  wave.phase = 'cleared';
+  announce(g, 'wave-clear', `Wave ${number} cleared`);
+  beginLull(g, wave);
+}

@@ -1,6 +1,6 @@
 import { isVehicle } from '../sim/data.js';
 
-const PRIORITY = { churchhold: 9, flag: 8, tankdead: 6, wiped: 6, ambush: 5, breach: 5, flame: 3, mine: 4, state: 3, collapse: 2 };
+const PRIORITY = { churchhold: 9, flag: 8, 'wave-clear': 7, tankdead: 6, wiped: 6, ambush: 5, breach: 5, flame: 3, mine: 4, state: 3, collapse: 2 };
 
 function copyMoment(game, event) {
   return {

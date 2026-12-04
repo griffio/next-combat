@@ -8,7 +8,7 @@ import { clamp, dist, normAngle } from '../util.js';
 import { battleLOS, distanceToHull, hullOcclusion } from './vehicle-cover.js';
 import { F } from '../world/terrain.js';
 import { mortarMission, watch, PLUME } from './mortar.js';
-import { W, RULES, UNITS, VEHICLES, isVehicle, contactLabel, STANCE_H, STANCE_EYE, STANCE_EXPOSE, STANCE_AIM, STAND, CROUCH, PRONE, OK, DOWN, DEAD, WADI_CANE } from './data.js';
+import { W, RULES, UNITS, VEHICLES, isVehicle, contactLabel, STANCE_H, STANCE_EYE, STANCE_EXPOSE, STANCE_AIM, STAND, CROUCH, PRONE, OK, DOWN, DEAD, WITHDRAWN, WADI_CANE } from './data.js';
 import { dismountPlaces, releaseRifle } from './transport.js';
 
 const S = RULES.supp, B = RULES.building, G = RULES.grenade;
@@ -493,14 +493,13 @@ function bailOutPassengers(g, carrier, by) {
 }
 
 function destroyVehicle(g, tk, spec, by) {
-  const T = g.T;
-  tk.alive = false; tk.wreck = true; tk.speed = 0; tk.path = null; tk.hp = 0; tk.moving = false;
+  Object.assign(tk, { alive: false, wreck: true, speed: 0, path: null, hp: 0, moving: false });
   if (tk.crew) {
     tk.target = null;
     for (const member of Object.values(tk.crew)) if (member.state === OK) member.state = DOWN;
   }
   bailOutPassengers(g, tk, by);
-  T.stampRect(tk.x, tk.y, spec.len, spec.wid, tk.dir, (k) => { T.obj[k] = tk.kind === 'tank' ? 1.7 : spec.coverHeight * 0.9; T.flags[k] |= F.WRECK; });
+  stampWreck(g, tk, spec);
   g.fires.push({ x: tk.x, y: tk.y, r: 3, start: g.t, until: g.t + 900 });
   g.sides[tk.side].lost++; if (by && by.side !== tk.side) { g.sides[by.side].kills++; by.kills++; }
   for (const o of g.units) if (o.alive && !isVehicle(o.kind) && o.carrierUid == null) {
@@ -508,6 +507,21 @@ function destroyVehicle(g, tk, spec, by) {
   }
   g.ev({ type: 'tankdead', kind: tk.kind, uid: tk.uid, x: tk.x, y: tk.y, side: tk.side });
   g.say(-1, 'tankdead', `${g.sides[tk.side].name} ${contactLabel(tk.kind)} destroyed`, tk.x, tk.y);
+}
+
+function stampWreck(g, vehicle, spec) {
+  const T = g.T;
+  T.stampRect(vehicle.x, vehicle.y, spec.len, spec.wid, vehicle.dir, (k) => {
+    T.obj[k] = vehicle.kind === 'tank' ? 1.7 : spec.coverHeight * 0.9;
+    T.flags[k] |= F.WRECK;
+  });
+}
+
+export function abandonTechnical(g, vehicle) {
+  Object.assign(vehicle, { alive: false, wreck: true, speed: 0, path: null, hp: 0, moving: false, target: null });
+  bailOutPassengers(g, vehicle, null);
+  stampWreck(g, vehicle, VEHICLES.technical);
+  for (const member of Object.values(vehicle.crew)) if (member.state === OK) member.state = WITHDRAWN;
 }
 
 // ---- artillery --------------------------------------------------------------------------------------------------

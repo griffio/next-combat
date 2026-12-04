@@ -75,7 +75,7 @@ function stepTechnical(g, u, spec, dt) {
   for (const member of Object.values(u.crew)) member.supp = Math.max(0, member.supp - RULES.supp.decay * dt);
   u.cdMain = Math.max(0, u.cdMain - dt);
   if (u.order.type === 'fire' && g.t > u.order.until) u.order.type = 'hold';
-  if (u.crew.gunner.state !== OK || u.crew.gunner.supp >= RULES.supp.pinned || u.moving) {
+  if (u.crew.gunner.state !== OK || u.crew.gunner.supp >= RULES.supp.pinned || u.moving || u.wadiExit) {
     u.target = null; u.pickT = 0;
     return;
   }

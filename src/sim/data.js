@@ -6,7 +6,7 @@ export const STANCE_EYE = [1.6, 0.95, 0.36];      // eye height
 export const STANCE_EXPOSE = [1, 0.68, 0.34];     // share of the body a bullet can find
 export const STANCE_SPOT = [1, 0.7, 0.45];        // how easily he is seen
 export const STANCE_AIM = [0.85, 1, 1.15];        // steadier the lower he is
-export const OK = 0, DOWN = 1, DEAD = 2;          // a man's state: fit, down (out of the fight), dead
+export const OK = 0, DOWN = 1, DEAD = 2, WITHDRAWN = 3;
 
 // Weapons. eff: effective range; range: maximum; rate: seconds between bursts at mid range; burst: rounds;
 // acc: chance scale per round; sup: suppression per round; lethal: share of hits that kill outright (the rest put
@@ -276,9 +276,23 @@ export const WADI_WIRE = {
   belts: [[292, 490], [308, 512]], // world y and gate opening centre
 };
 
+const WADI_FIRST_LIGHT = 1200;
+export const WADI_WAVES = {
+  firstLight: WADI_FIRST_LIGHT,
+  lull: 45, arrivalEvery: 20, arrivalGap: 2, stagingDepth: 8,
+  exitRadius: 14, rerouteEvery: 4,
+  schedule: [
+    { start: 0, limit: 175, force: { fighter: 2, rpg: 1 } },
+    { start: 220, limit: 175, force: { fighter: 3, rpg: 1, technical: 1 } },
+    { start: 440, limit: 175, force: { fighter: 4, rpg: 2, technical: 1 } },
+    { start: 660, limit: 175, force: { fighter: 5, rpg: 2, technical: 2 } },
+    { start: 880, limit: 250, force: { fighter: 6, rpg: 3, technical: 2 }, finalRush: true },
+  ],
+};
+
 export const WADI_LIGHT = {
   // Seconds on the battle clock, including lulls and the first-light transition.
-  ambient: [[0, 0.55], [220, 0.40], [440, 0.28], [660, 0.18], [880, 0.10], [1140, 0.04], [1200, 0.55]],
+  ambient: [[0, 0.55], [220, 0.40], [440, 0.28], [660, 0.18], [880, 0.10], [1140, 0.04], [WADI_FIRST_LIGHT, 0.55]],
   // The display keeps some exposure even at the darkest playable light level.
   nightSky: {
     light: 0.04, tint: [0.80, 0.91, 1.12], ambient: 0.38, desaturation: 0.72,

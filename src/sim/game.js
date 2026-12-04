@@ -8,7 +8,7 @@ import { FIRE_MODES, supportsFireControl } from './fire-control.js';
 import { firingPositionTargets, firingPositionQuality } from './firing-position.js';
 import { F } from '../world/terrain.js';
 import { Nav, MC, vehicleNavClass } from './nav.js';
-import { UNITS, VEHICLES, isVehicle, contactLabel, DEFAULT_FORCE, checkMarineForce, forceUnits, FORMS, formSlots, RULES, STANCE_H, STANCE_EYE, STANCE_SPOT, STAND, CROUCH, PRONE, OK, DEAD, WADI_WIRE } from './data.js';
+import { UNITS, VEHICLES, isVehicle, contactLabel, DEFAULT_FORCE, checkMarineForce, forceUnits, FORMS, formSlots, RULES, STANCE_H, STANCE_EYE, STANCE_SPOT, STAND, CROUCH, PRONE, OK, DEAD, WITHDRAWN, WADI_WIRE } from './data.js';
 import { stepCombat, stepShells, stepArtillery, callArtillery, throwSmoke, stepSmoke } from './combat.js';
 import { stepMorale } from './morale.js';
 import { stepVehicle, vehicleOrder, vehicleFireError, grenadeVolleyOrder, grenadeVolleyPlan } from './vehicles.js';
@@ -22,6 +22,7 @@ import { makeScenarioMap, SCENARIOS } from './scenarios.js';
 import { ambientLightAt, lightAt } from './light.js';
 import { launchFlare, planFlare, resupplyFlares, stepFlares } from './flares.js';
 import { isEmplacement, isResiteOrder, planResite, orderResite, stepResite } from './emplacements.js';
+import { createWadiWaves, stepWadiWaves } from './wadi-waves.js';
 
 const GOLD = 2.39996;
 const num = (v) => typeof v === 'number' && Number.isFinite(v);      // null, '' and undefined are not coordinates (+null is 0)
@@ -59,6 +60,7 @@ export class Game {
     this.control = setup?.objective === 'control';
     this.matchTime = setup?.matchTime ?? RULES.matchTime;
     this.lighting = setup?.lighting ?? null;
+    this.wave = setup?.waves ? createWadiWaves(setup.waves, seed) : null;
     this.marineForce = setup?.marineForce ?? null;
     this.lullUntil = null;
     this.lightFlashes = [];
@@ -792,7 +794,7 @@ export class Game {
         }
       }
       // the fallen are seen where they fell once anyone looks closely
-      for (const m of this.men) if (m.side === side && m.state !== OK && !m.bodySeen) for (const e of eyes) if (dist(e.x, e.y, m.x, m.y) < 45) { m.bodySeen = true; break; }
+      for (const m of this.men) if (m.side === side && m.state !== OK && m.state !== WITHDRAWN && !m.bodySeen) for (const e of eyes) if (dist(e.x, e.y, m.x, m.y) < 45) { m.bodySeen = true; break; }
     }
   }
   roughContacts(side) {
@@ -808,7 +810,7 @@ export class Game {
   contacts(side) {
     const out = [], t = this.t;
     for (const u of this.units) {
-      if (u.side === side || !u.lastSeen || !u.alive) continue;
+      if (u.side === side || !u.lastSeen || (!u.alive && u.withdrawnAt === undefined)) continue;
       const vis = u.visT > t, age = vis ? 0 : Math.max(1, Math.round(t - u.lastSeen.t));
       if (age > RULES.spot.lastSeen) continue;
       out.push({ id: 'c' + u.uid, uid: u.uid, kind: u.kind, x: vis ? u.x : u.lastSeen.x, y: vis ? u.y : u.lastSeen.y, age, men: u.lastSeen.men, moving: vis && u.moving, firing: vis && t - u.firedAt < 3, inBuilding: vis && u.bld >= 0, still: u.stood ? Math.round(u.lastSeen.t - u.stood.t) : 0 });
@@ -869,7 +871,10 @@ export class Game {
     }
     const objective = SCENARIOS.get(this.scenario)?.objective;
     if (objective === 'hold') {
-      if (this.t >= this.deadline) return end(this.flags[0].owner, 'TOC held at the deadline');
+      const owner = this.flags[0].owner;
+      const allWavesCleared = !this.wave || this.wave.history.length === this.wave.rules.schedule.length;
+      // The full TOC capture countdown and win/loss rules follow in T5.2.
+      if (this.t + 1e-8 >= this.deadline && (owner === A || allWavesCleared)) return end(owner, 'TOC held at the deadline');
       return;
     }
     if (objective === 'farm') {
@@ -915,6 +920,7 @@ export class Game {
       if (u.resite) stepResite(this, u);
     }
     this.stepFlags(dt);
+    stepWadiWaves(this);
     for (let i = this.fires.length - 1; i >= 0; i--) if (this.fires[i].until < this.t) this.fires.splice(i, 1);
     // The UI can drain events at any frame rate. Flash lifetime belongs to the fixed simulation clock.
     while (this.lightFlashes.length && this.lightFlashes[0].until <= this.t) this.lightFlashes.shift();
@@ -934,6 +940,7 @@ export class Game {
       if (u.kind === 'humvee') { mix(u.he); mix(u.smk); }
       if (u.flares !== undefined) mix(u.flares);
       if (u.resite) { mix(u.resite.position); mix(u.resite.readyAt); }
+      if (u.withdrawnAt !== undefined) mix(u.withdrawnAt);
     }
     for (const f of this.flags) mix(f.owner);
     for (const m of this.mines) { mix(m.x); mix(m.y); mix(m.kind === 'ap' ? 1 : 2); mix(m.spent ? 1 : 0); }
@@ -942,6 +949,14 @@ export class Game {
       for (const f of this.flares) { mix(f.x); mix(f.y); mix(f.start); mix(f.until); mix(f.phase); }
     }
     if (this.lullUntil !== null) mix(this.lullUntil);
+    if (this.wave) {
+      const { index, current, nextAt, history, flareCalls } = this.wave;
+      mix(index); mix(nextAt); mix(history.length); mix(flareCalls);
+      if (current) {
+        mix(current.nextArrival); mix(current.firstContactAt ?? -1); mix(Number(current.timedOut));
+        for (const a of current.arrivals) { mix(a.at); mix(a.x); mix(a.y); }
+      }
+    }
     return h;
   }
 }

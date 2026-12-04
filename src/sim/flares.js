@@ -51,6 +51,7 @@ export function launchFlare(g, side, u, order) {
     y = clamp(y + Math.sin(angle) * radius, 0, g.map.h - margin);
   }
   const start = g.t + aim.readyIn;
+  if (g.wave) g.wave.flareCalls++;
   g.flares.push({ type, side, x, y, start, until: start + aim.life, phase: g.rng() * TAU, announced: false });
   const text = type === 'illumination' ? 'Illumination requested' : `${u.id}: hand flare launched`;
   g.say(side, 'flare-call', text, aim.x, aim.y);

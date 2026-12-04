@@ -3,7 +3,7 @@ import { makeRelayRidge } from '../world/relay-ridge.js';
 import { makeMillCrossing } from '../world/mill-crossing.js';
 import { makeMarketWard } from '../world/market-ward.js';
 import { makeFobWadi } from '../world/fob-wadi.js';
-import { WADI_LIGHT, WADI_MARINES } from './data.js';
+import { WADI_LIGHT, WADI_MARINES, WADI_WAVES } from './data.js';
 
 export const SCENARIOS = new Map([
   ['farm', {
@@ -54,6 +54,7 @@ export const SCENARIOS = new Map([
   }],
   ['fob-wadi', {
     seed: 41, sky: 'dusk', objective: 'hold', makeMap: makeFobWadi, lighting: WADI_LIGHT,
+    waves: WADI_WAVES, matchTime: WADI_WAVES.firstLight,
     blueRole: 'defend', manualDeployment: true, sideNames: ['US Marines', 'Insurgents'],
     camera: { x: 500, y: 505, width: 720, height: 840 },
     forces: [WADI_MARINES.force, {}], marineForce: WADI_MARINES,
