@@ -301,6 +301,10 @@ export const WADI_SCRIPT = {
   crossDitchWait: 4, coverWait: 14, vehicleWait: 20, emplacementWait: 12, vehiclePushWave: 4,
 };
 
+export const WADI_DEFENCE = {
+  interval: 1, flareInterval: 12, flareLight: 0.48, flareSetback: 10, resiteGain: 24,
+};
+
 export const WADI_LIGHT = {
   // Seconds on the battle clock, including lulls and the first-light transition.
   ambient: [[0, 0.55], [220, 0.40], [440, 0.28], [660, 0.18], [880, 0.10], [WADI_DAWN, 0.04], [WADI_FIRST_LIGHT, 0.55]],
