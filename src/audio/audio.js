@@ -6,7 +6,7 @@
 // The page uses one facade, Sound: create() -> unlock() inside a gesture -> event() per sim event, frame() per frame.
 // The clips and their takes are named by assets/sfx/manifest.json (written by tools/gen_sfx.mjs), each mastered to a
 // fixed level for its category (guns -14 dBFS peak-RMS, explosions -8, impacts -22, UI -20, loops -24 mean).
-import { VEHICLES } from '../sim/data.js';
+import { VEHICLES, W } from '../sim/data.js';
 
 // gain: level in the mix; rev: reverb send; thump: sub-bass layer; debris: falling debris after the blast;
 // shock: muffle + camera shake when close; poly: voices of it at once; cat: the level a stand-in is synthesised at.
@@ -400,7 +400,8 @@ export class Sound {
       case 'shot': {
         const id = e.w === 'heavy machine gun' ? 'hmg_burst' : e.w === 'sniper rifle' ? 'sniper_shot' : e.w === 'coaxial MG' || e.w === 'machine gun' ? 'mg_burst' : 'rifle_burst', n = e.n || 1;
         // the two sides' weapons sit a little apart in pitch, and no two bursts are quite alike
-        const rate = (e.side === this.player ? 1.03 : 0.95) * rnd(0.96, 1.04);
+        const ak = game?.scenario === 'fob-wadi' && e.side === game.attacker && e.w === W.rifle.name;
+        const rate = (ak ? 0.83 : e.side === this.player ? 1.03 : 0.95) * rnd(0.96, 1.04);
         this.play(id, e.x, e.y, { rate });
         // more rounds than the clip holds (3 for the rifle, 8 for the machine gun): the clip again on its heels
         const per = id === 'mg_burst' ? 8 : id === 'rifle_burst' ? 3 : 1e9;
@@ -410,12 +411,14 @@ export class Sound {
       }
       case 'launch':
         this.play(e.w === 'tank gun' ? 'tank_cannon' : e.w === 'mortar' ? 'mortar_fire' : e.w === 'MK19 grenade launcher' ? 'mk19_fire' : 'rocket_launch',
-          e.x, e.y, { rate: rnd(0.95, 1.05) });
+          e.x, e.y, { rate: e.w === W.rpg.name ? rnd(1.12, 1.19) : rnd(0.95, 1.05) });
         this.warm(0.06, e.x, e.y);
         break;
       case 'explosion':
         // by blast radius: 5 m rocket, 8 m tank shell, 14 m artillery
-        this.play(e.r <= 6 ? 'explosion_small' : e.r <= 10 ? 'explosion_medium' : 'explosion_large', e.x, e.y, { vol: clamp(0.7 + 0.15 * (e.power || 1.6), 0.8, 1.2), rate: rnd(0.93, 1.07) });
+        this.play(e.r <= 6 ? 'explosion_small' : e.r <= 10 ? 'explosion_medium' : 'explosion_large', e.x, e.y, {
+          vol: clamp(0.7 + 0.15 * (e.power || 1.6), 0.8, 1.2), rate: e.w === W.rpg.name ? rnd(0.82, 0.89) : rnd(0.93, 1.07),
+        });
         this.warm(0.05 + 0.006 * (e.r || 5), e.x, e.y);
         break;
       case 'incoming':
@@ -423,6 +426,12 @@ export class Sound {
         this.play('shell_incoming', e.x, e.y, { fit: 1.4 / this.speed, rate: rnd(0.95, 1.05), bend: 0.3 });
         break;
       case 'flame': this.play('flame_burst', e.x, e.y, { rate: rnd(0.96, 1.04) }); break;
+      case 'flare-up': {
+        const hand = e.kind === 'flare';
+        this.play('mk19_fire', e.x, e.y, { vol: hand ? 0.64 : 0.52, rate: hand ? 1.35 : 1.18 });
+        this.play('flame_burst', e.x, e.y, { vol: hand ? 0.34 : 0.48, rate: hand ? 1.25 : 1.05, delay: 0.045 });
+        break;
+      }
       case 'breach': this.play('explosion_small', e.x, e.y, { vol: 0.52, rate: 1.25 }); break;
       case 'collapse':
         this.play('collapse', e.x, e.y, { vol: clamp(0.7 + (e.w || 10) * (e.h || 10) / 400, 0.8, 1.3), rate: rnd(0.9, 1.05) });
@@ -543,11 +552,13 @@ export class Sound {
       if (!spec || !u.alive) continue;
       if (u.side !== this.player && typeof u.visT === 'number' && typeof game.t === 'number' && !(u.visT > game.t)) continue;
       const sp = this.spatial(u.x, u.y), k = clamp(Math.abs(u.speed || 0) / spec.road, 0, 1);
-      const clip = 'engine_' + u.kind, recorded = u.kind === 'tank' || this.snd[clip]?.bufs.length;
-      const id = recorded ? clip : 'engine_tank';
+      const clip = 'engine_' + u.kind, technical = u.kind === 'technical';
+      const source = technical ? 'engine_humvee' : clip;
+      const recorded = u.kind === 'tank' || this.snd[source]?.bufs.length;
+      const id = recorded ? source : 'engine_tank';
       const key = 'eng' + (u.uid ?? u.side + '-' + u.id) + ':' + clip + ':' + id;
       // If a dedicated recording is unavailable, isolate the diesel rumble in the existing ElevenLabs loop.
-      const pitch = recorded ? 1 : u.kind === 'humvee' ? 1.26 : 0.91;
+      const pitch = technical ? (recorded ? 1.19 : 1.42) : recorded ? 1 : u.kind === 'humvee' ? 1.26 : 0.91;
       const filter = recorded ? 900 + 15000 * k : 370 + (u.kind === 'apc' ? 1200 : 710) * k;
       want[key] = 1;
       this.loop(key, id, sp.g * (0.35 + 0.65 * k) * (u.kind === 'tank' ? 1 : 0.78),

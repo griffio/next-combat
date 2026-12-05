@@ -54,6 +54,8 @@ The wheeled vehicle loops are filtered and pitch-shifted from the ElevenLabs rec
 - engine_apc_a.wav
 - engine_humvee_a.wav
 
+Hold the Wadi reuses the rifle burst, rocket launch and small explosion recordings with playback pitch adjustments. The technical uses the derived Humvee loop at a higher pitch, with the tank loop as a fallback. The flare pop and hiss use the built-in MK19 and flame effects.
+
 ## Spoken with ElevenLabs
 
 28 radio clips were made with the **ElevenLabs** Text to Speech API on the same free-tier account, under the same terms, in its stock voice "Daniel - Steady Broadcaster" (model eleven_multilingual_v2). The lines are defined in `VOICE` in `src/audio/audio.js`.

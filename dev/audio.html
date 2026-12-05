@@ -49,6 +49,7 @@
 </div>
 <script type="module">
 import { Sound, VOICE } from '../src/audio/audio.js';
+import { W } from '../src/sim/data.js';
 const $ = (id) => document.getElementById(id);
 const errors = [];
 const fail = (e) => { errors.push(String(e && e.stack || e)); $('errors').textContent = errors.join('\n'); };
@@ -69,13 +70,18 @@ const cam = { x: 500, y: 500, zoom: 6 }, at = { x: 560, y: 500 };
 const game = { t: 0, over: null, fires: [], units: [
   { uid: 0, kind: 'tank', side: 0, alive: true, x: 520, y: 520, speed: 3, visT: -1 },
   { uid: 1, kind: 'tank', side: 1, alive: true, x: 700, y: 300, speed: 0, visT: 1e9 } ] };
-const ev = (e) => { try { sound.event({ x: at.x, y: at.y, ...e }, game); } catch (err) { fail(err); } };
+const ev = (e, scene = game) => { try { sound.event({ x: at.x, y: at.y, ...e }, scene); } catch (err) { fail(err); } };
 const shot = (w, n, from = { x: at.x, y: at.y }, to = { x: cam.x + 3, y: cam.y + 2 }, side = 1) => ev({ type: 'shot', w, side, x: from.x, y: from.y, tx: to.x, ty: to.y, n, hit: false });
 const later = (s, f) => setTimeout(f, s * 1000 / +$('speed').value);
 
 const EVENTS = {
   'rifle burst': () => shot('assault rifle', 3), 'sniper': () => shot('sniper rifle', 1), 'coax MG': () => shot('coaxial MG', 8),
   'rocket launch': () => ev({ type: 'launch', w: 'rocket launcher', side: 0 }), 'tank gun': () => ev({ type: 'launch', w: 'tank gun', side: 0 }),
+  'Wadi AK burst': () => ev({ type: 'shot', w: W.rifle.name, n: 3, side: 1 }, { scenario: 'fob-wadi', attacker: 1 }),
+  'Wadi RPG launch': () => ev({ type: 'launch', w: W.rpg.name, side: 1 }),
+  'Wadi RPG impact': () => ev({ type: 'explosion', w: W.rpg.name, ...W.rpg.he }),
+  'Wadi hand flare': () => ev({ type: 'flare-up', kind: 'flare', side: 0 }),
+  'Wadi illumination flare': () => ev({ type: 'flare-up', kind: 'illumination', side: 0 }),
   'explosion r5': () => ev({ type: 'explosion', r: 5, power: 1.6, w: 'rocket launcher' }), 'explosion r8': () => ev({ type: 'explosion', r: 8, power: 2.4, w: 'tank gun' }),
   'explosion r14': () => ev({ type: 'explosion', r: 14, power: 2.4, w: 'artillery' }),
   'incoming + burst': () => { const p = { ...at }; ev({ type: 'incoming' }); later(1.4, () => ev({ type: 'explosion', ...p, r: 14, power: 2.4, w: 'artillery' })); },
@@ -99,6 +105,11 @@ const SCENES = {
   'fire mission (6 shells)': () => { const p = { ...at }; for (let i = 0; i < 6; i++) later(i * 1.6 + R(0, 0.4), () => { const q = { x: p.x + R(-17, 17), y: p.y + R(-17, 17) }; sound.event({ type: 'incoming', ...q }, game); later(1.4, () => sound.event({ type: 'explosion', ...q, r: 14, power: 2.4, w: 'artillery' }, game)); }); },
   'rounds past the camera': () => { for (let i = 0; i < 6; i++) later(i * 0.5, () => shot(i % 3 ? 'assault rifle' : 'coaxial MG', i % 3 ? 3 : 8, { x: cam.x - 220, y: cam.y + R(-20, 20) }, { x: cam.x + R(2, 14), y: cam.y + R(-6, 6) })); },
   'sniper, 600 m off': () => shot('sniper rifle', 1, { x: cam.x - 600, y: cam.y }, { x: cam.x + 4, y: cam.y + 3 }),
+  'Wadi technical engine · toggle': () => {
+    const index = game.units.findIndex(unit => unit.kind === 'technical');
+    if (index >= 0) game.units.splice(index, 1);
+    else game.units.push({ uid: 2, kind: 'technical', side: 1, alive: true, ...at, speed: 7, visT: Infinity });
+  },
 };
 const buttons = (host, map) => { for (const k in map) { const b = document.createElement('button'); b.textContent = k; b.onclick = () => { sound.unlock(); try { map[k](); } catch (e) { fail(e); } }; $(host).appendChild(b); } };
 buttons('events', EVENTS); buttons('scenes', SCENES);

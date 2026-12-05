@@ -1,4 +1,5 @@
 import assert from 'node:assert/strict';
+import { Sound } from '../src/audio/audio.js';
 import { explode } from '../src/sim/combat.js';
 import { checkForce, checkMarineForce, DEAD, forceCost, forceUnits, KINDS, OK, PRONE, RULES, STANCE_H, UNITS, VEHICLES, W, WADI_MARINES, WADI_WIRE } from '../src/sim/data.js';
 import { Game } from '../src/sim/game.js';
@@ -320,6 +321,47 @@ for (let i = 0; i < 6 / RULES.dt; i++) {
 assert.ok(technical.y < oldY - 5 && technical.alive, 'the technical drives as a wheeled vehicle');
 assert.equal(rpg.rockets, 2, 'the RPG team can fire through the ordinary order and combat paths');
 assert.ok(rpgLaunch);
+{
+  const sound = new Sound(), played = [], engines = [];
+  sound.ctx = { state: 'running', currentTime: 1 };
+  sound.play = (id, x, y, options) => played.push({ id, x, y, ...options });
+  sound.loop = (key, id, vol, options) => { if (key.startsWith('eng')) engines.push({ id, ...options }); };
+  sound.snd.engine_humvee = { bufs: [{}] };
+  for (const type of ['launch', 'explosion']) {
+    const event = reinforcements.events.find(e => e.type === type && e.w === W.rpg.name);
+    assert.ok(event, `RPG identity reaches the ${type} audio event`);
+    sound.event(event, reinforcements);
+  }
+  assert.deepEqual(played.map(e => e.id), ['rocket_launch', 'explosion_small']);
+  assert.ok(played[0].rate > 1.1 && played[1].rate < 0.9);
+
+  const shot = { type: 'shot', w: W.rifle.name, side: reinforcements.attacker, x: 500, y: 350, n: 3 };
+  sound.event(shot, reinforcements);
+  sound.event(shot, { ...reinforcements, scenario: null });
+  assert.ok(played[2].rate < played[3].rate, 'the Wadi attacker uses a lower rifle pitch');
+  sound.event({ type: 'flare-call', kind: 'flare', x: 500, y: 350 }, reinforcements);
+  assert.equal(played.length, 4, 'an order alone does not make the ignition sound');
+  sound.event({ type: 'flare-up', kind: 'flare', x: 501, y: 351 }, reinforcements);
+  assert.deepEqual(played.slice(4).map(({ id, x, y }) => [id, x, y]), [['mk19_fire', 501, 351], ['flame_burst', 501, 351]]);
+  assert.ok(played[5].delay > 0, 'the hiss follows the pop at the ignition position');
+
+  const frame = () => {
+    sound.ctx.currentTime += 0.25;
+    sound.frame({ cam: { x: technical.x, y: technical.y, zoom: 4 }, game: reinforcements });
+  };
+  const visT = technical.visT;
+  technical.visT = reinforcements.t;
+  frame();
+  assert.equal(engines.length, 0, 'a hidden technical has no engine loop');
+  technical.visT = reinforcements.t + 1;
+  frame();
+  assert.equal(engines[0].id, 'engine_humvee');
+  assert.ok(engines[0].rate > 0.78 + 0.5 * technical.speed / VEHICLES.technical.road);
+  sound.snd.engine_humvee.bufs.length = 0;
+  frame();
+  assert.equal(engines[1].id, 'engine_tank', 'a missing loop falls back to the tank engine');
+  technical.visT = visT;
+}
 reinforcements.roster.push(...builtinNames(setup.seed, 1));
 const armoured = reinforcements.spawn(reinforcements.defender, 'T1', 'tank', 505, 230, 0);
 const hull = armoured.hp;
@@ -499,4 +541,4 @@ assert.equal(lightAt(carrier.x, carrier.y, bailoutGame.t, bailoutGame), bailoutG
 bailoutGame.step();
 assert.ok(!bailoutGame.nav.passable(MC.WHEEL, carrier.x, carrier.y), 'the wreck obstructs vehicle pathing');
 
-console.log('Hold the Wadi passed: terrain, deployment, entry and gate movement, opening fog, Marine MG re-siting, and technical combat.');
+console.log('Hold the Wadi passed: terrain, deployment, entry and gate movement, opening fog, Marine MG re-siting, technical combat and audio.');

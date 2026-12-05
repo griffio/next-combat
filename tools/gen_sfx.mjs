@@ -616,6 +616,7 @@ function writeOut() {
     md.push('', 'The wheeled vehicle loops are filtered and pitch-shifted from the ElevenLabs recording `engine_tank_a.wav`.', '');
     for (const r of derived) md.push(`- ${r[0]}.wav`);
   }
+  md.push('', 'Hold the Wadi reuses the rifle burst, rocket launch and small explosion recordings with playback pitch adjustments. The technical uses the derived Humvee loop at a higher pitch, with the tank loop as a fallback. The flare pop and hiss use the built-in MK19 and flame effects.');
   if (spoken.length) {
     md.push('', '## Spoken with ElevenLabs', '');
     md.push(`${spoken.length} radio clips were made with the **ElevenLabs** Text to Speech API on the same free-tier account, under the same terms, in its stock voice${manifest.speech ? ` "${manifest.speech.voice}" (model ${manifest.speech.model})` : ''}. The lines are defined in \`VOICE\` in \`src/audio/audio.js\`.`, '');

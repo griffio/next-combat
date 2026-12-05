@@ -20,7 +20,7 @@ export const W = {
   hmg:    { name: 'heavy machine gun', eff: 340, range: 620, rate: 1.8, burst: 11, acc: 0.25, sup: 11, lethal: 0.5, aim: 0.7, softTarget: { chance: 0.24, crew: 0.22, hull: 14 } },
   sniper: { name: 'sniper rifle', eff: 500, range: 800, rate: 5, burst: 1, acc: 0.9, sup: 14, lethal: 0.75, aim: 2.2, fear: 5, softTarget: { chance: 0.40, crew: 0.75, hull: 0 } },
   rocket: ROCKET,
-  rpg:    { ...ROCKET, pen: 0, vsVeh: 0, softDamage: 45 },
+  rpg:    { ...ROCKET, name: 'RPG launcher', pen: 0, vsVeh: 0, softDamage: 45 },
   cannon: { name: 'tank gun', eff: 600, range: 1000, min: 20, rate: 6, burst: 1, acc: 0.85, sup: 0, aim: 1.2, proj: 420, he: { power: 2.4, r: 8 }, pen: 110, vsVeh: 120, vsStruct: 1.5 },
   coax:   { name: 'coaxial MG', eff: 400, range: 700, rate: 1.7, burst: 8, acc: 0.3, sup: 11, lethal: 0.5, aim: 0.4 },
   shell:  { name: 'artillery', he: { power: 2.4, r: 14 }, pen: 40, vsVeh: 90, vsStruct: 2 },
