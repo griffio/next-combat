@@ -39,7 +39,7 @@ while (!a.over && a.t < WADI_WAVES.firstLight + RULES.dt) {
     const counts = {};
     for (const [i, entry] of current.arrivals.entries()) {
       const laneCount = a.map.entryLanes.length;
-      close(entry.at, spec.start + Math.floor(i / laneCount) * WADI_WAVES.arrivalEvery + (i % laneCount) * WADI_WAVES.arrivalGap);
+      close(entry.at, spec.start + Math.floor(i / laneCount) * (spec.arrivalEvery ?? WADI_WAVES.arrivalEvery) + (i % laneCount) * WADI_WAVES.arrivalGap);
       assert.ok(a.nav.passable(entry.kind === 'technical' ? MC.WHEEL : MC.INF, entry.x, entry.y));
       counts[entry.kind] = (counts[entry.kind] ?? 0) + 1;
     }

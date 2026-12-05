@@ -286,14 +286,19 @@ export const WADI_OBJECTIVE = {
 export const WADI_WAVES = {
   firstLight: WADI_FIRST_LIGHT,
   lull: 45, arrivalEvery: 20, arrivalGap: 2, stagingDepth: 8,
-  exitRadius: 14, rerouteEvery: 4,
+  exitRadius: 14, screenedExitRadius: 8, rerouteEvery: 4,
   schedule: [
-    { start: 0, limit: 175, force: { fighter: 2, rpg: 1 } },
-    { start: 220, limit: 175, force: { fighter: 3, rpg: 1, technical: 1 } },
-    { start: 440, limit: 175, force: { fighter: 4, rpg: 2, technical: 1 } },
-    { start: 660, limit: 175, force: { fighter: 5, rpg: 2, technical: 2 } },
-    { start: 880, limit: 250, force: { fighter: 6, rpg: 3, technical: 2 }, finalRush: true },
+    { start: 0, limit: 150, force: { fighter: 2, rpg: 1 } },
+    { start: 220, limit: 150, force: { fighter: 3, rpg: 1, technical: 1 } },
+    { start: 440, limit: 150, force: { fighter: 4, rpg: 2, technical: 1 } },
+    { start: 660, limit: 150, force: { fighter: 5, rpg: 2, technical: 2 } },
+    { start: 880, limit: 220, arrivalEvery: 15, force: { fighter: 6, rpg: 3, technical: 2 }, finalRush: true },
   ],
+};
+
+export const WADI_SCRIPT = {
+  interval: 1, waypointRadius: 12, progressDistance: 3, stalledAfter: 12, retryAfter: 4,
+  crossDitchWait: 4, coverWait: 14, vehicleWait: 20, emplacementWait: 12, vehiclePushWave: 4,
 };
 
 export const WADI_LIGHT = {

@@ -183,7 +183,7 @@ class App {
       this.tactics = false;
       this.perf.setMap(g.map);
     }
-    this.tier = tier; this.scripted = [(!setup || g.control) && Q.has('autoplay') && !this.perf?.firefight ? new ScriptedCommander(g, 0) : null, g.marineForce ? null : new ScriptedCommander(g, 1)];
+    this.tier = tier; this.scripted = [(!setup || g.control) && Q.has('autoplay') && !this.perf?.firefight ? new ScriptedCommander(g, 0) : null, new ScriptedCommander(g, 1)];
     if (deployment) restoreDeployment(g, deployment);
     this.remote = null; this.downLog = []; this.intercepts = [];
     this.deploying = (!setup || setup.manualDeployment === true) && !deployment && !this.perf && !Q.has('autoplay') && Q.get('deploy') !== '0'; this.mineMode = null; this.dragUnit = null; this.deploymentView = null;

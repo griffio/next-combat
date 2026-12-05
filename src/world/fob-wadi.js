@@ -12,6 +12,15 @@ const ENTRY_LANES = [
   { id: 'centre', name: 'North Pass', spawn: [500, 791], waypoints: [[496, 753], [515, 710], [529, 680]] },
   { id: 'east', name: 'East Terraces', spawn: [660, 792], waypoints: [[646, 750], [621, 708], [591, 670]] },
 ];
+const WAVE_WAYPOINTS = {
+  crossDitch: { west: [459, W.crossDitch.y], centre: [503, W.crossDitch.y], east: [550, W.crossDitch.y] },
+  cover: { west: [451, 426], centre: [554, 414], east: [565, 518] },
+  gravel: { west: [474, 602], centre: [501, 598], east: [529, 601] },
+  approach: [[503, 315], [476, 322], [530, 322]],
+  insideGate: [[501, 268], [506, 255]],
+  objective: [[TOC.x, TOC.y + 10], [485, 220], [515, 220]],
+  withdrawal: [[488, 480], [500, 480], [512, 480]],
+};
 const TRACKS = [TRACK, ...[ENTRY_LANES[0], ENTRY_LANES[2]].map(lane => ({
   w: 5, pts: [lane.spawn, ...lane.waypoints],
 }))];
@@ -239,7 +248,7 @@ function buildWadi(seed) {
     spawns: { defend: { face: Math.PI / 2, inf: [[457, 271], [542, 271], [500, 210], [483, 237]],
       sniper: TOWERS.map(([x, y]) => [x, y]), mg: positions.filter(p => p.kind === 'nest').map(p => [p.x, p.y]) },
     attack: { face: -Math.PI / 2 } },
-    entryLanes: ENTRY_LANES,
+    entryLanes: ENTRY_LANES, waveWaypoints: WAVE_WAYPOINTS,
     threats: [{ x: 500, y: 780 }, { x: TOC.x, y: TOC.y }],
     trees: [], positions, walls: [], hedges: [], roads: TRACKS,
     scenery: { wadi: true, props, perfViews: [

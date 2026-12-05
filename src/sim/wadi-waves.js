@@ -1,5 +1,5 @@
 import { dist, makeRng } from '../util.js';
-import { isVehicle, OK, UNITS, WITHDRAWN } from './data.js';
+import { isVehicle, OK, STAND, STANCE_H, UNITS, VEHICLES, WITHDRAWN } from './data.js';
 import { MC, vehicleNavClass } from './nav.js';
 import { fleeAlong } from './morale.js';
 import { abandonTechnical } from './combat.js';
@@ -27,7 +27,8 @@ function startWave(g, wave) {
     const j = wave.rng.int(0, i);
     [lanes[i], lanes[j]] = [lanes[j], lanes[i]];
   }
-  const { arrivalEvery, arrivalGap, stagingDepth } = wave.rules;
+  const { arrivalGap, stagingDepth } = wave.rules;
+  const arrivalEvery = spec.arrivalEvery ?? wave.rules.arrivalEvery;
   // Fill each arrival packet with one group per lane. Mix kinds between packets.
   const remaining = { ...spec.force };
   const arrivals = [];
@@ -77,7 +78,7 @@ function leaveMap(g, u) {
   }
 }
 
-function atScreenedExit(g, rules, u, depth) {
+function atLaneExit(g, rules, u, depth) {
   if (u.visT > g.t) return false;
   return g.map.entryLanes.some(({ spawn: [x, y] }) => {
     const crest = y - rules.stagingDepth;
@@ -85,6 +86,12 @@ function atScreenedExit(g, rules, u, depth) {
     return u.men.every(m => m.state !== OK ||
       (m.visT <= g.t && m.y >= crest && dist(m.x, m.y, u.x, u.y) <= rules.exitRadius));
   });
+}
+
+function screenedAt(g, eyes, x, y, height) {
+  const floor = g.T.groundAt(x, y);
+  return eyes.every(eye => dist(eye.x, eye.y, x, y) > eye.R ||
+    g.T.los(eye.x, eye.y, eye.z, x, y, floor, floor + height, eye.ig).frac === 0);
 }
 
 function withdraw(g, rules, arrival, u) {
@@ -104,21 +111,34 @@ function withdraw(g, rules, arrival, u) {
     if (!isVehicle(u.kind)) g.setFireMode(u.side, u.id, 'hold');
   }
   // Depart only behind a crest and after the last fit man has reached the exit unseen.
-  if (atScreenedExit(g, rules, u, arrival.depth)) {
+  if (atLaneExit(g, rules, u, arrival.depth)) {
     leaveMap(g, u);
     return;
   }
-  if (u.path || !due(g.t, u.wadiExit.retryAt)) return;
+  if (!due(g.t, u.wadiExit.retryAt)) return;
   u.wadiExit.retryAt = g.t + rules.rerouteEvery;
-  const ordered = [...lanes].sort((a, b) => dist(u.x, u.y, ...a.spawn) - dist(u.x, u.y, ...b.spawn));
-  for (const lane of ordered) {
-    const path = g.nav.find(cls, u.x, u.y, ...lane.spawn);
+  const height = VEHICLES[u.kind]?.height ?? STANCE_H[STAND];
+  const nearby = g.map.waveWaypoints.withdrawal.filter(([x, y]) => u.y <= y + rules.screenedExitRadius &&
+    g.nav.passable(cls, x, y));
+  const eyes = nearby.length ? g.eyes(g.defender) : [];
+  const screened = nearby.filter(point => screenedAt(g, eyes, ...point, height));
+  if (screened.some(point => dist(u.x, u.y, ...point) <= rules.screenedExitRadius) &&
+    u.visT <= g.t && screenedAt(g, eyes, u.x, u.y, height) &&
+    u.men.every(m => m.state !== OK || (m.visT <= g.t && screenedAt(g, eyes, m.x, m.y, height)))) {
+    leaveMap(g, u);
+    return;
+  }
+  if (u.path) return;
+  const ordered = [...screened, ...lanes.map(lane => lane.spawn)]
+    .sort((a, b) => dist(u.x, u.y, ...a) - dist(u.x, u.y, ...b));
+  for (const point of ordered) {
+    const path = g.nav.find(cls, u.x, u.y, ...point);
     if (!path || path.partial || path.length < 2) continue;
     if (!isVehicle(u.kind)) {
       fleeAlong(g, u, path);
       break;
     }
-    if (g.order(u.side, u.id, { type: 'rush', x: lane.spawn[0], y: lane.spawn[1] }).ok) break;
+    if (g.order(u.side, u.id, { type: 'rush', x: point[0], y: point[1] }).ok && u.path) break;
   }
 }
 

@@ -6,12 +6,14 @@ import { MC } from './nav.js';
 import { W, RULES, isVehicle } from './data.js';
 import { placeMine } from './mines.js';
 import { transportStopped } from './transport.js';
+import { WadiScript } from './wadi-script.js';
 
 const INF = (u) => u.kind === 'rifle' || u.kind === 'commando';
 
 export class ScriptedCommander {
   constructor(g, side) {
     this.g = g; this.side = side; this.role = g.sides[side].role;
+    this.wadi = g.wave && side === g.attacker ? new WadiScript(this) : null;
     this.acc = 4; this.jobs = new Map(); this.scouts = new Map();
     this.seq = g.flags.map(f => f.id);
     if (g.seed % 2 === 0) this.seq.reverse();      // the attacker's order of objectives
@@ -79,6 +81,7 @@ export class ScriptedCommander {
   }
 
   tick(dt) {
+    if (this.wadi) return this.wadi.tick();
     if (this.g.over || this.g.marineForce || (this.acc += dt) < 5) return;
     this.acc = 0;
     if (!this.g.units.length) return;
