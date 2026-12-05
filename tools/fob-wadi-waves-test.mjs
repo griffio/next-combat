@@ -1,7 +1,8 @@
 import assert from 'node:assert/strict';
-import { DEAD, DOWN, OK, RULES, WADI_LIGHT, WADI_WAVES, WITHDRAWN } from '../src/sim/data.js';
+import { DEAD, DOWN, OK, RULES, WADI_LIGHT, WADI_WAVES, WADI_WIRE, WITHDRAWN } from '../src/sim/data.js';
 import { Game } from '../src/sim/game.js';
 import { MC } from '../src/sim/nav.js';
+import { stepWadiWaves } from '../src/sim/wadi-waves.js';
 import { BattleReview, restoreDeployment, saveDeployment } from '../src/ui/battle-review.js';
 
 const seed = 41, scenario = 'fob-wadi';
@@ -75,6 +76,7 @@ assert.equal(lulls.length, 4);
 assert.equal(a.wave.history.length, 5);
 assert.deepEqual(a.wave.history.map(w => w.withdrew), [3, 5, 7, 9, 11]);
 assert.deepEqual(a.wave.history.map(w => w.flares), [1, 0, 0, 0, 0]);
+assert.ok(a.log.some(e => e.type === 'flare-up' && e.side === a.defender && e.text === 'Flares up'));
 assert.ok(a.wave.history.every(w => w.timedOut && w.losses.every(n => n === 0)));
 assert.equal(review.events.filter(e => e.type === 'wave-clear').length, 5, 'wave summaries are paired with review milestones');
 const attackers = a.units.filter(u => u.side === a.attacker);
@@ -87,6 +89,28 @@ assert.deepEqual(a.contacts(a.defender), []);
 const changed = new Game({ scenario, seed: 8 });
 changed.step();
 assert.notDeepEqual(changed.wave.current.arrivals.map(e => e.lane), plan[0]);
+
+const radio = new Game({ scenario, seed });
+radio.step();
+const arrival = radio.units[radio.wave.current.arrivals[0].uid], sentryTarget = arrival.men[0];
+const [inner, outer] = WADI_WIRE.belts.map(([y]) => y);
+Object.assign(sentryTarget, { x: 500, y: inner - WADI_WIRE.width });
+arrival.firedAt = radio.t;
+stepWadiWaves(radio);
+assert.ok(!radio.log.some(e => e.type === 'wadi-wire' || e.type === 'wave-contact'), 'hidden movement and firing do not report a contact or breach');
+arrival.roughContact = { x: 500, y: outer, t: radio.t };
+stepWadiWaves(radio);
+assert.ok(radio.log.some(e => e.type === 'wave-contact' && e.side === radio.defender && e.text === 'Contact front'));
+sentryTarget.visT = radio.t + RULES.spot.hold;
+sentryTarget.y = (inner + outer) / 2;
+stepWadiWaves(radio);
+assert.ok(!radio.log.some(e => e.type === 'wadi-wire'), 'a spotted enemy between the belts has not passed the wire');
+sentryTarget.y = inner - WADI_WIRE.width;
+stepWadiWaves(radio);
+stepWadiWaves(radio);
+const warnings = radio.log.filter(e => e.type === 'wadi-wire');
+assert.equal(warnings.length, 1);
+assert.deepEqual(warnings[0], { t: +radio.t.toFixed(1), side: radio.defender, type: 'wadi-wire', text: 'Wire breached', x: 500, y: sentryTarget.y });
 
 const retreat = new Game({ scenario, seed });
 retreat.step();

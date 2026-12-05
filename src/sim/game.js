@@ -954,6 +954,7 @@ export class Game {
       mix(index); mix(nextAt); mix(history.length); mix(flareCalls);
       if (current) {
         mix(current.nextArrival); mix(current.firstContactAt ?? -1); mix(Number(current.timedOut));
+        mix(Number(current.contactReported)); mix(Number(current.wireReported));
         for (const a of current.arrivals) { mix(a.at); mix(a.x); mix(a.y); }
       }
     }

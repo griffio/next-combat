@@ -16,6 +16,7 @@ import { ActionMenu } from './action-menu.js';
 const $ = (id) => document.getElementById(id);
 const esc = (s) => String(s).replace(/[&<>"]/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;' }[c]));
 const mmss = (s) => { s = Math.max(0, Math.round(s)); return `${Math.floor(s / 60)}:${String(s % 60).padStart(2, '0')}`; };
+const WADI_WAVE_PHASE = { ready: 'Ready', inbound: 'Inbound', engaged: 'Engaged', lull: 'Lull', cleared: 'Cleared' };
 export const TIER_NAMES = { recruit: 'Recruit (scripted)', regular: 'Regular · Haiku 5.5', veteran: 'Veteran · Sonnet 5.5', elite: 'Elite · Opus 5.5' };
 
 const forceText = (f) => KINDS.filter(k => f[k]).map(k => `${f[k]} ${UNITS[k].short.toLowerCase()}`).join(', ');
@@ -163,6 +164,8 @@ export class Hud {
 
   newGame(g) {
     const setup = SCENARIOS.get(g.scenario);
+    $('hud').classList.toggle('wadi-hud', !!g.wave);
+    $('wadi-status').classList.toggle('hidden', !g.wave);
     $('deploy-copy').textContent = setup?.manualDeployment ? setup.briefing : g.sides[this.app.side].role === 'defend'
       ? 'Drag teams into buildings, trenches or foxholes to preview sightlines. Choose a mine type and tap clear ground inside your zone. Friendly troops can pass over your mines.'
       : 'Drag a team inside the marked zone to preview sightlines before dropping it, or select a team and tap the ground. Fire lanes tests overlap with other selected teams.';
@@ -190,6 +193,17 @@ export class Hud {
       const optional = g.church && f !== g.church ? '<small>Optional</small>' : '';
       return `<button class="flag" data-f="${f.id}" title="Go to ${esc(f.name)}">${esc(f.name)}${optional}<i></i></button>`;
     }).join('');
+  }
+
+  updateWadiStatus(g, side) {
+    const { current, phase, rules } = g.wave;
+    const active = phase === 'inbound' || phase === 'engaged';
+    const status = active && current?.timedOut ? 'Withdrawing' : active && !current?.contactReported ? 'Inbound' : WADI_WAVE_PHASE[phase];
+    const wave = `Wave ${current?.number ?? 1}/${rules.schedule.length} · ${status}`;
+    if ($('wadi-wave').textContent !== wave) $('wadi-wave').textContent = wave;
+    $('wadi-light').textContent = `${Math.round(g.ambientLight * 100)}%`;
+    $('wadi-hand-flares').textContent = g.units.reduce((total, u) => u.side === side && u.alive ? total + (u.flares ?? 0) : total, 0);
+    $('wadi-illumination').textContent = g.illumination.left;
   }
 
   update(invalidateView = true) {
@@ -238,6 +252,7 @@ export class Hud {
     guide.querySelector('span').textContent = feedback ? feedback.detail : guideDetail;
     guide.querySelector('small').textContent = feedback ? feedback.foot : 'Right-click: move / attack · Space: pause and plan · T: terrain';
     $('terrain-key').classList.toggle('hidden', !app.tactics || !!observer || !!app.lanesOn);
+    if (g.wave) this.updateWadiStatus(g, app.side);
     const wadi = g.wadiObjective, overrun = wadi?.overrunLeft ?? null;
     const left = overrun ?? (g.deadline - g.t);
     const phase = g.church ? (churchLost ? 'Retake' : holdingChurch ? 'Hold' : 'Capture')
@@ -245,9 +260,13 @@ export class Hud {
       : wadi?.dawnUntil != null ? 'First light' : '';
     if ($('clock-phase').textContent !== phase) $('clock-phase').textContent = phase;
     $('clock-time').textContent = mmss(g.church || wadi ? Math.ceil(left - 1e-8) : left);
-    $('clock').classList.toggle('holding', holdingChurch);
-    $('clock').classList.toggle('retake', churchLost || overrun !== null);
-    $('clock').classList.toggle('low', left < (holdingChurch ? 30 : 180));
+    const clock = $('clock');
+    clock.classList.toggle('holding', holdingChurch);
+    clock.classList.toggle('retake', churchLost || overrun !== null);
+    clock.classList.toggle('low', left < (holdingChurch ? 30 : 180));
+    clock.classList.toggle('wadi-overrun', overrun !== null);
+    clock.classList.toggle('wadi-contested', overrun !== null && wadi.contested);
+    clock.title = overrun === null ? 'Time left' : wadi.contested ? 'TOC overrun countdown paused' : 'Time until the TOC is overrun';
     for (const f of g.flags) {
       const el = $('flags').querySelector(`[data-f="${f.id}"]`);
       el.className = f.owner < 0 ? 'flag' : 'flag s' + f.owner;
@@ -324,14 +343,17 @@ export class Hud {
     else hq.textContent = `Enemy HQ · ${TIER_NAMES[rc.tier]} · ` + (rc.pending ? 'thinking…' : rc.stats.ok ? `last orders ${Math.round(g.t - rc.planAt)} s ago (${(rc.stats.lastMs / 1000).toFixed(1)} s to think)` : 'waiting');
     hq.classList.toggle('down', !!(rc && rc.standIn));
     // new log lines our side would know of
+    let radio = false;
     for (; this.logI < g.log.length; this.logI++) {
       const e = g.log[this.logI]; if (e.type === 'spotted' || e.type === 'ambush') continue; if (e.side >= 0 && e.side !== app.side) continue;
+      if (g.wave && (e.type === 'wave-contact' || e.type === 'flare-up' || e.type === 'wadi-wire')) radio = true;
       const ours = /^Blue/.test(e.text);
-      const cls = e.type === 'casualty' || (e.type === 'wiped' && ours) || (e.type === 'tankdead' && ours) ? 'bad' : e.type === 'flag' ? (ours ? 'good' : 'bad') : (e.type === 'wiped' || e.type === 'tankdead') ? 'good' : e.type === 'end' ? '' : 'warn';
+      const cls = e.type === 'casualty' || e.type === 'wadi-wire' || (e.type === 'wiped' && ours) || (e.type === 'tankdead' && ours) ? 'bad' : e.type === 'flag' ? (ours ? 'good' : 'bad') : (e.type === 'wiped' || e.type === 'tankdead') ? 'good' : e.type === 'end' ? '' : 'warn';
       if (e.type !== 'end') this.feed(e.text, cls);
     }
     const reports = app.contactAlerts && app.contactAlerts.flush(app.time);
-    if (reports) { for (const a of reports.alerts) this.feed(a.text, a.cls, a); if (reports.tone) app.ui('radio'); }
+    if (reports) for (const a of reports.alerts) this.feed(a.text, a.cls, a);
+    if (radio || reports?.tone) app.ui('radio');
   }
   feed(text, cls = '', at = null) {
     const f = $('feed'), d = document.createElement(at ? 'button' : 'div');

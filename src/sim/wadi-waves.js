@@ -1,5 +1,5 @@
 import { dist, makeRng } from '../util.js';
-import { isVehicle, OK, STAND, STANCE_H, UNITS, VEHICLES, WITHDRAWN } from './data.js';
+import { isVehicle, OK, RULES, STAND, STANCE_H, UNITS, VEHICLES, WADI_WIRE, WITHDRAWN } from './data.js';
 import { MC, vehicleNavClass } from './nav.js';
 import { fleeAlong } from './morale.js';
 import { abandonTechnical } from './combat.js';
@@ -14,9 +14,9 @@ export function createWadiWaves(rules, seed) {
   };
 }
 
-function announce(g, type, text) {
-  g.say(g.defender, type, text);
-  g.ev({ type, side: g.defender, wave: g.wave.index + 1 });
+function announce(g, type, text, at = null) {
+  g.say(g.defender, type, text, at?.x, at?.y);
+  g.ev({ type, side: g.defender, wave: g.wave.index + 1, ...(at && { x: at.x, y: at.y }) });
 }
 
 function startWave(g, wave) {
@@ -49,6 +49,7 @@ function startWave(g, wave) {
   wave.current = {
     number: wave.index + 1, startsAt, timeoutAt: startsAt + spec.limit, finalRush: !!spec.finalRush,
     arrivals, nextArrival: 0, firstContactAt: null, timedOut: false,
+    contactReported: false, wireReported: false,
     lostAtStart: g.sides.map(s => s.lost), flaresAtStart: wave.flareCalls,
   };
   wave.phase = 'inbound';
@@ -142,6 +143,31 @@ function withdraw(g, rules, arrival, u) {
   }
 }
 
+function reportContacts(g, current) {
+  if (current.contactReported && current.wireReported) return;
+  const [west, east] = WADI_WIRE.limits;
+  const innerWire = WADI_WIRE.belts[0][0] - WADI_WIRE.width / 2;
+  const seenInside = target => target.visT > g.t && target.y < innerWire && target.x >= west && target.x <= east;
+  for (const { uid } of current.arrivals) {
+    if (uid === null) continue;
+    const unit = g.units[uid];
+    const reported = unit.lastSeen || g.t - (unit.roughContact?.t ?? -Infinity) < RULES.spot.roughLife;
+    if (!current.contactReported && reported) {
+      current.contactReported = true;
+      announce(g, 'wave-contact', 'Contact front');
+    }
+    if (!current.wireReported && unit.alive && unit.carrierUid == null) {
+      const breach = isVehicle(unit.kind) ? (seenInside(unit) ? unit : null)
+        : unit.men.find(man => man.state === OK && seenInside(man));
+      if (breach) {
+        current.wireReported = true;
+        announce(g, 'wadi-wire', 'Wire breached', breach);
+      }
+    }
+    if (current.contactReported && current.wireReported) return;
+  }
+}
+
 export function stepWadiWaves(g) {
   const wave = g.wave;
   if (!wave) return;
@@ -159,14 +185,14 @@ export function stepWadiWaves(g) {
     unit.wave = current.number;
     unit.entryLane = entry.lane;
   }
-  if (wave.phase === 'inbound' && arrivals.some(({ uid }) => {
+  reportContacts(g, current);
+  if (wave.phase === 'inbound' && (current.contactReported || arrivals.some(({ uid }) => {
     if (uid === null) return false;
     const u = g.units[uid];
     return u.lastSeen || u.hitAt >= current.startsAt || u.firedAt >= current.startsAt || u.firedT >= current.startsAt;
-  })) {
+  }))) {
     wave.phase = 'engaged';
     current.firstContactAt = g.t;
-    announce(g, 'wave-contact', `Contact in wave ${current.number}`);
   }
   const live = arrivals.filter(({ uid }) => uid !== null && g.units[uid].alive);
   if (live.length && !current.timedOut && due(g.t, current.timeoutAt)) {

@@ -35,6 +35,19 @@ button:disabled { opacity: 0.4; cursor: default; }
 #clock.holding { border-color: var(--blue); }
 #clock.retake { border-color: var(--red); }
 #clock-phase:not(:empty) { margin-right: 7px; color: var(--dim); font-size: 11px; text-transform: uppercase; }
+#clock.wadi-overrun { color: var(--ink); background: #45231f; box-shadow: inset 3px 0 var(--red); font-weight: 600; }
+#clock.wadi-overrun #clock-phase { color: #ffd0c5; }
+#clock.wadi-contested { background: #3b321c; border-color: var(--amber); box-shadow: inset 3px 0 var(--amber); }
+#clock.wadi-contested #clock-phase { color: #ffe1a2; }
+#hud.wadi-hud #topbar { position: relative; top: auto; left: auto; right: auto; margin: calc(6px + var(--sat)) calc(8px + var(--sar)) 0 calc(8px + var(--sal)); }
+#hud #wadi-status {
+  display: flex; flex-wrap: wrap; gap: 4px 14px; align-items: center; width: fit-content;
+  margin: 6px calc(8px + var(--sar)) 0 calc(8px + var(--sal)); padding: 6px 10px;
+  background: var(--panel); border: 1px solid var(--line); border-radius: 4px;
+  color: var(--dim); font-size: 12px; font-variant-numeric: tabular-nums; pointer-events: none;
+}
+#wadi-status span { white-space: nowrap; }
+#wadi-status strong, #wadi-status b { color: var(--ink); font-weight: 600; }
 #flags { display: flex; gap: 6px; }
 .flag { background: var(--panel); border: 1px solid var(--line); border-left: 5px solid var(--dim); border-radius: 4px; padding: 4px 9px; font-size: 13px; text-transform: uppercase; letter-spacing: 0.05em; position: relative; overflow: hidden; }
 .flag.s0 { border-left-color: var(--blue); } .flag.s1 { border-left-color: var(--red); }
@@ -50,6 +63,8 @@ button:disabled { opacity: 0.4; cursor: default; }
 #feed { position: absolute; left: calc(10px + var(--sal)); top: calc(58px + var(--sat)); width: min(46vw, 430px); display: flex; flex-direction: column; gap: 3px; pointer-events: none; }
 #feed div { background: rgba(20, 23, 15, 0.72); border-left: 3px solid var(--dim); padding: 3px 8px; font-size: 13px; animation: fade 9s forwards; }
 #feed div.bad { border-left-color: var(--red); } #feed div.good { border-left-color: var(--ok); } #feed div.warn { border-left-color: var(--amber); }
+#hud.wadi-hud #feed { position: relative; top: auto; left: auto; margin: 6px 0 0 calc(10px + var(--sal)); width: min(430px, calc(100vw - 20px - var(--sal) - var(--sar))); }
+#hud.wadi-hud #feed:empty { display: none; }
 #intercept { position: absolute; right: calc(10px + var(--sar)); top: calc(58px + var(--sat)); width: min(40vw, 380px); display: flex; flex-direction: column; gap: 3px; pointer-events: none; }
 #intercept div { background: rgba(38, 26, 12, 0.8); border-right: 3px solid var(--amber); padding: 4px 8px; font: 12px ui-monospace, "SF Mono", Menlo, monospace; color: #f1d9a8; text-align: right; animation: fade 16s forwards; }
 #intercept div b { color: var(--amber); font-weight: 600; }
@@ -124,6 +139,7 @@ button:disabled { opacity: 0.4; cursor: default; }
 #btn-arty b { color: var(--amber); margin-left: 4px; }
 /* deployment: a bar under the top bar while the player places his units */
 #deploy { position: absolute; left: 50%; transform: translateX(-50%); top: calc(54px + var(--sat)); width: min(820px, calc(100vw - 24px)); display: flex; flex-wrap: wrap; align-items: center; gap: 10px; background: rgba(24, 27, 18, 0.93); border: 1px solid var(--amber); border-radius: 5px; padding: 8px 10px 8px 14px; font-size: 13.5px; line-height: 1.35; box-shadow: 0 6px 20px rgba(0, 0, 0, 0.5); }
+#hud.wadi-hud #deploy { position: relative; top: auto; left: auto; transform: none; margin: 6px auto 0; }
 #deploy-copy { flex: 1; color: var(--dim); } #deploy b { color: var(--amber); font-weight: 600; letter-spacing: 0.06em; text-transform: uppercase; margin-right: 4px; }
 #deploy button { flex: none; white-space: nowrap; } #deploy .primary { min-height: 40px; font-size: 14px; }
 #mine-controls { display: flex; flex: 0 0 100%; flex-wrap: wrap; gap: 6px; border-top: 1px solid var(--line); padding-top: 7px; }
