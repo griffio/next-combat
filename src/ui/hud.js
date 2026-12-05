@@ -22,6 +22,10 @@ const WADI_TIMELINE = new Set([
   'wave-inbound', 'wave-contact', 'wave-withdrawal', 'wave-clear',
   'wadi-wire', 'wadi-overrun', 'wadi-contest', 'wadi-overrun-resume', 'wadi-recapture', 'wadi-dawn',
 ]);
+const WADI_OPENING_HINTS = new Map([
+  ['wave-inbound', 'Light up the cane fields to spot attackers. Choose Illumination or a rifle squad’s Hand flare.'],
+  ['flare-up', 'Flares reveal both sides. Keep the light ahead of your Marines.'],
+]);
 export const TIER_NAMES = { recruit: 'Recruit (scripted)', regular: 'Regular · Haiku 5.5', veteran: 'Veteran · Sonnet 5.5', elite: 'Elite · Opus 5.5' };
 
 const forceText = (f) => KINDS.filter(k => f[k]).map(k => `${f[k]} ${UNITS[k].short.toLowerCase()}`).join(', ');
@@ -240,6 +244,8 @@ export class Hud {
 
   newGame(g) {
     const setup = SCENARIOS.get(g.scenario);
+    this.wadiHints = g.wave ? { seen: new Set(), pending: [] } : null;
+    this.hint('');
     $('hud').classList.toggle('wadi-hud', !!g.wave);
     $('wadi-status').classList.toggle('hidden', !g.wave);
     $('deploy-copy').textContent = setup?.manualDeployment ? setup.briefing : g.sides[this.app.side].role === 'defend'
@@ -279,6 +285,20 @@ export class Hud {
     if ($('wadi-wave').textContent !== wave) $('wadi-wave').textContent = wave;
     $('wadi-light').textContent = `${Math.round(g.ambientLight * 100)}%`;
     $('wadi-hand-flares').textContent = g.units.reduce((total, u) => u.side === side && u.alive ? total + (u.flares ?? 0) : total, 0);
+  }
+
+  wadiOpening() {
+    const app = this.app, g = app.game;
+    return this.wadiHints && app.screen === 'battle' && !app.deploying && !app.perf &&
+      !app.scripted?.[0] && app.side === g.defender && g.started && !g.over &&
+      g.wave.current?.number === 1 && (g.wave.phase === 'inbound' || g.wave.phase === 'engaged');
+  }
+
+  showWadiHint() {
+    if (!this.wadiHints?.pending.length || !this.wadiOpening()) return;
+    const app = this.app;
+    if (app.armed || app.losTool || this.actionMenu?.target || $('hint').classList.contains('show')) return;
+    this.hint(this.wadiHints.pending.shift(), 6500, true);
   }
 
   update(invalidateView = true) {
@@ -430,9 +450,15 @@ export class Hud {
     else hq.textContent = `Enemy HQ · ${TIER_NAMES[rc.tier]} · ` + (rc.pending ? 'thinking…' : rc.stats.ok ? `last orders ${Math.round(g.t - rc.planAt)} s ago (${(rc.stats.lastMs / 1000).toFixed(1)} s to think)` : 'waiting');
     hq.classList.toggle('down', !!(rc && rc.standIn));
     // new log lines our side would know of
+    const openingHints = this.wadiOpening() ? this.wadiHints : null;
+    if (this.wadiHints && !openingHints && $('hint').classList.contains('wadi-opening')) this.hint('');
     let radio = false;
     for (; this.logI < g.log.length; this.logI++) {
       const e = g.log[this.logI]; if (e.type === 'spotted' || e.type === 'ambush') continue; if (e.side >= 0 && e.side !== app.side) continue;
+      if (openingHints && WADI_OPENING_HINTS.has(e.type) && !openingHints.seen.has(e.type)) {
+        openingHints.seen.add(e.type);
+        openingHints.pending.push(WADI_OPENING_HINTS.get(e.type));
+      }
       if (g.wave && (e.type === 'wave-contact' || e.type === 'flare-up' || e.type === 'wadi-wire')) radio = true;
       const ours = /^Blue/.test(e.text);
       const cls = e.type === 'casualty' || e.type === 'wadi-wire' || (e.type === 'wiped' && ours) || (e.type === 'tankdead' && ours) ? 'bad' : e.type === 'flag' ? (ours ? 'good' : 'bad') : (e.type === 'wiped' || e.type === 'tankdead') ? 'good' : e.type === 'end' ? '' : 'warn';
@@ -441,6 +467,7 @@ export class Hud {
     const reports = app.contactAlerts && app.contactAlerts.flush(app.time);
     if (reports) for (const a of reports.alerts) this.feed(a.text, a.cls, a);
     if (radio || reports?.tone) app.ui('radio');
+    this.showWadiHint();
   }
   feed(text, cls = '', at = null) {
     const f = $('feed'), d = document.createElement(at ? 'button' : 'div');
@@ -457,7 +484,16 @@ export class Hud {
   }
   intercept(text) { const f = $('intercept'), d = document.createElement('div'); d.innerHTML = `<b>INTERCEPT</b> ${esc(text)}`; f.appendChild(d); while (f.children.length > 3) f.firstChild.remove(); setTimeout(() => d.remove(), 16000); }
   // ms: take it down again after that long, unless something else has been put up since
-  hint(text, ms = 0) { const h = $('hint'); h.textContent = text || ''; h.classList.toggle('show', !!text); clearTimeout(this.hintT); if (text && ms) this.hintT = setTimeout(() => { if (h.textContent === text) this.hint(''); }, ms); }
+  hint(text, ms = 0, opening = false) {
+    const h = $('hint'); h.textContent = text || ''; h.classList.toggle('show', !!text);
+    h.classList.toggle('wadi-opening', opening);
+    clearTimeout(this.hintT);
+    if (text && ms) this.hintT = setTimeout(() => {
+      if (h.textContent !== text) return;
+      this.hint('');
+      this.showWadiHint();
+    }, ms);
+  }
 
   drawWaveDebrief(g) {
     const section = $('db-waves');

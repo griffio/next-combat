@@ -147,6 +147,7 @@ button:disabled { opacity: 0.4; cursor: default; }
 @media (max-width: 700px) { #deploy-copy { flex-basis: 100%; } }
 #hint { position: absolute; left: 50%; transform: translateX(-50%); bottom: calc(150px + var(--sab)); background: var(--panel); border: 1px solid var(--amber); border-radius: 4px; padding: 5px 12px; font-size: 13px; pointer-events: none; opacity: 0; transition: opacity 0.2s; max-width: calc(100vw - 24px); width: max-content; white-space: normal; text-align: center; }
 #hint.show { opacity: 1; }
+#hint.wadi-opening { position: relative; left: auto; bottom: auto; transform: none; margin: 6px auto 0; max-width: calc(100vw - 24px - var(--sal) - var(--sar)); }
 
 #action-menu {
   position: fixed; z-index: 5; pointer-events: none;
