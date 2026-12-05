@@ -233,6 +233,21 @@
     </section>
     <div class="actions db-actions"><button id="retry-scenario" type="button" class="primary hidden">Retry</button><button id="again" type="button" class="primary">Fight again</button></div>
     <div id="db-stats"></div>
+    <section id="db-waves" class="hidden" aria-labelledby="db-waves-title">
+      <h2 id="db-waves-title">Wave summary</h2>
+      <table aria-labelledby="db-waves-title" aria-describedby="db-wave-definition">
+        <thead><tr>
+          <th scope="col">Wave</th>
+          <th scope="col">Marine casualties</th>
+          <th scope="col">Insurgent casualties</th>
+          <th scope="col">Flares used</th>
+          <th scope="col">Contact time</th>
+        </tr></thead>
+        <tbody></tbody>
+      </table>
+      <p id="db-wave-definition" class="note">Contact time runs from first contact to the end of the wave or battle.</p>
+      <p id="db-wave-note" class="note hidden"></p>
+    </section>
     <h2>Your casualties</h2>
     <div id="db-roll"></div>
     <h2 id="db-timeline-title">What the enemy commander was thinking</h2>

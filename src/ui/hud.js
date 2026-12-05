@@ -9,6 +9,7 @@ import { MINES, minesLeft } from '../sim/mines.js';
 import { supportsFireControl } from '../sim/fire-control.js';
 import { SPECIAL } from '../sim/specialists.js';
 import { SCENARIOS } from '../sim/scenarios.js';
+import { countWadiCasualties, wadiWaveSummaries } from '../sim/wadi-waves.js';
 import { rosterHtml } from './roster.js';
 import { showBattleReview } from './debrief-map.js';
 import { ActionMenu } from './action-menu.js';
@@ -17,6 +18,10 @@ const $ = (id) => document.getElementById(id);
 const esc = (s) => String(s).replace(/[&<>"]/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;' }[c]));
 const mmss = (s) => { s = Math.max(0, Math.round(s)); return `${Math.floor(s / 60)}:${String(s % 60).padStart(2, '0')}`; };
 const WADI_WAVE_PHASE = { ready: 'Ready', inbound: 'Inbound', engaged: 'Engaged', lull: 'Lull', cleared: 'Cleared' };
+const WADI_TIMELINE = new Set([
+  'wave-inbound', 'wave-contact', 'wave-withdrawal', 'wave-clear',
+  'wadi-wire', 'wadi-overrun', 'wadi-contest', 'wadi-overrun-resume', 'wadi-recapture', 'wadi-dawn',
+]);
 export const TIER_NAMES = { recruit: 'Recruit (scripted)', regular: 'Regular · Haiku 5.5', veteran: 'Veteran · Sonnet 5.5', elite: 'Elite · Opus 5.5' };
 
 const forceText = (f) => KINDS.filter(k => f[k]).map(k => `${f[k]} ${UNITS[k].short.toLowerCase()}`).join(', ');
@@ -454,6 +459,26 @@ export class Hud {
   // ms: take it down again after that long, unless something else has been put up since
   hint(text, ms = 0) { const h = $('hint'); h.textContent = text || ''; h.classList.toggle('show', !!text); clearTimeout(this.hintT); if (text && ms) this.hintT = setTimeout(() => { if (h.textContent === text) this.hint(''); }, ms); }
 
+  drawWaveDebrief(g) {
+    const section = $('db-waves');
+    section.classList.toggle('hidden', !g.wave);
+    if (!g.wave) return;
+    const waves = wadiWaveSummaries(g);
+    section.querySelector('table').classList.toggle('hidden', !waves.length);
+    $('db-wave-definition').classList.toggle('hidden', !waves.length);
+    section.querySelector('tbody').innerHTML = waves.map(wave => {
+      const end = wave.clearedAt ?? g.over.t;
+      const contact = wave.firstContactAt === null ? 'No contact' : mmss(end - wave.firstContactAt);
+      return `<tr><th scope="row">${wave.number}<small>${wave.clearedAt === null ? 'Battle ended' : 'Cleared'}</small></th>
+        <td>${wave.casualties[g.defender]}</td><td>${wave.casualties[g.attacker]}</td><td>${wave.flares}</td><td>${contact}</td></tr>`;
+    }).join('');
+    const outside = g.wave.flareCalls - waves.reduce((total, wave) => total + wave.flares, 0);
+    const note = $('db-wave-note');
+    note.textContent = !waves.length ? 'The battle ended before the first wave.'
+      : outside === 1 ? '1 flare used outside the waves.' : outside > 1 ? `${outside} flares used outside the waves.` : '';
+    note.classList.toggle('hidden', !note.textContent);
+  }
+
   debrief(app) {
     const g = app.game, me = app.side, won = g.over.winner === me, draw = g.over.winner === null, rc = app.remote;
     const farm = SCENARIOS.get(g.scenario)?.objective === 'farm';
@@ -472,8 +497,11 @@ export class Hud {
       : `The enemy's: ${forceText(g.sides[1 - me].force)}.`;
     $('db-sub').textContent = `${result} after ${mmss(g.over.t)}: ${g.over.reason}. ${mission} Your force: ${forceText(g.sides[me].force)}. ${opposingForce}`;
     showBattleReview($('db-review'), g, app.review, me, app.viewSign);
-    const lost = (s) => g.men.filter(m => m.side === s && (m.state === DOWN || m.state === DEAD)).length;
-    const all = (s) => g.men.filter(m => m.side === s).length;
+    this.drawWaveDebrief(g);
+    const wadiCasualties = g.wave && countWadiCasualties(g);
+    const lost = (s) => wadiCasualties?.[s] ?? g.men.filter(m => m.side === s && (m.state === DOWN || m.state === DEAD)).length;
+    const all = (s) => g.men.filter(m => m.side === s).length + (g.wave ? g.vehicles
+      .filter(u => u.side === s && u.crew).reduce((total, u) => total + Object.keys(u.crew).length, 0) : 0);
     const vehiclesLost = g.vehicles.filter(u => u.wreck || (!u.alive && u.withdrawnAt === undefined));
     const stat = (v, label) => `<div><b>${esc(v)}</b>${esc(label)}</div>`;
     $('db-stats').innerHTML = stat(`${g.held(me)} / ${g.flags.length}`, 'flags you hold') + stat(`${lost(me)} of ${all(me)}`, 'your men lost') + stat(`${lost(1 - me)} of ${all(1 - me)}`, 'enemy men lost')
@@ -486,7 +514,10 @@ export class Hud {
     const rows = [];
     if (rc) for (const h of rc.history) rows.push({ t: h.t, html: `<div class="tl plan"><time>${mmss(h.t)}</time><div><div>${esc(h.intent)}</div>${h.radio ? `<div class="radio">“${esc(h.radio)}”</div>` : ''}<div class="ords">${h.results.map(r => `<span class="${r.ok ? '' : 'no'}">${esc(r.unit)} ${esc(r.order)}${r.at ? ' ' + esc(r.at) : ''}${r.form ? ' in ' + esc(FORM_NAME[r.form] || r.form) : ''}${r.note ? ' (' + esc(r.note) + ')' : ''}${r.ok ? '' : ' (refused: ' + esc(r.why) + ')'}</span>`).join(' · ') || 'no new orders'}</div>${h.notes ? `<div class="notes">${esc(h.notes)}</div>` : ''}</div></div>` });
     for (const d of app.downLog) rows.push({ t: d.t, html: `<div class="tl down"><time>${mmss(d.t)}</time><div>${esc(d.text)}</div></div>` });
-    for (const e of g.log) if (['flag', 'churchhold', 'tankdead', 'collapse', 'wiped', 'end'].includes(e.type) || (e.type === 'ambush' && e.side === me)) rows.push({ t: e.t, html: `<div class="tl event"><time>${mmss(e.t)}</time><div>${esc(e.text)}</div></div>` });
+    for (const e of g.log) if (['flag', 'churchhold', 'tankdead', 'collapse', 'wiped', 'end'].includes(e.type) ||
+      (e.type === 'ambush' && e.side === me) || (g.wave && WADI_TIMELINE.has(e.type) && (e.side === me || e.side < 0))) {
+      rows.push({ t: e.t, html: `<div class="tl event"><time>${mmss(e.t)}</time><div>${esc(e.text)}</div></div>` });
+    }
     rows.sort((a, b) => a.t - b.t);
     $('db-timeline').innerHTML = rows.map(r => r.html).join('') || '<div class="tl event"><time></time><div>The enemy was commanded by the script: there is no thinking to show.</div></div>';
     this.screen('debrief');

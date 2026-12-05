@@ -1,6 +1,10 @@
 import { isVehicle } from '../sim/data.js';
 
-const PRIORITY = { churchhold: 9, flag: 8, 'wave-clear': 7, 'wadi-dawn': 7, tankdead: 6, wiped: 6, ambush: 5, breach: 5, flame: 3, mine: 4, state: 3, collapse: 2 };
+const PRIORITY = {
+  'wadi-overrun': 10, 'wadi-recapture': 10, churchhold: 9, 'wadi-wire': 9, flag: 8,
+  'wadi-dawn': 8, 'wave-clear': 7, tankdead: 6, wiped: 6, ambush: 5, breach: 5, flame: 3, mine: 4, state: 3, collapse: 2,
+};
+const FIRST_CONTACT_MILESTONES = new Set(['flag', 'churchhold', 'wadi-overrun', 'wadi-recapture', 'wadi-wire']);
 
 function copyMoment(game, event) {
   return {
@@ -28,7 +32,7 @@ export class BattleReview {
     const recent = game.log.slice(this.logIndex);
     this.logIndex = game.log.length;
     if (!this.firstContact) {
-      const event = recent.find(e => e.type === 'spotted' && e.side === this.side);
+      const event = recent.find(e => (e.type === 'spotted' || e.type === 'wave-contact') && e.side === this.side);
       if (event) this.firstContact = copyMoment(game, event);
     }
     const best = recent.reduce((a, e) => {
@@ -44,8 +48,8 @@ export class BattleReview {
   turningPoints() {
     const ranked = [...this.events].sort((a, b) => PRIORITY[b.type] - PRIORITY[a.type] || b.t - a.t);
     const first = this.firstContact;
-    const captureAtFirstSight = first && ranked.some(m => m.t === first.t && (m.type === 'flag' || m.type === 'churchhold'));
-    const moments = first && !captureAtFirstSight ? [first] : [];
+    const milestoneAtFirstContact = first && ranked.some(m => m.t === first.t && FIRST_CONTACT_MILESTONES.has(m.type));
+    const moments = first && !milestoneAtFirstContact ? [first] : [];
     for (const moment of ranked) {
       if (moments.length === 3) break;
       if (moments.some(m => m.t === moment.t || (m.type === moment.type && Math.abs(m.t - moment.t) < 15 && Math.hypot(m.x - moment.x, m.y - moment.y) < 45))) continue;

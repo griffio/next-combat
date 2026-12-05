@@ -1,5 +1,5 @@
 import { dist, makeRng } from '../util.js';
-import { isVehicle, OK, RULES, STAND, STANCE_H, UNITS, VEHICLES, WADI_WIRE, WITHDRAWN } from './data.js';
+import { DEAD, DOWN, isVehicle, OK, RULES, STAND, STANCE_H, UNITS, VEHICLES, WADI_WIRE, WITHDRAWN } from './data.js';
 import { MC, vehicleNavClass } from './nav.js';
 import { fleeAlong } from './morale.js';
 import { abandonTechnical } from './combat.js';
@@ -17,6 +17,32 @@ export function createWadiWaves(rules, seed) {
 function announce(g, type, text, at = null) {
   g.say(g.defender, type, text, at?.x, at?.y);
   g.ev({ type, side: g.defender, wave: g.wave.index + 1, ...(at && { x: at.x, y: at.y }) });
+}
+
+export function countWadiCasualties(g) {
+  const counts = g.sides.map(() => 0);
+  for (const man of g.men) if (man.state === DOWN || man.state === DEAD) counts[man.side]++;
+  for (const vehicle of g.vehicles) {
+    for (const member of Object.values(vehicle.crew ?? {})) {
+      if (member.state === DOWN || member.state === DEAD) counts[vehicle.side]++;
+    }
+  }
+  return counts;
+}
+
+function summarizeWave(g, clearedAt) {
+  const current = g.wave.current;
+  const { number, startsAt, firstContactAt, timedOut, arrivals } = current;
+  return { number, startsAt, firstContactAt, clearedAt, timedOut,
+    losses: g.sides.map((s, side) => s.lost - current.lostAtStart[side]),
+    casualties: countWadiCasualties(g).map((count, side) => count - current.casualtiesAtStart[side]),
+    flares: g.wave.flareCalls - current.flaresAtStart,
+    withdrew: arrivals.filter(({ uid }) => uid !== null && g.units[uid].withdrawnAt !== undefined).length };
+}
+
+export function wadiWaveSummaries(g) {
+  const { history, current } = g.wave;
+  return current && current.number > history.length ? [...history, summarizeWave(g, null)] : history;
 }
 
 function startWave(g, wave) {
@@ -50,7 +76,7 @@ function startWave(g, wave) {
     number: wave.index + 1, startsAt, timeoutAt: startsAt + spec.limit, finalRush: !!spec.finalRush,
     arrivals, nextArrival: 0, firstContactAt: null, timedOut: false,
     contactReported: false, wireReported: false,
-    lostAtStart: g.sides.map(s => s.lost), flaresAtStart: wave.flareCalls,
+    lostAtStart: g.sides.map(s => s.lost), casualtiesAtStart: countWadiCasualties(g), flaresAtStart: wave.flareCalls,
   };
   wave.phase = 'inbound';
   announce(g, 'wave-inbound', `Wave ${wave.current.number} inbound`);
@@ -154,7 +180,7 @@ function reportContacts(g, current) {
     const reported = unit.lastSeen || g.t - (unit.roughContact?.t ?? -Infinity) < RULES.spot.roughLife;
     if (!current.contactReported && reported) {
       current.contactReported = true;
-      announce(g, 'wave-contact', 'Contact front');
+      announce(g, 'wave-contact', 'Contact front', unit.lastSeen ?? unit.roughContact);
     }
     if (!current.wireReported && unit.alive && unit.carrierUid == null) {
       const breach = isVehicle(unit.kind) ? (seenInside(unit) ? unit : null)
@@ -204,12 +230,8 @@ export function stepWadiWaves(g) {
     if (current.timedOut || u.state === 'broken' || u.wadiExit) withdraw(g, wave.rules, entry, u);
   }
   if (current.nextArrival < arrivals.length || live.some(({ uid }) => g.units[uid].alive)) return;
-  const { number, startsAt, firstContactAt, timedOut } = current;
-  wave.history.push({ number, startsAt, firstContactAt, clearedAt: g.t, timedOut,
-    losses: g.sides.map((s, side) => s.lost - current.lostAtStart[side]),
-    flares: wave.flareCalls - current.flaresAtStart,
-    withdrew: arrivals.filter(({ uid }) => g.units[uid].withdrawnAt !== undefined).length });
+  wave.history.push(summarizeWave(g, g.t));
   wave.phase = 'cleared';
-  announce(g, 'wave-clear', `Wave ${number} cleared`);
+  announce(g, 'wave-clear', `Wave ${current.number} cleared`);
   beginLull(g, wave);
 }

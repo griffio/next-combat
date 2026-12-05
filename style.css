@@ -273,6 +273,11 @@ h2 { margin: 16px 0 8px; font-size: 14px; letter-spacing: 0.14em; text-transform
 #db-stats { display: grid; grid-template-columns: repeat(auto-fit, minmax(170px, 1fr)); gap: 8px; margin-top: 10px; }
 #db-stats div { background: rgba(233, 230, 214, 0.06); border: 1px solid var(--line); border-radius: 4px; padding: 8px 10px; font-size: 13px; color: var(--dim); }
 #db-stats b { display: block; font-size: 22px; color: var(--ink); font-weight: 600; }
+#db-waves table { width: 100%; border-collapse: collapse; table-layout: fixed; font-size: clamp(12px, 2vw, 14px); text-align: center; font-variant-numeric: tabular-nums; }
+#db-waves th, #db-waves td { padding: 7px 2px; border-bottom: 1px solid var(--line); overflow-wrap: anywhere; }
+#db-waves thead th { color: var(--dim); font-weight: 400; }
+#db-waves tbody tr:nth-child(odd) { background: rgba(233, 230, 214, 0.05); }
+#db-waves tbody th small { display: block; font-weight: 400; color: var(--dim); }
 #db-roll p { margin: 4px 0; font-size: 14px; line-height: 1.5; color: var(--ink); } #db-roll b { color: var(--amber); font-weight: 600; } #db-roll span { color: var(--dim); }
 #db-timeline { display: flex; flex-direction: column; gap: 6px; font-size: 14px; }
 .db-review-layout { display: grid; grid-template-columns: minmax(0, 356px) minmax(0, 1fr); gap: 20px; align-items: start; }

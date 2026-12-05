@@ -2,6 +2,7 @@ import assert from 'node:assert/strict';
 import { DEAD, RULES, WADI_OBJECTIVE, WADI_WAVES } from '../src/sim/data.js';
 import { Game } from '../src/sim/game.js';
 import { lightAt } from '../src/sim/light.js';
+import { countWadiCasualties } from '../src/sim/wadi-waves.js';
 
 const { dt, flag } = RULES;
 const fresh = () => new Game({ scenario: 'fob-wadi', seed: 41 });
@@ -100,7 +101,8 @@ function pendingFinalWave(time) {
   wave.phase = 'inbound';
   wave.current = { number: rules.schedule.length, startsAt: rules.schedule.at(-1).start,
     timeoutAt: time + rules.schedule.at(-1).limit, arrivals: [{ uid: last.uid }], nextArrival: 1,
-    firstContactAt: null, timedOut: false, lostAtStart: [0, 0], flaresAtStart: 0 };
+    firstContactAt: null, timedOut: false, lostAtStart: [0, 0],
+    casualtiesAtStart: countWadiCasualties(game), flaresAtStart: 0 };
   return { game, last };
 }
 

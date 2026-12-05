@@ -80,7 +80,8 @@ export function showBattleReview(root, game, review, side, sign) {
   const viewpoints = [...root.querySelectorAll('[data-perspective]')];
   const radio = root.querySelector('#db-radio');
   const caption = root.querySelector('#db-map-caption');
-  let current = moments.findLastIndex(m => m.type === 'flag' || m.type === 'churchhold');
+  let current = moments.findLastIndex(m => m.type === 'flag' || m.type === 'churchhold' ||
+    m.type === 'wadi-overrun' || m.type === 'wadi-recapture');
   if (current < 0) current = 0;
   let perspective = side;
 
