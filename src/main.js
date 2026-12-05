@@ -26,6 +26,7 @@ import { Minimap } from './ui/minimap.js';
 import { BattleReview, saveDeployment, restoreDeployment } from './ui/battle-review.js';
 import { prepareWadiNight, TerrainPerf } from './ui/terrain-perf.js';
 import { FIREFIGHT } from './ui/firefight-replay.js';
+import { handFlareAim } from './ui/flare-aim.js';
 
 const Q = new URLSearchParams(location.search);
 const $ = (id) => document.getElementById(id);
@@ -35,7 +36,7 @@ const startViewshedWorker = () => new Worker(new URL('./ui/viewshed-worker.js', 
 const NET = new Set(['mortar', 'spotted', 'ambush', 'underfire', 'casualty', 'state', 'wiped', 'artycall', 'flag', 'end']);
 const PREVIEWED = new Set(['move', 'sneak', 'rush', 'defend', 'ambush']);      // orders whose route and places are shown before they are given
 const FORM_KEYS = { KeyV: 'wedge', KeyB: 'line', KeyI: 'file' };      // V an arrowhead, B abreast, I a file
-const ORDER_KEYS = { KeyM: 'move', KeyN: 'sneak', KeyR: 'rush', KeyD: 'defend', KeyA: 'ambush', KeyF: 'fire', KeyH: 'hold', KeyS: 'smoke', KeyG: 'arty' };
+const ORDER_KEYS = { KeyM: 'move', KeyN: 'sneak', KeyR: 'rush', KeyD: 'defend', KeyA: 'ambush', KeyF: 'fire', KeyH: 'hold', KeyS: 'smoke', KeyG: 'arty', KeyY: 'flare', KeyU: 'illumination' };
 // an intercepted transmission arrives late and with words missing
 const garble = (s) => s.split(' ').map(w => Math.random() < 0.3 ? '▒'.repeat(Math.min(6, Math.max(2, w.length))) : w).join(' ');
 
@@ -381,7 +382,24 @@ class App {
       this.hud.hint(this.armed ? `Select a friendly rifle squad within ${RULES.transport.loadRange} m of the stopped APC` : '');
       this.ui('select'); this.hud.update(); return;
     }
+    const flareOrder = kind === 'flare' || kind === 'illumination';
+    const { game: g, side } = this;
+    if (flareOrder && (!g.illumination || side !== g.defender || g.over)) return;
     if (this.deploying) { this.hud.hint('Orders wait until the battle has begun: place your units, then press Start', 2400); this.ui('deny'); return; }
+    if (flareOrder) {
+      if (this.armed === kind) {
+        this.armed = null; this.hud.hint(''); this.hud.update(); return;
+      }
+      const toc = g.flags[0];
+      const aim = kind === 'flare' ? handFlareAim(g, side, this.selected).aim
+        : g.plan(side, null, { type: kind, x: toc.x, y: toc.y + g.lighting.flares.illumination.minRange });
+      if (!aim.ok) { this.hud.hint(aim.why, 2400); this.ui('deny'); return; }
+      this.armed = kind;
+      this.hud.hint(kind === 'flare' ? 'Hand flare · Drag to aim, release to throw'
+        : 'Illumination · Tap a point between the range rings, or drag and release');
+      this.hud.update();
+      return;
+    }
     if (kind !== 'arty' && ![...this.selected].some(id => this.game.units[id]?.alive)) { this.hud.hint('Select a surviving team to give an order', 2400); this.ui('deny'); return; }
     if (kind === 'hold') { this.issue('hold'); return; }
     if (kind === 'smoke' && !this.smokers().length) { this.hud.hint('No smoke in the selection', 2400); this.ui('deny'); return; }
@@ -472,6 +490,7 @@ class App {
   }
   // face: [x, y] for a Defend or an Ambush to face, or null to face where the enemy is expected
   issue(kind, wx, wy, foe, face = null) {
+    if (kind === 'flare' || kind === 'illumination') return this.issueFlare(kind, wx, wy);
     const g = this.game, us = kind === 'fire' ? this.fireUnits() : [...this.selected].map(uid => g.units[uid]).filter(u => u.alive && u.carrierUid == null);
     if (!us.length) { this.hud.hint('Select a surviving team to give an order', 2400); this.ui('deny'); return; }
     let deny = false;
@@ -499,6 +518,17 @@ class App {
       if (!r.ok) { deny = true; this.hud.feed(`${u.id}: ${r.why}`, 'warn'); }
     });
     this.armed = null; this.hud.hint(''); this.ui(deny ? 'deny' : 'order'); this.hud.update();
+  }
+  issueFlare(type, x, y) {
+    const { game: g, side } = this;
+    const order = { type, x, y };
+    const plan = type === 'flare' ? handFlareAim(g, side, this.selected, x, y)
+      : { unit: null, aim: g.plan(side, null, order) };
+    const result = plan.aim.ok ? g.order(side, plan.unit?.id ?? null, order) : plan.aim;
+    this.armed = null;
+    this.hud.hint(result.ok ? (result.aim.clipped ? 'Hand flare thrown short of the aim' : '') : result.why, 2500);
+    this.ui(result.ok ? 'order' : 'deny'); this.hud.update();
+    return result;
   }
 
   // ---- input ------------------------------------------------------------------------------------------------------
@@ -531,6 +561,7 @@ class App {
     if (this.screen !== 'battle' || this.game.over) return;
     const g = this.game, [wx, wy] = this.s2w(sx, sy);
     if (this.deploying && this.mineMode) return this.editMine(wx, wy);
+    if (this.armed === 'flare' || this.armed === 'illumination') return this.issueFlare(this.armed, wx, wy);
     if (wx < 0 || wy < 0 || wx > g.map.w || wy > g.map.h) return;
     if (this.armed === 'load') return this.transportAction('load', this.pick(wx, wy, this.side, 'rifle')?.id);
     if (this.armed === 'arty') {
@@ -566,6 +597,7 @@ class App {
     if (this.screen !== 'battle' || this.game.over) return;
     if (this.deploying && this.mineMode) return this.armMine(this.mineMode);
     if (this.armed === 'load') return this.arm('load');
+    if (this.armed === 'flare' || this.armed === 'illumination') return this.arm(this.armed);
     if (!this.selected.size) return;
     if (this.deploying) { const p = this.s2w(sx, sy); return this.placeSelected(p[0], p[1]); }
     const [wx, wy] = this.s2w(sx, sy), foe = this.pick(wx, wy, 1 - this.side);
@@ -573,7 +605,8 @@ class App {
   }
   bindInput() {
     const el = this.ov, P = new Map();
-    const aiming = () => this.armed === 'smoke' || (this.armed === 'fire' && [...this.selected].some(uid => this.game.units[uid]?.kind === 'humvee'));
+    const aiming = () => ['smoke', 'flare', 'illumination'].includes(this.armed) ||
+      (this.armed === 'fire' && [...this.selected].some(uid => this.game.units[uid]?.kind === 'humvee'));
     let gesture = 'none', pinch = null, lp = null, down = null;
     el.addEventListener('contextmenu', (e) => e.preventDefault());
     el.addEventListener('pointerdown', (e) => {
@@ -613,7 +646,7 @@ class App {
         }
         // with Defend or Ambush armed a drag is not a pan: the press is the place, the drag the way to face
         else if ((this.armed === 'defend' || this.armed === 'ambush') && this.selected.size && down.button !== 2) { gesture = 'face'; this.faceDrag = { at: this.s2w(down.x, down.y), to: this.s2w(e.clientX, e.clientY) }; }
-        else if (aiming() && this.selected.size && down.button !== 2) gesture = 'aim';
+        else if (aiming() && down.button !== 2) gesture = 'aim';
         else gesture = this.losTool && down.type !== 'mouse' && this.selected.size === 1 ? 'ruler' : 'pan';
       }
       if (gesture === 'face' && this.faceDrag) this.faceDrag.to = this.s2w(e.clientX, e.clientY);
@@ -677,7 +710,7 @@ class App {
       if (e.code === 'Enter' && this.deploying && !e.target?.closest('#deploy button')) { e.preventDefault(); this.finishDeploy(); }
       else if (e.code === 'Space') { e.preventDefault(); this.setSpeed(0); }
       else if (e.code === 'Digit1') this.setSpeed(1); else if (e.code === 'Digit2') this.setSpeed(2); else if (e.code === 'Digit3' || e.code === 'Digit4') this.setSpeed(4);
-      else if (ORDER_KEYS[e.code] && !e.repeat && (this.selected.size || e.code === 'KeyG')) this.arm(ORDER_KEYS[e.code]);
+      else if (ORDER_KEYS[e.code] && !e.repeat && (this.selected.size || e.code === 'KeyG' || e.code === 'KeyU')) this.arm(ORDER_KEYS[e.code]);
       else if (FORM_KEYS[e.code] && !e.repeat && this.selected.size) this.setForm(FORM_KEYS[e.code]);
       else if (e.code === 'KeyZ') this.toggle('mapOn');
       else if (e.code === 'KeyT') this.toggle('tactics');

@@ -32,6 +32,7 @@ export class Hud {
     for (const b of $('fire-control').querySelectorAll('button[data-fire]')) b.onclick = () => app.setFireMode(b.dataset.fire);
     $('ambush-range').onchange = () => { if ($('ambush-range').value) app.setFireMode('ambush', +$('ambush-range').value); };
     $('btn-arty').onclick = () => app.arm('arty');
+    $('btn-illumination').onclick = () => app.arm('illumination');
     document.addEventListener('pointerdown', (e) => { if (this.rosterPinned && !(e.target.closest && e.target.closest('.card'))) this.hideRoster(); }, true);      // a tap elsewhere puts a tapped-up roster away
     $('cards').addEventListener('scroll', () => { if (this.rosterUid != null) this.drawRoster(); }, { passive: true });
     $('btn-tactics').onclick = () => app.toggle('tactics');
@@ -203,7 +204,6 @@ export class Hud {
     if ($('wadi-wave').textContent !== wave) $('wadi-wave').textContent = wave;
     $('wadi-light').textContent = `${Math.round(g.ambientLight * 100)}%`;
     $('wadi-hand-flares').textContent = g.units.reduce((total, u) => u.side === side && u.alive ? total + (u.flares ?? 0) : total, 0);
-    $('wadi-illumination').textContent = g.illumination.left;
   }
 
   update(invalidateView = true) {
@@ -314,6 +314,18 @@ export class Hud {
     const s = g.sides[app.side].arty;
     $('arty-n').textContent = s.left + (s.left && g.t < s.readyAt ? ` · ${Math.ceil(s.readyAt - g.t)}s` : '');
     $('btn-arty').classList.toggle('hidden', !s.left || app.deploying);
+    const illumination = $('btn-illumination'), support = g.illumination;
+    illumination.classList.toggle('hidden', !support || app.side !== g.defender);
+    if (support) {
+      $('wadi-illumination').textContent = support.left;
+      const wait = Math.max(0, Math.ceil(support.readyAt - g.t));
+      $('illumination-cooldown').textContent = support.left && wait ? ` · ${wait}s` : '';
+      illumination.disabled = !g.started || !!g.over || !support.left || !!wait;
+      const aiming = app.armed === 'illumination';
+      illumination.classList.toggle('on', aiming);
+      illumination.setAttribute('aria-pressed', String(aiming));
+      illumination.title = !support.left ? 'No illumination missions left' : wait ? `Illumination ready in ${wait} s` : 'Aim illumination (U)';
+    }
     const canSetUp = live.some(u => !isVehicle(u.kind)) || (selected.length === 1 && live[0]?.kind === 'apc');
     $('deploy-setup').classList.toggle('hidden', !app.deploying || !canSetUp);
     this.actionMenu?.sync();

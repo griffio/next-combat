@@ -9,6 +9,7 @@ const icons = {
   defend: '<path d="M12 3 4 6v5c0 5 3.5 8.5 8 10 4.5-1.5 8-5 8-10V6l-8-3Z"/>',
   fire: crosshair,
   smoke: '<path d="M6 16a3 3 0 1 1 .7-5.9 4.5 4.5 0 0 1 8.4-2.1 3.5 3.5 0 0 1 4 3.1 2.5 2.5 0 0 1-.6 4.9H6Zm1 4h10"/>',
+  flare: '<circle cx="12" cy="8" r="3"/><path d="M12 1v2m0 10v2M5 8H3m18 0h-2M7 3 5 1m12 2 2-2m-9 13-3 6m7-6 3 6m-5-3v5"/>',
   hold: '<rect x="6" y="6" width="12" height="12" rx="1.5"/>',
   ambush: sector,
   load: carrier + '<path d="M22 11h-6m3-3-3 3 3 3"/>',

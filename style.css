@@ -99,7 +99,7 @@ button:disabled { opacity: 0.4; cursor: default; }
 .card .st.shaken { color: var(--amber); } .card .st.pinned { color: var(--red); } .card .st.broken { color: var(--red); animation: blink 0.8s steps(2) infinite; }
 @keyframes blink { 50% { opacity: 0.35; } }
 .card .form { color: var(--dim); font-size: 13px; margin: 0 auto 0 5px; line-height: 1; }
-#btn-arty { border-color: var(--amber); }
+#btn-arty, #btn-illumination { border-color: var(--amber); }
 
 /* the roster: a unit's men, above its card (src/ui/roster.js) */
 #roster { position: fixed; z-index: 4; width: 348px; max-width: calc(100vw - 16px); background: rgba(19, 22, 14, 0.97); border: 1px solid var(--line); border-radius: 7px; box-shadow: 0 14px 34px rgba(0, 0, 0, 0.6);
@@ -136,7 +136,7 @@ button:disabled { opacity: 0.4; cursor: default; }
 .ro-man.down .ro-face { filter: saturate(0.55); } .ro-man.down .ro-name { color: var(--dim); }
 .ro-man.dead .ro-face { filter: grayscale(1) brightness(0.55); } .ro-man.dead .ro-name { color: var(--dim); text-decoration: line-through; text-decoration-color: rgba(233, 230, 214, 0.4); } .ro-man.dead .ro-job { opacity: 0.6; }
 .ro-armour { margin: 2px 4px 0; padding-top: 7px; border-top: 1px solid rgba(233, 230, 214, 0.08); font-size: 12px; color: var(--dim); } .ro-armour span { text-transform: uppercase; letter-spacing: 0.06em; font-size: 11px; margin-right: 6px; } .ro-armour b { color: var(--ink); font-weight: 600; }
-#btn-arty b { color: var(--amber); margin-left: 4px; }
+#btn-arty b, #btn-illumination b { color: var(--amber); margin-left: 4px; }
 /* deployment: a bar under the top bar while the player places his units */
 #deploy { position: absolute; left: 50%; transform: translateX(-50%); top: calc(54px + var(--sat)); width: min(820px, calc(100vw - 24px)); display: flex; flex-wrap: wrap; align-items: center; gap: 10px; background: rgba(24, 27, 18, 0.93); border: 1px solid var(--amber); border-radius: 5px; padding: 8px 10px 8px 14px; font-size: 13.5px; line-height: 1.35; box-shadow: 0 6px 20px rgba(0, 0, 0, 0.5); }
 #hud.wadi-hud #deploy { position: relative; top: auto; left: auto; transform: none; margin: 6px auto 0; }
@@ -209,6 +209,7 @@ button:disabled { opacity: 0.4; cursor: default; }
 #action-menu [data-action="defend"] { --order-accent: #87e0ce; }
 #action-menu [data-action="fire"] { --order-accent: #ff8a80; }
 #action-menu [data-action="smoke"] { --order-accent: #d5dbe5; }
+#action-menu [data-action="flare"] { --order-accent: #ffcf76; }
 #action-menu [data-action="load"] { --order-accent: #c5a8ff; }
 #action-menu [data-action="unload"] { --order-accent: #f3a9d0; }
 #action-menu .action-all {

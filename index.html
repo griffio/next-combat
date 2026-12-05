@@ -48,6 +48,7 @@
     <select id="sight-target" class="hidden" aria-label="Target posture for sight and fire lanes" title="Compare visibility and fire lanes against a standing, crouching or prone target"><option value="0">Target: standing</option><option value="1">Target: crouching</option><option value="2">Target: prone</option></select>
     <button id="btn-map" title="The minimap (Z)">Map</button>
     <button id="btn-arty" class="hidden" title="Call a fire mission on a point (G)">Artillery <b id="arty-n">0</b></button>
+    <button id="btn-illumination" class="hidden" type="button" title="Aim illumination (U)" aria-pressed="false">Illumination <b id="wadi-illumination"></b><span id="illumination-cooldown"></span></button>
     <button id="btn-sound" title="Sound on/off">Sound</button>
     <button id="btn-quit" title="End the battle">Quit</button>
   </div>
@@ -55,7 +56,6 @@
     <strong id="wadi-wave" aria-live="polite"></strong>
     <span>Ambient light <b id="wadi-light"></b></span>
     <span title="Hand flares held by surviving Marine squads">Hand flares <b id="wadi-hand-flares"></b></span>
-    <span title="Illumination missions remaining">Illumination <b id="wadi-illumination"></b></span>
   </div>
   <div id="feed" aria-live="polite"></div>
   <div id="intercept" aria-live="polite"></div>

@@ -16,6 +16,7 @@ import { SPECIAL, knownMine, specialPlan } from '../sim/specialists.js';
 import { mineCheck } from '../sim/mines.js';
 import { grenadeVolleyPlan } from '../sim/vehicles.js';
 import { loadCheck } from '../sim/transport.js';
+import { handFlareAim } from './flare-aim.js';
 
 const COL = ['#6fb1e6', '#e8705a'], AMBER = '#e6b455', INK = '#e9e6d6';
 const STATE_COL = { steady: '#9fc77a', shaken: AMBER, pinned: '#e8705a', broken: '#ff4d3a' };
@@ -200,6 +201,8 @@ export class Overlay {
     const menuKind = app.hud?.actionMenu?.kind;
     const smokeAim = app.armed === 'smoke' ? aimed : menuKind === 'smoke' ? target : null;
     if (smokeAim) this.drawSmokePreview(app, X, Y, z, smokeAim);
+    if (app.armed === 'illumination') this.drawFlarePreview(app, X, Y, z, 'illumination', aimed);
+    else if (app.armed === 'flare' || menuKind === 'flare') this.drawFlarePreview(app, X, Y, z, 'flare', app.armed ? aimed : target);
     const heAim = app.armed === 'fire' ? aimed : menuKind === 'fire' ? target : null;
     for (const uid of app.selected) {
       const u = g.units[uid];
@@ -403,22 +406,24 @@ export class Overlay {
     ctx.strokeText(text, x, y + radius + 13); ctx.fillText(text, x, y + radius + 13); ctx.restore();
   }
 
+  aimLabel(lines, x, y, colour) {
+    const ctx = this.ctx;
+    ctx.font = '600 11px sans-serif';
+    const w = Math.max(...lines.map(text => ctx.measureText(text).width)) + 12, h = lines.length * 15 + 6;
+    x = Math.max(w / 2 + 4, Math.min(this.w - w / 2 - 4, x)); y = Math.max(48, Math.min(this.h - h, y));
+    ctx.fillStyle = 'rgba(20,23,15,.92)'; ctx.beginPath(); ctx.roundRect(x - w / 2, y, w, h, 3); ctx.fill();
+    ctx.fillStyle = colour; lines.forEach((text, i) => ctx.fillText(text, x, y + 10 + i * 15));
+  }
+
   drawSmokePreview(app, X, Y, z, aim) {
     const ctx = this.ctx, g = app.game;
     if (aim[0] < 0 || aim[1] < 0 || aim[0] > g.map.w || aim[1] > g.map.h) return;
-    const label = (lines, x, y, colour) => {
-      ctx.font = '600 11px sans-serif';
-      const w = Math.max(...lines.map(text => ctx.measureText(text).width)) + 12, h = lines.length * 15 + 6;
-      x = Math.max(w / 2 + 4, Math.min(this.w - w / 2 - 4, x)); y = Math.max(48, Math.min(this.h - h, y));
-      ctx.fillStyle = 'rgba(20,23,15,.92)'; ctx.beginPath(); ctx.roundRect(x - w / 2, y, w, h, 3); ctx.fill();
-      ctx.fillStyle = colour; lines.forEach((text, i) => ctx.fillText(text, x, y + 10 + i * 15));
-    };
     ctx.save(); ctx.globalAlpha = 1; let row = 0;
     for (const uid of app.selected) {
       const u = g.units[uid];
       if (!u || !u.alive || u.side !== app.side || !['rifle', 'commando'].includes(u.kind)) continue;
       const p = smokeThrowPlan(g, u, aim[0], aim[1]);
-      if (!p.ok) { label([`${u.id}: ${p.why}`], X(u.x), Y(u.y) - 42 - row++ * 22, '#e8705a'); continue; }
+      if (!p.ok) { this.aimLabel([`${u.id}: ${p.why}`], X(u.x), Y(u.y) - 42 - row++ * 22, '#e8705a'); continue; }
       const x = X(p.x), y = Y(p.y), col = p.clipped ? AMBER : '#e9e6d6';
       ctx.strokeStyle = col; ctx.lineWidth = 1.5; ctx.setLineDash([5, 5]);
       ctx.beginPath(); ctx.moveTo(X(p.m.x), Y(p.m.y)); ctx.lineTo(x, y); ctx.stroke();
@@ -433,8 +438,55 @@ export class Overlay {
       ctx.beginPath(); ctx.arc(X(p.fullX), Y(p.fullY), p.radius * z, 0, Math.PI * 2); ctx.fill(); ctx.stroke();
       ctx.setLineDash([]); ctx.strokeStyle = col;
       ctx.beginPath(); ctx.moveTo(x - 4, y); ctx.lineTo(x + 4, y); ctx.moveTo(x, y - 4); ctx.lineTo(x, y + 4); ctx.stroke();
-      label([`${u.id}${p.clipped ? ` · SHORT ${Math.round(p.shortfall)} m` : ''} · scatter ~${Math.ceil(1.6 * p.scatter)} m`,
+      this.aimLabel([`${u.id}${p.clipped ? ` · SHORT ${Math.round(p.shortfall)} m` : ''} · scatter ~${Math.ceil(1.6 * p.scatter)} m`,
         `${p.radius} m cloud radius · full size ~${Math.ceil(p.readyIn)} s`], x, y - p.radius * z - 42 - row++ * 38, col);
+    }
+    ctx.restore();
+  }
+
+  drawFlarePreview({ game: g, side, selected }, X, Y, z, type, target) {
+    const spec = g.lighting?.flares?.[type];
+    if (!spec) return;
+    const ctx = this.ctx, [wx, wy] = target ?? [];
+    const hand = type === 'flare';
+    const { unit, aim } = hand ? handFlareAim(g, side, selected, wx, wy)
+      : { unit: null, aim: target ? g.plan(side, null, { type, x: wx, y: wy }) : null };
+    const origin = hand ? aim.m : g.flags[0];
+    const ring = (x, y, radius, dash, fill = null) => {
+      ctx.setLineDash(dash); ctx.beginPath(); ctx.arc(X(x), Y(y), radius * z, 0, Math.PI * 2);
+      if (fill) { ctx.fillStyle = fill; ctx.fill(); }
+      ctx.stroke();
+    };
+    ctx.save();
+    if (origin) {
+      ctx.strokeStyle = 'rgba(255,215,146,.55)'; ctx.lineWidth = 1.25;
+      ring(origin.x, origin.y, spec.range, [6, 6]);
+      if (!hand) ring(origin.x, origin.y, spec.minRange, [6, 6]);
+    }
+    if (target && aim.ok) {
+      const x = X(aim.x), y = Y(aim.y);
+      if (hand) {
+        ctx.strokeStyle = aim.clipped ? AMBER : '#ffdd99';
+        ctx.setLineDash([5, 5]); ctx.beginPath(); ctx.moveTo(X(origin.x), Y(origin.y)); ctx.lineTo(x, y); ctx.stroke();
+        if (aim.clipped) {
+          ctx.globalAlpha = .55;
+          ctx.beginPath(); ctx.moveTo(x, y); ctx.lineTo(X(wx), Y(wy)); ctx.stroke();
+          ctx.globalAlpha = 1;
+        }
+        ring(aim.x, aim.y, aim.scatter, [2, 4]);
+      }
+      ctx.strokeStyle = '#ffdd99';
+      ring(aim.x, aim.y, aim.radius, [7, 5], 'rgba(255,204,113,.10)');
+      ctx.setLineDash([]); ctx.beginPath();
+      ctx.moveTo(x - 6, y); ctx.lineTo(x + 6, y); ctx.moveTo(x, y - 6); ctx.lineTo(x, y + 6); ctx.stroke();
+      const label = hand ? `${unit.id} · HAND FLARE${aim.clipped ? ` · SHORT ${Math.round(aim.shortfall)} m` : ''}` : 'ILLUMINATION';
+      const details = `${aim.radius} m light radius${hand ? ` · ±${aim.scatter} m scatter` : ''} · ${aim.readyIn} s delay`;
+      this.aimLabel([label, details], x, y - aim.radius * z - 40, '#ffdd99');
+    } else if (target) {
+      const x = X(wx), y = Y(wy);
+      ctx.strokeStyle = '#e8705a'; ctx.setLineDash([]); ctx.beginPath();
+      ctx.moveTo(x - 5, y - 5); ctx.lineTo(x + 5, y + 5); ctx.moveTo(x - 5, y + 5); ctx.lineTo(x + 5, y - 5); ctx.stroke();
+      this.aimLabel([aim.why], x, y - 32, '#e8705a');
     }
     ctx.restore();
   }
@@ -658,7 +710,8 @@ export class Overlay {
   orderMarks(app, u, X, Y, x, y) {
     const ctx = this.ctx, o = u.order;
     if (app.deploying && app.dragUnit?.u.uid === u.uid) return;
-    if (u.fireMode === 'ambush' && !u.sprung && !u.fleeing && u.state !== 'broken') this.ambushSector(app, u, x, y, u.facing);
+    const aimingFlare = app.armed === 'flare' || app.armed === 'illumination' || app.hud?.actionMenu?.kind === 'flare';
+    if (!aimingFlare && u.fireMode === 'ambush' && !u.sprung && !u.fleeing && u.state !== 'broken') this.ambushSector(app, u, x, y, u.facing);
     if (u.path) {
       ctx.strokeStyle = o.type === 'rush' ? AMBER : o.type === 'sneak' ? '#9fc77a' : '#cfe6f7'; ctx.lineWidth = 1.5; ctx.setLineDash([5, 6]); ctx.globalAlpha = 0.85;
       ctx.beginPath(); ctx.moveTo(x, y); for (let i = u.pathI; i < u.path.length; i++) ctx.lineTo(X(u.path[i][0]), Y(u.path[i][1])); ctx.stroke(); ctx.setLineDash([]);

@@ -5,20 +5,21 @@ import { transportStopped } from '../sim/transport.js';
 import { clamp } from '../util.js';
 import { worldProjection } from './camera.js';
 import { orderIcon } from './order-icons.js';
+import { handFlareAim } from './flare-aim.js';
 
 const GROUPS = [
   ['Movement', 'order', [['move', 'Move', 'M'], ['sneak', 'Sneak', 'N'], ['rush', 'Rush', 'R'],
     ['defend', 'Defend', 'D'], ['hold', 'Stop', 'H']]],
-  ['Combat', 'order', [['fire', 'Fire', 'F'], ['smoke', 'Smoke', 'S'], ['ambush', 'Set ambush', 'A']]],
+  ['Combat', 'order', [['fire', 'Fire', 'F'], ['smoke', 'Smoke', 'S'], ['flare', 'Hand flare', 'Y'], ['ambush', 'Set ambush', 'A']]],
   ['Transport', 'order', [['load', 'Load squad'], ['unload', 'Unload']]],
   ['Specialist', 'order', Object.entries(SPECIAL).map(([kind, spec]) => [kind, spec.label])],
   ['Fire discipline', 'fire', [['free', 'Fire at will'], ['ambush', 'Ambush'], ['hold', 'Hold fire']]],
   ['Formation', 'form', [['wedge', 'Arrow', 'V'], ['line', 'Abreast', 'B'], ['file', 'File', 'I']]],
-  ['Aim on map', 'aim', [['defend', 'Defend with facing'], ['ambush', 'Ambush with facing'], ['smoke', 'Aim smoke'], ['fire', 'Aim HE']]],
+  ['Aim on map', 'aim', [['defend', 'Defend with facing'], ['ambush', 'Ambush with facing'], ['smoke', 'Aim smoke'], ['flare', 'Aim hand flare', 'Y'], ['fire', 'Aim HE']]],
 ];
 const QUICK = ['move', 'sneak', 'rush', 'defend', 'fire', 'smoke'];
 const TRANSPORT = ['load', 'unload'];
-const TARGET_ORDERS = new Set(['move', 'sneak', 'rush', 'defend', 'fire', 'smoke', 'ambush', ...Object.keys(SPECIAL)]);
+const TARGET_ORDERS = new Set(['move', 'sneak', 'rush', 'defend', 'fire', 'smoke', 'flare', 'ambush', ...Object.keys(SPECIAL)]);
 const overlap = (a, b) => Math.max(0, Math.min(a.right, b.right) - Math.max(a.left, b.left))
   * Math.max(0, Math.min(a.bottom, b.bottom) - Math.max(a.top, b.top));
 
@@ -85,7 +86,7 @@ export class ActionMenu {
     this.hud = document.getElementById('hud');
     this.topbar = document.getElementById('topbar');
     this.bottom = document.getElementById('bottom');
-    this.obstacles = ['minimap', 'contact-stop-report', 'deploy'].map(id => document.getElementById(id));
+    this.obstacles = ['minimap', 'contact-stop-report', 'deploy', 'wadi-status'].map(id => document.getElementById(id));
     this.target = this.kind = null;
 
     const quickButtons = new Map();
@@ -101,8 +102,8 @@ export class ActionMenu {
         const action = { family, kind, label, shortcut };
         action.button = this.button(action, true);
         grid.append(action.button);
-        if (family === 'order' && (QUICK.includes(kind) || TRANSPORT.includes(kind))) {
-          const contextual = TRANSPORT.includes(kind);
+        const contextual = TRANSPORT.includes(kind) || kind === 'flare';
+        if (family === 'order' && (QUICK.includes(kind) || contextual)) {
           action.quick = this.button(action, contextual);
           if (contextual) action.quick.className = 'action-contextual';
           quickButtons.set(kind, action.quick);
@@ -126,7 +127,7 @@ export class ActionMenu {
     const tiles = document.createElement('div');
     tiles.className = 'action-tiles';
     for (const kind of QUICK) tiles.append(quickButtons.get(kind));
-    this.quick.append(tiles);
+    this.quick.append(tiles, quickButtons.get('flare'));
 
     const footer = document.createElement('div');
     footer.className = 'action-footer';
@@ -197,7 +198,7 @@ export class ActionMenu {
     this.sync();
     if (!this.target) return;
     this.layout();
-    const contextual = this.quick.querySelector('.action-contextual:not([hidden])');
+    const contextual = this.quick.querySelector('.action-contextual:not([hidden]):not([data-action="flare"])');
     const first = contextual || this.quick.querySelector(`[data-action="${this.initialKind}"]`);
     const focus = this.setup ? this.controls().find(el => el.dataset.family) || this.cancel
       : first.hidden || first.disabled ? this.all : first;
@@ -278,6 +279,7 @@ export class ActionMenu {
     const title = live.length === 1 ? `${live[0].id} · ${UNITS[live[0].kind].short}` : `${live.length} units selected`;
     if (this.title.textContent !== title) this.title.textContent = title;
     this.selectCarrier.hidden = !this.loadTarget?.alive;
+    const flare = live.some(u => u.flares !== undefined) ? handFlareAim(g, app.side, app.selected, ...this.target).aim : null;
     const context = {
       live,
       foot: live.filter(u => !isVehicle(u.kind)),
@@ -288,6 +290,7 @@ export class ActionMenu {
       canFire: app.fireUnits().length > 0,
       canSmoke: app.smokers().length > 0,
       hasSmokeOrders: live.some(u => UNITS[u.kind].smokes || u.kind === 'mortar' || u.kind === 'humvee'),
+      flare,
     };
     for (const { section, actions } of this.groups) {
       for (const action of actions) this.syncAction(action, context);
@@ -300,7 +303,7 @@ export class ActionMenu {
   }
 
   syncAction({ label, shortcut, family, kind, button, quick }, context) {
-    const { live, foot, controlled, apc, humvee, canAimHE, canFire, canSmoke, hasSmokeOrders } = context;
+    const { live, foot, controlled, apc, humvee, canAimHE, canFire, canSmoke, hasSmokeOrders, flare } = context;
     const transport = TRANSPORT.includes(kind);
     let hidden = this.setup && (family === 'aim' || (family === 'order' && !transport));
     let pressed = null;
@@ -352,6 +355,10 @@ export class ActionMenu {
       if (kind === 'fire') hidden = !canAimHE;
       if (kind === 'smoke') hidden = !canSmoke;
     }
+    if (!hidden && kind === 'flare') {
+      hidden = !flare;
+      reason = flare?.why ?? '';
+    }
 
     const title = reason || (shortcut ? `${label} (${shortcut})` : label);
     button.hidden = hidden;
@@ -366,7 +373,7 @@ export class ActionMenu {
       quick.disabled = !!reason;
       quick.title = title;
       if (quick.getAttribute('aria-label') !== label) quick.setAttribute('aria-label', label);
-      if (transport && quick.lastElementChild.firstElementChild.textContent !== label) {
+      if ((transport || kind === 'flare') && quick.lastElementChild.firstElementChild.textContent !== label) {
         quick.lastElementChild.firstElementChild.textContent = label;
       }
     }
