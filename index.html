@@ -139,9 +139,21 @@
       </section>
       <section class="scenario-entry" aria-labelledby="fob-wadi-title">
         <h2 id="fob-wadi-title">Hold the Wadi</h2>
-        <p>US Marines defend a forward operating base against insurgents at dusk.<br>
+        <p>Lead the US Marines defending a forward operating base. Hold the command post (TOC) until first light.<br>
           <span id="fob-wadi-commander" data-scenario-commander="fob-wadi"></span></p>
-        <button id="start-fob-wadi" data-scenario="fob-wadi" aria-describedby="fob-wadi-commander" class="primary" disabled>Play Hold the Wadi</button>
+        <details id="wadi-options">
+          <summary>Briefing and Marine force</summary>
+          <p id="wadi-briefing"></p>
+          <p>Drag teams into prepared positions and check their coverage with Fire lanes. During lulls, move machine-gun teams to vacant nests and replenish hand flares.</p>
+          <p>Illuminate the cane fields and approaches as it gets darker. Flares expose both sides. <span data-light-stock></span></p>
+          <div class="fhead">
+            <div id="wadi-force-sum" class="force-sum" aria-live="polite"></div>
+            <button id="wadi-force-reset" type="button">Standard force</button>
+          </div>
+          <div id="wadi-force-rows" class="force-rows" role="group" aria-label="Marine force"></div>
+          <p class="note">Keep at least one rifle squad.</p>
+        </details>
+        <button id="start-fob-wadi" data-scenario="fob-wadi" aria-describedby="fob-wadi-commander wadi-briefing" class="primary" disabled>Play Hold the Wadi</button>
       </section>
     </div>
     <details id="crossroads-options"><summary>Set up a full Crossroads battle</summary>
@@ -175,12 +187,12 @@
     <div id="force">
       <div class="fhead">
         <h2>Your force</h2>
-        <div id="force-sum" aria-live="polite"></div>
+        <div id="force-sum" class="force-sum" aria-live="polite"></div>
         <button id="force-reset" title="Back to the standard force for this mission">Standard</button>
         <button id="force-vehicles" title="Choose a force with an APC and a Humvee">APC + Humvee</button>
       </div>
       <div id="force-bar"><i></i></div>
-      <div id="force-rows"></div>
+      <div id="force-rows" class="force-rows"></div>
       <p id="force-note" class="note"></p>
     </div>
     <div class="how">

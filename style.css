@@ -246,12 +246,12 @@ h2 { margin: 16px 0 8px; font-size: 14px; letter-spacing: 0.14em; text-transform
 /* the force builder: a row for each kind of unit, its price and a stepper */
 .fhead { display: flex; align-items: baseline; gap: 12px; flex-wrap: wrap; margin-top: 6px; }
 .fhead h2 { margin-bottom: 6px; }
-#force-sum { flex: 1; font-size: 14px; color: var(--dim); font-variant-numeric: tabular-nums; }
-#force-sum b { color: var(--ink); font-weight: 600; font-size: 17px; } #force-sum.over b:first-child { color: var(--red); }
+.force-sum { flex: 1; font-size: 14px; color: var(--dim); font-variant-numeric: tabular-nums; }
+.force-sum b { color: var(--ink); font-weight: 600; font-size: 17px; } #force-sum.over b:first-child { color: var(--red); }
 .fhead button { min-height: 30px; font-size: 12px; align-self: center; }
 #force-bar { height: 4px; background: rgba(233, 230, 214, 0.14); border-radius: 2px; overflow: hidden; margin-bottom: 8px; }
 #force-bar i { display: block; height: 100%; background: var(--amber); transition: width 0.15s; }
-#force-rows { display: grid; grid-template-columns: repeat(auto-fit, minmax(330px, 1fr)); gap: 6px; }
+.force-rows { display: grid; grid-template-columns: repeat(auto-fit, minmax(330px, 1fr)); gap: 6px; }
 .frow { display: grid; grid-template-columns: 1fr auto; grid-template-areas: "name step" "desc step"; column-gap: 10px; align-items: center; background: rgba(233, 230, 214, 0.05); border: 1px solid var(--line); border-radius: 4px; padding: 6px 8px 7px 12px; }
 .frow.has { border-color: rgba(230, 180, 85, 0.5); }
 .frow .fname { grid-area: name; display: flex; align-items: baseline; gap: 8px; }
@@ -361,5 +361,13 @@ h2 { margin: 16px 0 8px; font-size: 14px; letter-spacing: 0.14em; text-transform
 .scenario-entry h2 { font-size: 24px; margin: 0; color: var(--ink); }
 .scenario-entry p { line-height: 1.45; margin: 6px 0 14px; flex: 1; }
 #crossroads-options summary { cursor: pointer; padding: 12px 0; color: var(--dim); }
+#wadi-options { width: 100%; margin-bottom: 12px; }
+#wadi-options summary { cursor: pointer; color: var(--dim); padding: 8px 0; min-height: var(--tap); }
+#wadi-options .fhead button { min-height: var(--tap); }
+#wadi-options .force-rows { grid-template-columns: minmax(0, 1fr); margin-top: 8px; }
+#wadi-options .fname { flex-wrap: wrap; column-gap: 6px; row-gap: 0; }
+#wadi-options .cost { margin-left: 0; }
+#wadi-options .step { justify-self: end; }
+#wadi-options .frow { grid-template-areas: "name name" "desc desc" "step step"; row-gap: 4px; }
 
 .scenario-actions { display: flex; flex-wrap: wrap; gap: 7px; align-items: center; }

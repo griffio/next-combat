@@ -1,6 +1,6 @@
 // The DOM around the map: clock, flag chips, the enemy HQ line, unit cards, the message feed, the
 // signals-intercept feed, the unit action menu, the lobby and the debrief.
-import { RULES, UNITS, KINDS, BUDGET, MAX_UNITS, DEFAULT_FORCE, VEHICLE_FORCE, VEHICLES, isVehicle, forceCost, forceSize, checkForce, OK, DOWN, DEAD } from '../sim/data.js';
+import { RULES, UNITS, KINDS, BUDGET, MAX_UNITS, DEFAULT_FORCE, VEHICLE_FORCE, VEHICLES, isVehicle, forceCost, forceSize, checkForce, checkMarineForce, OK, DOWN, DEAD } from '../sim/data.js';
 
 import { unitFeedback, selectionFeedback } from './unit-feedback.js';
 import { POSTURE_NAME } from '../sim/sight.js';
@@ -20,6 +20,23 @@ const WADI_WAVE_PHASE = { ready: 'Ready', inbound: 'Inbound', engaged: 'Engaged'
 export const TIER_NAMES = { recruit: 'Recruit (scripted)', regular: 'Regular · Haiku 5.5', veteran: 'Veteran · Sonnet 5.5', elite: 'Elite · Opus 5.5' };
 
 const forceText = (f) => KINDS.filter(k => f[k]).map(k => `${f[k]} ${UNITS[k].short.toLowerCase()}`).join(', ');
+const WADI_ID = 'fob-wadi';
+const WADI_SETUP = SCENARIOS.get(WADI_ID);
+
+function forceRow(kind, { desc = UNITS[kind].desc, limit } = {}) {
+  const u = UNITS[kind], name = esc(u.name);
+  const men = u.men.length ? `${u.men.length} men` : '';
+  return `<div class="frow" data-kind="${kind}"><div class="fname"><b>${name}</b><span class="men">${men}</span><span class="cost">${u.cost} pts${limit ? ` · max ${limit}` : ''}</span></div>
+    <div class="fdesc">${esc(desc)}</div><div class="step"><button type="button" data-d="-1" aria-label="Remove one ${name}">−</button><output aria-label="${name} count"></output><button type="button" data-d="1" aria-label="Add one ${name}">+</button></div></div>`;
+}
+
+function drawForceCount(row, count) {
+  const out = row.querySelector('output');
+  out.textContent = count;
+  out.classList.toggle('zero', !count);
+  row.classList.toggle('has', count > 0);
+}
+
 export const FORM_NAME = { wedge: 'arrow', line: 'abreast', file: 'single file' };
 const FORM_MARK = { wedge: '∴', line: '⋯', file: '⋮' };      // on a unit's card: dots in the shape
 export class Hud {
@@ -56,7 +73,11 @@ export class Hud {
       if (id === 'pick-sky') { try { localStorage.setItem('nc.sky', b.dataset.sky); } catch { /* no storage: it lasts the visit */ } }
     };
     try { const sky = localStorage.getItem('nc.sky'), b = sky && $('pick-sky').querySelector(`[data-sky="${sky.replace(/[^a-z]/g, '')}"]`); if (b) b.onclick(); } catch { /* no storage */ }
-    for (const button of $('lobby').querySelectorAll('[data-scenario]')) button.onclick = () => app.startScenario(button.dataset.scenario);
+    for (const button of $('lobby').querySelectorAll('[data-scenario]')) button.onclick = () => {
+      const scenario = button.dataset.scenario;
+      const force = this.forces[scenario];
+      app.startScenario(scenario, force ? { ...force } : null);
+    };
     for (const label of $('lobby').querySelectorAll('[data-scenario-commander]')) {
       const tier = SCENARIOS.get(label.dataset.scenarioCommander)?.commanderTier;
       if (tier) label.textContent = `Enemy commander · ${TIER_NAMES[tier]}`;
@@ -65,6 +86,7 @@ export class Hud {
     $('crossroads-options').ontoggle = () => { if ($('crossroads-options').open) app.muster(); };
     $('start').onclick = () => { const role = this.role(); if (checkForce(this.forces[role], role) === null) app.begin({ role, tier: $('pick-tier').querySelector('.on').dataset.tier, force: { ...this.forces[role] }, sky: $('pick-sky').querySelector('.on').dataset.sky }); };
     this.initForce();
+    this.initWadiForce();
     $('again').onclick = () => app.toLobby();
     // a flag's chip takes the view to that flag
     $('flags').onclick = (e) => { const el = e.target.closest('.flag'), f = el && app.game && app.game.flags.find(x => x.id === el.dataset.f); if (f) { app.centreOn(f); app.ui('select'); } };
@@ -82,8 +104,7 @@ export class Hud {
       this.forces[r] = f && typeof f === 'object' && checkForce(tidy(f), r) === null ? tidy(f) : tidy(DEFAULT_FORCE[r]);
     }
     for (const b of $('pick-role').querySelectorAll('button')) b.querySelector('span').textContent += ` ${BUDGET[b.dataset.role]} points to spend, ${RULES.arty[b.dataset.role]} artillery fire missions.`;
-    $('force-rows').innerHTML = KINDS.map(k => { const u = UNITS[k]; return `<div class="frow" data-kind="${k}"><div class="fname"><b>${esc(u.name)}</b><span class="men">${u.men.length ? u.men.length + ' men' : ''}</span><span class="cost">${u.cost} pts</span></div><div class="fdesc">${esc(u.desc)}</div>`
-      + `<div class="step"><button data-d="-1" aria-label="One fewer: ${esc(u.name)}">−</button><output></output><button data-d="1" aria-label="One more: ${esc(u.name)}">+</button></div></div>`; }).join('');
+    $('force-rows').innerHTML = KINDS.map(k => forceRow(k)).join('');
     $('force-rows').onclick = (e) => {
       const b = e.target.closest('button[data-d]'); if (!b || b.disabled) return;
       const f = this.forces[this.role()], k = b.closest('.frow').dataset.kind;
@@ -104,14 +125,14 @@ export class Hud {
     $('start').textContent = on ? 'Calling the roll…' : 'Deploy your force';
     if (on) $('start').disabled = true; else this.drawForce();
   }
-  saveForce() { const r = this.role(); try { localStorage.setItem('nc.force.' + r, JSON.stringify(this.forces[r])); } catch { /* no storage: the force lasts the visit */ } }
+  saveForce(key = this.role()) { try { localStorage.setItem('nc.force.' + key, JSON.stringify(this.forces[key])); } catch { /* no storage: the force lasts the visit */ } }
   drawForce() {
     const role = this.role(), f = this.forces[role], cost = forceCost(f), n = forceSize(f), limit = MAX_UNITS[role], left = BUDGET[role] - cost, why = checkForce(f, role);
     const men = KINDS.reduce((s, k) => s + f[k] * UNITS[k].men.length, 0);
     for (const row of $('force-rows').children) {
-      const k = row.dataset.kind, u = UNITS[k], [less, more] = row.querySelectorAll('button'), out = row.querySelector('output');
+      const k = row.dataset.kind, u = UNITS[k], [less, more] = row.querySelectorAll('button');
       row.classList.toggle('hidden', !!u.role && u.role !== role);
-      out.textContent = f[k]; out.classList.toggle('zero', !f[k]); row.classList.toggle('has', f[k] > 0);
+      drawForceCount(row, f[k]);
       less.disabled = f[k] <= 0;
       more.disabled = f[k] >= u.max || u.cost > left || n >= limit;
       more.title = f[k] >= u.max ? `No more than ${u.max}` : u.cost > left ? 'Not enough points left' : n >= limit ? `No more than ${limit} units` : '';
@@ -125,6 +146,55 @@ export class Hud {
     $('force-note').textContent = why ? why[0].toUpperCase() + why.slice(1) + '.' : `The enemy builds its own force with ${BUDGET[enemy]} points to ${enemy}. You learn what it brought when your men see it.${risk}`;
     $('force-note').classList.toggle('bad', !!why); $('force-note').classList.toggle('warn', !why && !!risk);
     $('start').disabled = !!why;
+  }
+
+  initWadiForce() {
+    const { marineForce, lighting, waves, wadiObjective } = WADI_SETUP;
+    const { flare, illumination } = lighting.flares;
+    let saved = null;
+    try { saved = JSON.parse(localStorage.getItem('nc.force.' + WADI_ID)); } catch { /* no storage or invalid JSON */ }
+    this.forces[WADI_ID] = { ...(checkMarineForce(saved) === null ? saved : marineForce.force) };
+    const waveCount = waves.schedule.length, minutes = waves.firstLight / 60, overrun = wadiObjective.overrunTime / 60;
+    $('wadi-briefing').textContent = `Survive ${waveCount} waves over about ${minutes} minutes. If insurgents take the TOC, they win after ${overrun} minutes of uncontested control. Contest the TOC to pause the countdown or retake it to reset it.`;
+    const descriptions = {
+      rifle: `Captures the TOC. Carries ${marineForce.rifleFrags} frag grenades and ${flare.stock} hand flares per squad.`,
+      sniper: 'Scoped marksmen spot better in low light and can use the guard towers.',
+      mg: 'Holds prepared nests, pins infantry and can disable technicals.',
+    };
+    const rows = $('wadi-force-rows');
+    rows.innerHTML = Object.entries(marineForce.max).map(([kind, limit]) => forceRow(kind, { desc: descriptions[kind], limit })).join('');
+    $('wadi-options').querySelector('[data-light-stock]').textContent = `Start with ${illumination.stock} illumination missions and replenish up to ${illumination.cap} in lulls.`;
+    const choose = force => {
+      this.forces[WADI_ID] = force;
+      this.saveForce(WADI_ID);
+      this.drawWadiForce();
+      this.app.ui('select');
+    };
+    rows.onclick = e => {
+      const button = e.target.closest('button[data-d]');
+      if (!button || button.disabled) return;
+      const kind = button.closest('.frow').dataset.kind, force = this.forces[WADI_ID];
+      const next = { ...force, [kind]: (force[kind] ?? 0) + Number(button.dataset.d) };
+      if (checkMarineForce(next) === null) choose(next);
+    };
+    $('wadi-force-reset').onclick = () => choose({ ...marineForce.force });
+    this.drawWadiForce();
+  }
+
+  drawWadiForce() {
+    const force = this.forces[WADI_ID], { budget } = WADI_SETUP.marineForce;
+    const cost = forceCost(force), remaining = budget - cost;
+    for (const row of $('wadi-force-rows').children) {
+      const kind = row.dataset.kind, count = force[kind] ?? 0;
+      drawForceCount(row, count);
+      for (const button of row.querySelectorAll('button')) {
+        const next = count + Number(button.dataset.d);
+        const why = next < 0 ? 'None to remove' : checkMarineForce({ ...force, [kind]: next });
+        button.disabled = !!why;
+        button.title = why ?? '';
+      }
+    }
+    $('wadi-force-sum').innerHTML = `<b>${cost}</b> of ${budget} points · ${remaining} left`;
   }
 
   // the bar shown while the player is placing his units before the battle
