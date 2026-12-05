@@ -18,6 +18,8 @@ import { emptyWadi } from './fob-wadi-fixture.mjs';
 const scenario = 'fob-wadi';
 const setup = SCENARIOS.get(scenario);
 assert.ok(setup, 'Hold the Wadi is registered');
+assert.equal(setup.commanderTier, 'recruit');
+assert.ok([...SCENARIOS].every(([id, entry]) => id === scenario || !entry.commanderTier), 'the fixed commander tier belongs to Wadi');
 const game = new Game({ scenario, seed: setup.seed, blueRole: 'attack', forces: [{ rifle: 1 }, { rifle: 1 }] });
 assert.equal(game.scenario, scenario);
 assert.deepEqual(game.sides.map(({ name, role, force }) => [name, role, force]), [

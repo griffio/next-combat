@@ -54,6 +54,7 @@ export const SCENARIOS = new Map([
   }],
   ['fob-wadi', {
     seed: 41, sky: 'dusk', objective: 'hold', makeMap: makeFobWadi, lighting: WADI_LIGHT,
+    commanderTier: 'recruit',
     waves: WADI_WAVES, matchTime: WADI_WAVES.firstLight, wadiObjective: WADI_OBJECTIVE,
     blueRole: 'defend', manualDeployment: true, sideNames: ['US Marines', 'Insurgents'],
     camera: { x: 500, y: 505, width: 720, height: 840 },

@@ -167,6 +167,7 @@ class App {
   // seed: given when the same battle is set up again (the Standard positions button).
   start({ role, tier, force = null, names = null, sky = null, seed = null, scenario = null }, deployment = null) {
     const setup = SCENARIOS.get(scenario);
+    tier = setup?.commanderTier ?? tier;
     if (this.remote) this.remote.stop();
     if (this.runningToContact) this.speed = 1;
     this.runningToContact = false;
@@ -215,7 +216,9 @@ class App {
   }
   // the enemy's commander takes up his post and the clock starts
   openBattle() {
-    const g = this.game, tier = this.tier;
+    const g = this.game;
+    const tier = SCENARIOS.get(g.scenario)?.commanderTier ?? this.tier;
+    this.tier = tier;
     this.deployment = saveDeployment(g);
     this.review = new BattleReview(this.side);
     g.startBattle();

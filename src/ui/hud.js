@@ -55,6 +55,10 @@ export class Hud {
     };
     try { const sky = localStorage.getItem('nc.sky'), b = sky && $('pick-sky').querySelector(`[data-sky="${sky.replace(/[^a-z]/g, '')}"]`); if (b) b.onclick(); } catch { /* no storage */ }
     for (const button of $('lobby').querySelectorAll('[data-scenario]')) button.onclick = () => app.startScenario(button.dataset.scenario);
+    for (const label of $('lobby').querySelectorAll('[data-scenario-commander]')) {
+      const tier = SCENARIOS.get(label.dataset.scenarioCommander)?.commanderTier;
+      if (tier) label.textContent = `Enemy commander · ${TIER_NAMES[tier]}`;
+    }
     $('retry-scenario').onclick = () => app.retryDeployment();
     $('crossroads-options').ontoggle = () => { if ($('crossroads-options').open) app.muster(); };
     $('start').onclick = () => { const role = this.role(); if (checkForce(this.forces[role], role) === null) app.begin({ role, tier: $('pick-tier').querySelector('.on').dataset.tier, force: { ...this.forces[role] }, sky: $('pick-sky').querySelector('.on').dataset.sky }); };
