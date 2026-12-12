@@ -9,7 +9,8 @@ import { MINES, minesLeft } from '../sim/mines.js';
 import { supportsFireControl } from '../sim/fire-control.js';
 import { SPECIAL } from '../sim/specialists.js';
 import { SCENARIOS } from '../sim/scenarios.js';
-import { countWadiCasualties, wadiWaveSummaries } from '../sim/wadi-waves.js';
+import { countWadiCasualties, wadiLullReport, wadiWaveSummaries } from '../sim/wadi-waves.js';
+import { canRestoreWadiPower, wadiPowerPhase } from '../sim/wadi-power.js';
 import { rosterHtml } from './roster.js';
 import { showBattleReview } from './debrief-map.js';
 import { ActionMenu } from './action-menu.js';
@@ -18,13 +19,13 @@ const $ = (id) => document.getElementById(id);
 const esc = (s) => String(s).replace(/[&<>"]/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;' }[c]));
 const mmss = (s) => { s = Math.max(0, Math.round(s)); return `${Math.floor(s / 60)}:${String(s % 60).padStart(2, '0')}`; };
 const WADI_WAVE_PHASE = { ready: 'Ready', inbound: 'Inbound', engaged: 'Engaged', lull: 'Lull', cleared: 'Cleared' };
+const WADI_POWER_CALLS = new Set(['wadi-power-warning', 'wadi-power-out', 'wadi-power-restored']);
 const WADI_TIMELINE = new Set([
-  'wave-inbound', 'wave-contact', 'wave-withdrawal', 'wave-clear',
-  'wadi-wire', 'wadi-overrun', 'wadi-contest', 'wadi-overrun-resume', 'wadi-recapture', 'wadi-dawn',
+  'wave-inbound', 'wave-cue', 'wave-contact', 'wave-withdrawal', 'wave-clear',
+  'wadi-wire', 'wadi-overrun', 'wadi-recapture', 'wadi-dawn', 'wadi-relief', ...WADI_POWER_CALLS,
 ]);
-const WADI_OPENING_HINTS = new Map([
-  ['wave-inbound', 'Light up the cane fields to spot attackers. Choose Illumination or a rifle squad’s Hand flare.'],
-  ['flare-up', 'Flares reveal both sides. Keep the light ahead of your Marines.'],
+export const WADI_OPENING_HINTS = new Map([
+  ['wave-cue', 'Select Flare or press U, then aim past the wire where you heard movement.'],
 ]);
 export const TIER_NAMES = { recruit: 'Recruit (scripted)', regular: 'Regular · Haiku 5.5', veteran: 'Veteran · Sonnet 5.5', elite: 'Elite · Opus 5.5' };
 
@@ -59,6 +60,9 @@ export class Hud {
     $('ambush-range').onchange = () => { if ($('ambush-range').value) app.setFireMode('ambush', +$('ambush-range').value); };
     $('btn-arty').onclick = () => app.arm('arty');
     $('btn-illumination').onclick = () => app.arm('illumination');
+    $('wadi-restore').onclick = () => app.restoreWadiLights();
+    $('wadi-relief-skip').onclick = () => app.showDebrief();
+    $('wadi-new-run').onclick = () => app.startScenario(WADI_ID, app.startOpts.force, true);
     document.addEventListener('pointerdown', (e) => { if (this.rosterPinned && !(e.target.closest && e.target.closest('.card'))) this.hideRoster(); }, true);      // a tap elsewhere puts a tapped-up roster away
     $('cards').addEventListener('scroll', () => { if (this.rosterUid != null) this.drawRoster(); }, { passive: true });
     $('btn-tactics').onclick = () => app.toggle('tactics');
@@ -76,6 +80,8 @@ export class Hud {
     for (const b of $('mine-controls').querySelectorAll('button')) b.onclick = () => app.armMine(b.dataset.mine);
     $('btn-sound').onclick = () => app.toggle('muted');
     $('btn-quit').onclick = () => app.quit();
+    const tools = $('btn-battle-tools');
+    tools.onclick = () => tools.setAttribute('aria-expanded', String(tools.getAttribute('aria-expanded') !== 'true'));
     for (const id of ['pick-role', 'pick-tier', 'pick-sky']) for (const b of $(id).querySelectorAll('button')) b.onclick = () => {
       for (const o of $(id).querySelectorAll('button')) o.classList.toggle('on', o === b);
       if (id === 'pick-role') this.drawForce();
@@ -84,7 +90,7 @@ export class Hud {
     try { const sky = localStorage.getItem('nc.sky'), b = sky && $('pick-sky').querySelector(`[data-sky="${sky.replace(/[^a-z]/g, '')}"]`); if (b) b.onclick(); } catch { /* no storage */ }
     for (const button of $('lobby').querySelectorAll('[data-scenario]')) button.onclick = () => {
       const scenario = button.dataset.scenario;
-      const force = this.forces[scenario];
+      const force = scenario === WADI_ID && !$('wadi-options').open ? null : this.forces[scenario];
       app.startScenario(scenario, force ? { ...force } : null);
     };
     for (const label of $('lobby').querySelectorAll('[data-scenario-commander]')) {
@@ -163,16 +169,15 @@ export class Hud {
     let saved = null;
     try { saved = JSON.parse(localStorage.getItem('nc.force.' + WADI_ID)); } catch { /* no storage or invalid JSON */ }
     this.forces[WADI_ID] = { ...(checkMarineForce(saved) === null ? saved : marineForce.force) };
-    const waveCount = waves.schedule.length, minutes = waves.firstLight / 60, overrun = wadiObjective.overrunTime / 60;
-    $('wadi-briefing').textContent = `Survive ${waveCount} waves over about ${minutes} minutes. If insurgents take the TOC, they win after ${overrun} minutes of uncontested control. Contest the TOC to pause the countdown or retake it to reset it.`;
+    $('wadi-briefing').textContent = `Hold through ${waves.schedule.length} waves until dawn. If the command post falls, you have ${wadiObjective.overrunTime} seconds to retake it.`;
     const descriptions = {
-      rifle: `Captures the TOC. Carries ${marineForce.rifleFrags} frag grenades and ${flare.stock} hand flares per squad.`,
+      rifle: `Can retake the command post. Carries ${marineForce.rifleFrags} grenades and ${flare.stock} hand flares.`,
       sniper: 'Scoped marksmen spot better in low light and can use the guard towers.',
       mg: 'Holds prepared nests, pins infantry and can disable technicals.',
     };
     const rows = $('wadi-force-rows');
     rows.innerHTML = Object.entries(marineForce.max).map(([kind, limit]) => forceRow(kind, { desc: descriptions[kind], limit })).join('');
-    $('wadi-options').querySelector('[data-light-stock]').textContent = `Start with ${illumination.stock} illumination missions and replenish up to ${illumination.cap} in lulls.`;
+    $('wadi-options').querySelector('[data-light-stock]').textContent = `Start with ${illumination.stock} base flares and restock between waves. Aim beyond the wire so you light the approach.`;
     const choose = force => {
       this.forces[WADI_ID] = force;
       this.saveForce(WADI_ID);
@@ -207,7 +212,11 @@ export class Hud {
   }
 
   // the bar shown while the player is placing his units before the battle
-  deploying(on) { $('deploy').classList.toggle('hidden', !on); if (on) $('feed').innerHTML = ''; }
+  deploying(on) {
+    $('deploy').classList.toggle('hidden', !on);
+    $('hud').classList.toggle('placing-units', on);
+    if (on) $('feed').innerHTML = '';
+  }
   drawMineControls() {
     const app = this.app, g = app.game, controls = $('mine-controls');
     const show = app.deploying && g.defender === app.side && g.map.allowMines !== false;
@@ -238,7 +247,15 @@ export class Hud {
     el.classList.add('show');
   }
 
-  screen(name) { if (name !== 'battle') { this.hideRoster(); this.actionMenu.close(false); } for (const s of ['lobby', 'debrief', 'fatal']) $(s).classList.toggle('hidden', s !== name); $('hud').classList.toggle('hidden', name !== 'battle'); }
+  screen(name) {
+    if (name !== 'battle') {
+      this.hideRoster();
+      this.actionMenu.close(false);
+      this.showWadiRelief();
+    }
+    for (const s of ['lobby', 'debrief', 'fatal']) $(s).classList.toggle('hidden', s !== name);
+    $('hud').classList.toggle('hidden', name !== 'battle');
+  }
   fatal(msg) { $('fatal-msg').textContent = msg; this.screen('fatal'); }
   lobbyNote(text) { $('lobby-note').textContent = text; }
 
@@ -247,8 +264,10 @@ export class Hud {
     this.wadiHints = g.wave ? { seen: new Set(), pending: [] } : null;
     this.hint('');
     $('hud').classList.toggle('wadi-hud', !!g.wave);
+    $('btn-battle-tools').setAttribute('aria-expanded', 'false');
     $('wadi-status').classList.toggle('hidden', !g.wave);
-    $('deploy-copy').textContent = setup?.manualDeployment ? setup.briefing : g.sides[this.app.side].role === 'defend'
+    this.showWadiRelief();
+    $('deploy-copy').textContent = setup?.manualDeployment ? setup.deploymentBriefing ?? setup.briefing : g.sides[this.app.side].role === 'defend'
       ? 'Drag teams into buildings, trenches or foxholes to preview sightlines. Choose a mine type and tap clear ground inside your zone. Friendly troops can pass over your mines.'
       : 'Drag a team inside the marked zone to preview sightlines before dropping it, or select a team and tap the ground. Fire lanes tests overlap with other selected teams.';
     this.drawMineControls();
@@ -277,14 +296,54 @@ export class Hud {
     }).join('');
   }
 
-  updateWadiStatus(g, side) {
+  updateWadiStatus(g) {
     const { current, phase, rules } = g.wave;
     const active = phase === 'inbound' || phase === 'engaged';
-    const status = active && current?.timedOut ? 'Withdrawing' : active && !current?.contactReported ? 'Inbound' : WADI_WAVE_PHASE[phase];
+    const status = active && current?.timedOut ? 'Withdrawing' : WADI_WAVE_PHASE[phase];
     const wave = `Wave ${current?.number ?? 1}/${rules.schedule.length} · ${status}`;
     if ($('wadi-wave').textContent !== wave) $('wadi-wave').textContent = wave;
-    $('wadi-light').textContent = `${Math.round(g.ambientLight * 100)}%`;
-    $('wadi-hand-flares').textContent = g.units.reduce((total, u) => u.side === side && u.alive ? total + (u.flares ?? 0) : total, 0);
+
+    const defender = this.app.side === g.defender && !g.over;
+    const phaseOfPower = defender ? wadiPowerPhase(g.wadiPower, g.t) : 'on';
+    const off = phaseOfPower === 'off', warning = phaseOfPower === 'warning';
+    $('wadi-power').classList.toggle('hidden', !(off || warning));
+    if (off || warning) {
+      const repair = g.wadiPower.repair, squad = this.app.selectedUnit();
+      const canRepair = canRestoreWadiPower(squad, this.app.side);
+      const message = warning ? 'East gate lamps flickering' : repair
+        ? `${g.units[repair.uid].id} restoring power · ${Math.ceil(repair.readyAt - g.t)} s`
+        : canRepair ? 'East gate dark' : 'East gate dark · Select a fit rifle squad';
+      $('wadi-power-message').textContent = message;
+      const restore = $('wadi-restore');
+      restore.classList.toggle('hidden', !off || !!repair);
+      restore.disabled = !canRepair;
+    }
+
+    const report = defender ? wadiLullReport(g) : null;
+    $('wadi-lull').classList.toggle('hidden', !report);
+    if (!report) return;
+    const { contact, walls, fit, seconds } = report;
+    $('wadi-lull-clock').textContent = `Next wave in ${seconds} s`;
+    $('wadi-lull-contact').textContent = contact
+      ? `${contact.confirmed ? 'Last sighting' : 'Last movement report'} · ${contact.name} at ${mmss(contact.t)}`
+      : 'No contact reported in the last wave';
+    const damage = walls.map(({ sector, damaged, breached }) => {
+      const bays = [damaged && `${damaged} damaged`, breached && `${breached} breached`].filter(Boolean);
+      return `${sector[0].toUpperCase()}${sector.slice(1)} ${bays.join(', ')}`;
+    });
+    $('wadi-lull-walls').textContent = damage.length ? `Wall bays · ${damage.join(' · ')}` : 'Walls intact';
+    $('wadi-lull-teams').textContent = fit.length ? `Teams ready · ${fit.join(', ')}` : 'No teams ready to reposition';
+  }
+
+  showWadiRelief(line = '') {
+    $('hud').classList.toggle('wadi-relief-active', !!line);
+    $('wadi-relief').classList.toggle('hidden', !line);
+    if (line) {
+      this.hideRoster();
+      this.actionMenu.close(false);
+      $('wadi-relief-line').textContent = line;
+      $('wadi-relief-skip').focus({ preventScroll: true });
+    }
   }
 
   wadiOpening() {
@@ -323,7 +382,7 @@ export class Hud {
       : 'Select settled rifle, commando or sniper teams. Moving, broken and Hold fire teams are excluded.';
 
     const selected = [...app.selected].map(id => g.units[id]).filter(Boolean), feedback = selectionFeedback(g, selected);
-    const guide = $('field-guide'); guide.classList.toggle('selected', !!feedback); guide.classList.toggle('hidden', app.deploying);
+    const guide = $('field-guide'); guide.classList.toggle('selected', !!feedback); guide.classList.toggle('hidden', app.deploying || (!!g.wave && !feedback));
     guide.dataset.tone = feedback ? feedback.tone : 'steady';
     const holdingChurch = g.churchHoldUntil !== null;
     const churchLost = holdingChurch && g.church.owner !== app.side;
@@ -346,13 +405,12 @@ export class Hud {
     guide.querySelector('b').textContent = feedback ? feedback.title : guideTitle;
     guide.querySelector('span').textContent = feedback ? feedback.detail : guideDetail;
     guide.querySelector('small').textContent = feedback ? feedback.foot : 'Right-click: move / attack · Space: pause and plan · T: terrain';
-    $('terrain-key').classList.toggle('hidden', !app.tactics || !!observer || !!app.lanesOn);
-    if (g.wave) this.updateWadiStatus(g, app.side);
+    $('terrain-key').classList.toggle('hidden', !app.tactics || !!observer || !!app.lanesOn || !!g.wave);
+    if (g.wave) this.updateWadiStatus(g);
     const wadi = g.wadiObjective, overrun = wadi?.overrunLeft ?? null;
     const left = overrun ?? (g.deadline - g.t);
     const phase = g.church ? (churchLost ? 'Retake' : holdingChurch ? 'Hold' : 'Capture')
-      : overrun !== null ? (wadi.contested ? 'TOC contested' : 'TOC overrun')
-      : wadi?.dawnUntil != null ? 'First light' : '';
+      : overrun !== null ? 'Retake post' : wadi ? 'Until dawn' : '';
     if ($('clock-phase').textContent !== phase) $('clock-phase').textContent = phase;
     $('clock-time').textContent = mmss(g.church || wadi ? Math.ceil(left - 1e-8) : left);
     const clock = $('clock');
@@ -360,8 +418,7 @@ export class Hud {
     clock.classList.toggle('retake', churchLost || overrun !== null);
     clock.classList.toggle('low', left < (holdingChurch ? 30 : 180));
     clock.classList.toggle('wadi-overrun', overrun !== null);
-    clock.classList.toggle('wadi-contested', overrun !== null && wadi.contested);
-    clock.title = overrun === null ? 'Time left' : wadi.contested ? 'TOC overrun countdown paused' : 'Time until the TOC is overrun';
+    clock.title = overrun !== null ? 'Time to retake the command post' : wadi ? 'Time until dawn' : 'Time left';
     for (const f of g.flags) {
       const el = $('flags').querySelector(`[data-f="${f.id}"]`);
       el.className = f.owner < 0 ? 'flag' : 'flag s' + f.owner;
@@ -414,12 +471,15 @@ export class Hud {
     if (support) {
       $('wadi-illumination').textContent = support.left;
       const wait = Math.max(0, Math.ceil(support.readyAt - g.t));
-      $('illumination-cooldown').textContent = support.left && wait ? ` · ${wait}s` : '';
+      const pending = g.flares.find(flare => flare.type === 'illumination' && flare.start > g.t);
+      $('illumination-cooldown').textContent = pending ? ` · up in ${Math.ceil(pending.start - g.t)}s`
+        : support.left && wait ? ` · ${wait}s` : '';
       illumination.disabled = !g.started || !!g.over || !support.left || !!wait;
       const aiming = app.armed === 'illumination';
       illumination.classList.toggle('on', aiming);
       illumination.setAttribute('aria-pressed', String(aiming));
-      illumination.title = !support.left ? 'No illumination missions left' : wait ? `Illumination ready in ${wait} s` : 'Aim illumination (U)';
+      if (aiming) $('btn-battle-tools').setAttribute('aria-expanded', 'false');
+      illumination.title = !support.left ? 'No base flares left' : wait ? `Flare ready in ${wait} s` : 'Aim flare (U)';
     }
     const canSetUp = live.some(u => !isVehicle(u.kind)) || (selected.length === 1 && live[0]?.kind === 'apc');
     $('deploy-setup').classList.toggle('hidden', !app.deploying || !canSetUp);
@@ -459,13 +519,17 @@ export class Hud {
         openingHints.seen.add(e.type);
         openingHints.pending.push(WADI_OPENING_HINTS.get(e.type));
       }
-      if (g.wave && (e.type === 'wave-contact' || e.type === 'flare-up' || e.type === 'wadi-wire')) radio = true;
+      if (g.wave && (e.type === 'wave-cue' || e.type === 'wave-contact' || e.type === 'flare-up' || e.type === 'wadi-wire' || WADI_POWER_CALLS.has(e.type))) radio = true;
       const ours = /^Blue/.test(e.text);
       const cls = e.type === 'casualty' || e.type === 'wadi-wire' || (e.type === 'wiped' && ours) || (e.type === 'tankdead' && ours) ? 'bad' : e.type === 'flag' ? (ours ? 'good' : 'bad') : (e.type === 'wiped' || e.type === 'tankdead') ? 'good' : e.type === 'end' ? '' : 'warn';
-      if (e.type !== 'end') this.feed(e.text, cls);
+      if (e.type === 'wave-contact' || e.type === 'wadi-wire') this.feed(e.text, e.type === 'wadi-wire' ? 'bad' : 'contact', e);
+      else if (WADI_POWER_CALLS.has(e.type)) this.feed(e.text, e.type === 'wadi-power-restored' ? 'good' : 'warn', e);
+      else if (e.type !== 'end' && e.type !== 'wave-inbound' && !(g.wave && e.type === 'flag')) this.feed(e.text, cls);
     }
     const reports = app.contactAlerts && app.contactAlerts.flush(app.time);
-    if (reports) for (const a of reports.alerts) this.feed(a.text, a.cls, a);
+    if (reports) for (const a of reports.alerts) {
+      if (!g.wave || a.cls === 'ambush-disrupted') this.feed(a.text, a.cls, a);
+    }
     if (radio || reports?.tone) app.ui('radio');
     this.showWadiHint();
   }
@@ -505,8 +569,10 @@ export class Hud {
     section.querySelector('tbody').innerHTML = waves.map(wave => {
       const end = wave.clearedAt ?? g.over.t;
       const contact = wave.firstContactAt === null ? 'No contact' : mmss(end - wave.firstContactAt);
-      return `<tr><th scope="row">${wave.number}<small>${wave.clearedAt === null ? 'Battle ended' : 'Cleared'}</small></th>
-        <td>${wave.casualties[g.defender]}</td><td>${wave.casualties[g.attacker]}</td><td>${wave.flares}</td><td>${contact}</td></tr>`;
+      const sectors = (wave.sectors ?? []).map(id => g.map.entryLanes.find(lane => lane.id === id)?.name ?? id).join(', ');
+      const status = wave.clearedAt === null ? 'Battle ended' : wave.timedOut ? 'Withdrew' : 'Cleared';
+      return `<tr><th scope="row">${wave.number}<small>${status}</small></th>
+        <td>${esc(sectors)}</td><td>${wave.casualties[g.defender]}</td><td>${wave.casualties[g.attacker]}</td><td>${wave.flares}</td><td>${contact}</td></tr>`;
     }).join('');
     const outside = g.wave.flareCalls - waves.reduce((total, wave) => total + wave.flares, 0);
     const note = $('db-wave-note');
@@ -521,6 +587,7 @@ export class Hud {
     const retry = $('retry-scenario');
     retry.classList.toggle('hidden', !app.deployment);
     retry.textContent = g.scenario === 'farm-specialists' ? 'Retry with specialists' : farm ? 'Try the other approach' : g.church ? 'Retry The Church' : g.control ? `Retry ${g.map.name}` : 'Retry this deployment';
+    $('wadi-new-run').classList.toggle('hidden', !g.wave);
     $('again').classList.toggle('primary', !g.scenario);
     $('again').textContent = g.scenario ? 'Back to lobby' : 'Fight again';
     $('db-timeline-title').textContent = g.scenario ? 'Battle timeline' : 'What the enemy commander was thinking';
@@ -529,7 +596,12 @@ export class Hud {
     const role = g.sides[me].role === 'attack' ? 'attacked' : 'defended';
     const mission = g.control ? `You contested ${g.map.name}.` : `You ${role} against ${TIER_NAMES[app.tier]}.`;
     const opposingForce = g.wadiObjective
-      ? `Enemy groups arrived: ${g.units.filter(u => u.side !== me && u.wave !== undefined).length}.`
+      ? (() => {
+        const groups = g.units.filter(u => u.side !== me && u.wave !== undefined);
+        const sectors = [...new Set(groups.map(u => u.entrySector).filter(Boolean))]
+          .map(id => g.map.entryLanes.find(lane => lane.id === id)?.name ?? id);
+        return `Enemy groups arrived: ${groups.length}${sectors.length ? ` from ${sectors.join(', ')}` : ''}.`;
+      })()
       : `The enemy's: ${forceText(g.sides[1 - me].force)}.`;
     $('db-sub').textContent = `${result} after ${mmss(g.over.t)}: ${g.over.reason}. ${mission} Your force: ${forceText(g.sides[me].force)}. ${opposingForce}`;
     showBattleReview($('db-review'), g, app.review, me, app.viewSign);

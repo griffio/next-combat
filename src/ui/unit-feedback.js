@@ -4,6 +4,8 @@ import { groundInfo } from './terrain-info.js';
 import { incomingFire } from '../sim/incoming-fire.js';
 import { formationInfo } from './formation-info.js';
 
+const POSITION_LABEL = { trench: 'Trench', nest: 'MG nest', wall: 'Parapet', foxholes: 'Foxhole' };
+
 export function unitFeedback(g, u) {
   const fit = u.men.filter(m => m.state === OK), o = u.order;
   const vehicle = VEHICLES[u.kind], carrier = g.units?.[u.carrierUid], passenger = g.units?.[u.passengerUid];
@@ -27,9 +29,12 @@ export function unitFeedback(g, u) {
   else if (fit.length) {
     const windows = fit.filter(m => m.inB).length;
     const p = u.position >= 0 ? g.map.positions[u.position] : null;
-    const dug = p ? fit.filter(m => g.T.position[g.T.idx(m.x, m.y)] === p.id).length : 0;
+    const posted = p ? fit.filter(m => g.T.position[g.T.idx(m.x, m.y)] === p.id).length : 0;
     if (windows) { cover = `Building ${windows}/${fit.length}`; coverDetail = `${windows} of ${fit.length} men inside the building. Buildings can be damaged or collapsed.`; }
-    else if (dug) { cover = `${p.kind === 'trench' ? 'Trench' : p.kind === 'nest' ? 'MG nest' : 'Foxhole'} ${dug}/${fit.length}`; coverDetail = `${dug} of ${fit.length} men in ${p.name}. Protection depends on firing direction and posture.`; }
+    else if (posted) {
+      cover = `${POSITION_LABEL[p.kind]} ${posted}/${fit.length}`;
+      coverDetail = `${posted} of ${fit.length} men at ${p.name}. Protection depends on firing direction and posture.`;
+    }
     else {
       const local = fit.map(m => groundInfo(g.T, m.x, m.y));
       const n = local.filter(p => ['hard', 'cover', 'prepared'].includes(p.kind)).length;

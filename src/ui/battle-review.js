@@ -66,7 +66,8 @@ export class BattleReview {
 
 // The sim has yet to advance at this point. Keep unit/men links and the RNG state for an exact restart.
 export function saveDeployment(game) {
-  return { ...structuredClone({ units: game.units, mines: game.mines }), rng: game.rng.clone() };
+  return { ...structuredClone({ units: game.units, mines: game.mines, ...(game.wave && { wadiFinale: game.wave.finale }) }),
+    rng: game.rng.clone() };
 }
 
 export function restoreDeployment(game, deployment) {
@@ -76,5 +77,6 @@ export function restoreDeployment(game, deployment) {
   game.men = units.flatMap(u => u.men);
   game.mines = mines;
   game.rng = deployment.rng.clone();
+  if (game.wave && deployment.wadiFinale) game.wave.finale = structuredClone(deployment.wadiFinale);
 }
 

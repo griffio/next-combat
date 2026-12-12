@@ -32,6 +32,7 @@
     <div id="clock" title="Time left"><span id="clock-phase" aria-live="polite"></span><span id="clock-time">20:00</span></div>
     <div id="flags"></div>
     <div id="hq" title="The enemy commander"></div>
+    <button id="btn-illumination" class="hidden" type="button" title="Aim flare (U)" aria-pressed="false">Flare <b id="wadi-illumination"></b><span id="illumination-cooldown"></span></button>
     <div class="spacer"></div>
     <div id="speed" role="group" aria-label="Game speed">
       <button data-speed="0" title="Pause (Space)">II</button>
@@ -40,22 +41,33 @@
       <button data-speed="4">4×</button>
       <button id="run-until-contact" type="button" aria-pressed="false" title="Run at 4× until a new sighting or friendly team comes under fire">Run until contact</button>
     </div>
-    <button id="btn-power" title="Limit drawing to 30 FPS to reduce power use" aria-pressed="false">30 FPS</button>
-    <button id="btn-tactics" title="Highlight cover, crossings and terrain (T)">Terrain</button>
-    <button id="btn-contours" title="Elevation contours (C)">Relief</button>
-    <button id="btn-los" title="Line-of-sight ruler from the selected unit (L)">Sight</button>
-    <button id="btn-lanes" title="Terrain-tested fields of fire for selected infantry; highlight overlapping lanes (J)" aria-pressed="false">Fire lanes</button>
-    <select id="sight-target" class="hidden" aria-label="Target posture for sight and fire lanes" title="Compare visibility and fire lanes against a standing, crouching or prone target"><option value="0">Target: standing</option><option value="1">Target: crouching</option><option value="2">Target: prone</option></select>
-    <button id="btn-map" title="The minimap (Z)">Map</button>
-    <button id="btn-arty" class="hidden" title="Call a fire mission on a point (G)">Artillery <b id="arty-n">0</b></button>
-    <button id="btn-illumination" class="hidden" type="button" title="Aim illumination (U)" aria-pressed="false">Illumination <b id="wadi-illumination"></b><span id="illumination-cooldown"></span></button>
-    <button id="btn-sound" title="Sound on/off">Sound</button>
-    <button id="btn-quit" title="End the battle">Quit</button>
+    <button id="btn-battle-tools" type="button" aria-expanded="false" aria-controls="battle-tools">Tools</button>
+    <div id="battle-tools">
+      <button id="btn-power" title="Limit drawing to 30 FPS to reduce power use" aria-pressed="false">30 FPS</button>
+      <button id="btn-tactics" title="Highlight cover, crossings and terrain (T)">Terrain</button>
+      <button id="btn-contours" title="Elevation contours (C)">Relief</button>
+      <button id="btn-los" title="Line-of-sight ruler from the selected unit (L)">Sight</button>
+      <button id="btn-lanes" title="Terrain-tested fields of fire for selected infantry; highlight overlapping lanes (J)" aria-pressed="false">Fire lanes</button>
+      <select id="sight-target" class="hidden" aria-label="Target posture for sight and fire lanes" title="Compare visibility and fire lanes against a standing, crouching or prone target"><option value="0">Target: standing</option><option value="1">Target: crouching</option><option value="2">Target: prone</option></select>
+      <button id="btn-map" title="The minimap (Z)">Map</button>
+      <button id="btn-arty" class="hidden" title="Call a fire mission on a point (G)">Artillery <b id="arty-n">0</b></button>
+      <button id="btn-sound" title="Sound on/off">Sound</button>
+      <button id="btn-quit" title="End the battle">Quit</button>
+    </div>
   </div>
   <div id="wadi-status" class="hidden" role="group" aria-label="Hold the Wadi status">
     <strong id="wadi-wave" aria-live="polite"></strong>
-    <span>Ambient light <b id="wadi-light"></b></span>
-    <span title="Hand flares held by surviving Marine squads">Hand flares <b id="wadi-hand-flares"></b></span>
+    <div id="wadi-power" class="hidden">
+      <span id="wadi-power-message"></span>
+      <button id="wadi-restore" class="hidden" type="button">Restore lights</button>
+    </div>
+    <section id="wadi-lull" class="hidden" aria-label="Lull report">
+      <strong id="wadi-lull-clock" role="timer"></strong>
+      <span id="wadi-lull-contact"></span>
+      <span id="wadi-lull-walls"></span>
+      <span id="wadi-lull-teams"></span>
+      <span>Select a team, tap a post, then choose Move. Rifles and snipers can Rush. MGs use nests.</span>
+    </section>
   </div>
   <div id="feed" aria-live="polite"></div>
   <div id="intercept" aria-live="polite"></div>
@@ -88,6 +100,10 @@
   </div>
   <div id="hint" role="status"></div>
   <div id="roster" role="tooltip"></div>
+  <section id="wadi-relief" class="hidden" aria-label="Relief at dawn">
+    <p id="wadi-relief-line" role="status"></p>
+    <button id="wadi-relief-skip" type="button">Debrief</button>
+  </section>
 </div>
 
 <div id="action-menu" hidden>
@@ -139,13 +155,12 @@
       </section>
       <section class="scenario-entry" aria-labelledby="fob-wadi-title">
         <h2 id="fob-wadi-title">Hold the Wadi</h2>
-        <p>Lead the US Marines defending a forward operating base. Hold the command post (TOC) until first light.<br>
-          <span id="fob-wadi-commander" data-scenario-commander="fob-wadi"></span></p>
+        <p>Insurgents are closing in across the dark fields. Hold the command post until dawn.</p>
         <details id="wadi-options">
-          <summary>Briefing and Marine force</summary>
+          <summary>Briefing and custom force</summary>
           <p id="wadi-briefing"></p>
-          <p>Drag teams into prepared positions and check their coverage with Fire lanes. During lulls, move machine-gun teams to vacant nests and replenish hand flares.</p>
-          <p>Illuminate the cane fields and approaches as it gets darker. Flares expose both sides. <span data-light-stock></span></p>
+          <p>Set up on wall walks or in watchtowers and nests. Use Fire lanes to check coverage. During a lull you can move machine-gun teams to vacant nests.</p>
+          <p data-light-stock></p>
           <div class="fhead">
             <div id="wadi-force-sum" class="force-sum" aria-live="polite"></div>
             <button id="wadi-force-reset" type="button">Standard force</button>
@@ -153,7 +168,7 @@
           <div id="wadi-force-rows" class="force-rows" role="group" aria-label="Marine force"></div>
           <p class="note">Keep at least one rifle squad.</p>
         </details>
-        <button id="start-fob-wadi" data-scenario="fob-wadi" aria-describedby="fob-wadi-commander wadi-briefing" class="primary" disabled>Play Hold the Wadi</button>
+        <button id="start-fob-wadi" data-scenario="fob-wadi" class="primary" disabled>Play Hold the Wadi</button>
       </section>
     </div>
     <details id="crossroads-options"><summary>Set up a full Crossroads battle</summary>
@@ -231,13 +246,14 @@
         </div>
       </div>
     </section>
-    <div class="actions db-actions"><button id="retry-scenario" type="button" class="primary hidden">Retry</button><button id="again" type="button" class="primary">Fight again</button></div>
+    <div class="actions db-actions"><button id="retry-scenario" type="button" class="primary hidden">Retry</button><button id="wadi-new-run" class="hidden" type="button">New Wadi run</button><button id="again" type="button" class="primary">Fight again</button></div>
     <div id="db-stats"></div>
     <section id="db-waves" class="hidden" aria-labelledby="db-waves-title">
       <h2 id="db-waves-title">Wave summary</h2>
       <table aria-labelledby="db-waves-title" aria-describedby="db-wave-definition">
         <thead><tr>
           <th scope="col">Wave</th>
+          <th scope="col">Sectors</th>
           <th scope="col">Marine casualties</th>
           <th scope="col">Insurgent casualties</th>
           <th scope="col">Flares used</th>
@@ -245,7 +261,7 @@
         </tr></thead>
         <tbody></tbody>
       </table>
-      <p id="db-wave-definition" class="note">Contact time runs from first contact to the end of the wave or battle.</p>
+      <p id="db-wave-definition" class="note">Casualties and flares are counted during each wave. Contact time runs from first contact until the wave or battle ends.</p>
       <p id="db-wave-note" class="note hidden"></p>
     </section>
     <h2>Your casualties</h2>

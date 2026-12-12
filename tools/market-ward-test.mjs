@@ -64,7 +64,7 @@ const read = path => readFileSync(new URL(path, import.meta.url));
 const manifest = JSON.parse(read('../assets/tex/manifest.json'));
 const names = ['ward_setts', 'ward_flagstones', 'market_stall', 'ward_tram'];
 assert.equal(manifest.materials.length <= MAT_LAYERS, true);
-assert.deepEqual(manifest.materials.slice(16).map(m => m.name), names);
+assert.deepEqual(manifest.materials.slice(16, 20).map(m => m.name), names);
 for (const name of names) for (const suffix of ['d', 'n']) {
   assert.equal(read(`../assets/tex/${name}_${suffix}.webp`).toString('ascii', 8, 12), 'WEBP');
 }

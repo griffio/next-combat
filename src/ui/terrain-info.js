@@ -7,7 +7,10 @@ export function groundInfo(T, x, y, building = -1) {
   if (here & F.ROCK) return { label: 'Rock outcrop · Impassable', kind: 'hard' };
   if (here & F.WIRE) return { label: 'Wire · Slow on foot · Vehicles use gate', kind: 'open' };
   if (here & F.BRIDGE) return { label: here & F.FOOT_ONLY ? 'Footbridge' : 'Road bridge', kind: 'open' };
-  if (here & F.FOOT_ONLY) return { label: 'Shallow ford · Infantry only', kind: 'open' };
+  if (here & F.FOOT_ONLY) {
+    if (here & F.PREPARED) return { label: 'Prepared cover · Infantry only', kind: 'prepared' };
+    return { label: here & F.ROAD ? 'Shallow ford · Infantry only' : 'Infantry only', kind: 'open' };
+  }
   if (building >= 0 || (here & F.BUILDING)) return { label: 'Building cover', kind: 'hard' };
   if (here & F.PREPARED) return { label: 'Prepared cover', kind: 'prepared' };
   const physical = F.BUILDING | F.HEDGE | F.WALL | F.RUBBLE | F.WRECK | F.ROCK;

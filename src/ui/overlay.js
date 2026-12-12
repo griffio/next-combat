@@ -15,8 +15,10 @@ import { formationInfo } from './formation-info.js';
 import { SPECIAL, knownMine, specialPlan } from '../sim/specialists.js';
 import { mineCheck } from '../sim/mines.js';
 import { grenadeVolleyPlan } from '../sim/vehicles.js';
-import { loadCheck } from '../sim/transport.js';
+import { loadCheck, loadApproachCheck } from '../sim/transport.js';
 import { handFlareAim } from './flare-aim.js';
+import { wadiPosts, wadiPostAt } from './deployment-preview.js';
+import { wadiPowerPhase } from '../sim/wadi-power.js';
 
 const COL = ['#6fb1e6', '#e8705a'], AMBER = '#e6b455', INK = '#e9e6d6';
 const STATE_COL = { steady: '#9fc77a', shaken: AMBER, pinned: '#e8705a', broken: '#ff4d3a' };
@@ -148,7 +150,8 @@ export class Overlay {
     if (g.map.washlines) drawWashlines(ctx, g.map.washlines, X, Y, z);
     if (app.lanesOn && app.lanes) this.drawFireLanes(app, X, Y);
 
-    this.drawPositions(app, X, Y, z);
+    if (app.deploying && g.wave) this.drawWadiPosts(app, X, Y, z);
+    else this.drawPositions(app, X, Y, z);
     if (app.screen === 'battle') this.drawMines(app, X, Y);
 
     // landmark names, while the view is wide enough for them to help
@@ -180,6 +183,14 @@ export class Overlay {
       ctx.fillStyle = c; ctx.beginPath(); ctx.moveTo(x + 1, y - 20); ctx.lineTo(x + 17, y - 15 + Math.sin(app.time * 3 + f.x) * 1.5); ctx.lineTo(x + 1, y - 9); ctx.closePath(); ctx.fill(); ctx.stroke();
       ctx.font = '700 12px sans-serif'; ctx.fillStyle = INK; ctx.strokeStyle = 'rgba(15,18,10,0.8)'; ctx.lineWidth = 3;
       ctx.strokeText(f.name.toUpperCase(), x, y + 16); ctx.fillText(f.name.toUpperCase(), x, y + 16);
+    }
+
+    if (!g.over && me === g.defender && wadiPowerPhase(g.wadiPower, g.t) === 'off') {
+      const site = g.map.powerSite, x = X(site.x), y = Y(site.y);
+      const r = Math.max(9, g.wadiPower.rules.repairRadius * z);
+      ctx.save(); ctx.setLineDash([4, 4]); ctx.lineWidth = 1.75; ctx.strokeStyle = AMBER;
+      ctx.beginPath(); ctx.arc(x, y, r, 0, 2 * Math.PI); ctx.stroke(); ctx.restore();
+      this.aimLabel([site.name], x, y - r - 23, AMBER);
     }
 
     // Fire missions: where each is aimed, and a circle for how far off its shells are likely to fall just now
@@ -298,11 +309,17 @@ export class Overlay {
       }
     }
     if (app.armed === 'load') {
-      const carrier = g.units[app.selected.values().next().value];
-      if (carrier?.kind === 'apc') {
+      const selected = g.units[app.selected.values().next().value];
+      if (selected?.kind === 'apc') {
         ctx.strokeStyle = '#9fc77a'; ctx.lineWidth = 2; ctx.setLineDash([4, 4]);
-        for (const u of g.units) if (u.side === me && u.kind === 'rifle' && loadCheck(g, carrier, u).ok) {
+        for (const u of g.units) if (u.side === me && u.kind === 'rifle' && loadCheck(g, selected, u).ok) {
           ctx.beginPath(); ctx.arc(X(u.x), Y(u.y), Math.max(17, 4 * z), 0, Math.PI * 2); ctx.stroke();
+        }
+        ctx.setLineDash([]);
+      } else if (selected?.kind === 'rifle') {
+        ctx.strokeStyle = '#9fc77a'; ctx.lineWidth = 2; ctx.setLineDash([4, 4]);
+        for (const u of g.units) if (u.side === me && u.kind === 'apc' && loadApproachCheck(g, u, selected).ok) {
+          ctx.beginPath(); ctx.arc(X(u.x), Y(u.y), Math.max(17, 7 * z), 0, Math.PI * 2); ctx.stroke();
         }
         ctx.setLineDash([]);
       }
@@ -479,7 +496,7 @@ export class Overlay {
       ring(aim.x, aim.y, aim.radius, [7, 5], 'rgba(255,204,113,.10)');
       ctx.setLineDash([]); ctx.beginPath();
       ctx.moveTo(x - 6, y); ctx.lineTo(x + 6, y); ctx.moveTo(x, y - 6); ctx.lineTo(x, y + 6); ctx.stroke();
-      const label = hand ? `${unit.id} · HAND FLARE${aim.clipped ? ` · SHORT ${Math.round(aim.shortfall)} m` : ''}` : 'ILLUMINATION';
+      const label = hand ? `${unit.id} · HAND FLARE${aim.clipped ? ` · SHORT ${Math.round(aim.shortfall)} m` : ''}` : 'FLARE';
       const details = `${aim.radius} m light radius${hand ? ` · ±${aim.scatter} m scatter` : ''} · ${aim.readyIn} s delay`;
       this.aimLabel([label, details], x, y - aim.radius * z - 40, '#ffdd99');
     } else if (target) {
@@ -487,6 +504,45 @@ export class Overlay {
       ctx.strokeStyle = '#e8705a'; ctx.setLineDash([]); ctx.beginPath();
       ctx.moveTo(x - 5, y - 5); ctx.lineTo(x + 5, y + 5); ctx.moveTo(x - 5, y + 5); ctx.lineTo(x + 5, y - 5); ctx.stroke();
       this.aimLabel([aim.why], x, y - 32, '#e8705a');
+    }
+    ctx.restore();
+  }
+
+  drawWadiPosts(app, X, Y, z) {
+    const { game: g, side, cursor, dragUnit, deploymentPost } = app;
+    const ctx = this.ctx, posts = wadiPosts(g.map, g.buildings);
+    const team = dragUnit?.u ?? (app.selected.size === 1 ? g.units[app.selected.values().next().value] : null);
+    const underPointer = dragUnit ? [dragUnit.x, dragUnit.y] : cursor ? app.s2w(cursor.x, cursor.y) : null;
+    const nearby = underPointer ? wadiPostAt(posts, ...underPointer, 16 / z) : null;
+    const own = team ? g.map.positions[team.position] ?? g.buildings[team.bld] : null;
+    const focus = nearby ?? deploymentPost ?? own;
+    ctx.save();
+    let label = null;
+    for (const post of posts) {
+      const building = post === g.buildings[post.id];
+      const used = g.men.filter(m => m.side === side && m.state === OK &&
+        (building ? m.unit.bld : m.unit.position) === post.id);
+      const ready = team && g.deployCheck(side, team.id, post.x, post.y).ok;
+      const x = X(post.x), y = Y(post.y);
+      const colour = ready ? '#efc979' : used.length ? '#6fb1e6' : '#a7a89a';
+      ctx.strokeStyle = colour;
+      ctx.lineWidth = post === focus ? 2 : 1.35;
+      ctx.beginPath();
+      if (post.kind === 'wall') {
+        const [ax, ay] = post.slots[0], [bx, by] = post.slots.at(-1);
+        const r = Math.max(2.5, z * 0.85);
+        ctx.moveTo(X(ax), Y(ay)); ctx.lineTo(X(bx), Y(by));
+        ctx.moveTo(X(ax) + r, Y(ay)); ctx.arc(X(ax), Y(ay), r, 0, 2 * Math.PI);
+        ctx.moveTo(X(bx) + r, Y(by)); ctx.arc(X(bx), Y(by), r, 0, 2 * Math.PI);
+      } else ctx.arc(x, y, Math.max(9, z * (building ? 4 : 3.6)), 0, 2 * Math.PI);
+      ctx.stroke();
+      if (post === focus && !dragUnit) label = [post, building, used.length, colour];
+    }
+    if (label) {
+      const [post, building, used, colour] = label;
+      const count = `${post.capacity - used} of ${post.capacity} places free`;
+      const height = post.kind === 'tower' ? ' · Elevated view' : post.kind === 'wall' ? ' · Parapet cover' : building ? ' · Building cover' : '';
+      this.aimLabel([post.name, count + height], X(post.x), Y(post.y) - 46, colour);
     }
     ctx.restore();
   }
@@ -602,11 +658,17 @@ export class Overlay {
     ctx.fillStyle = 'rgba(12, 14, 9, 0.36)';
     ctx.beginPath(); ctx.rect(0, 0, this.w, this.h); ctx.rect(x0, y0, x1 - x0, y1 - y0); ctx.fill('evenodd');
     ctx.strokeStyle = AMBER; ctx.lineWidth = 2; ctx.globalAlpha = 0.9; ctx.setLineDash([10, 7]); ctx.strokeRect(x0, y0, x1 - x0, y1 - y0); ctx.setLineDash([]);
-    // its name along whichever of its long edges faces the enemy, where that edge is on the screen
-    const th = g.defaultThreat(app.side), ey = Y(th.y < zn[1] ? zn[1] : zn[3]), ly = ey + (ey === y0 ? 14 : -14);
-    if (ly > 60 && ly < this.h - 150) {
-      ctx.font = '700 11px sans-serif'; ctx.fillStyle = AMBER; ctx.strokeStyle = 'rgba(15,18,10,0.85)'; ctx.lineWidth = 3;
-      const lx = Math.min(Math.max(this.w / 2, x0 + 90), x1 - 90); ctx.strokeText('YOUR DEPLOYMENT ZONE', lx, ly); ctx.fillText('YOUR DEPLOYMENT ZONE', lx, ly);
+    // its name along whichever of its long edges faces the enemy, where that edge is on the screen.
+    // Wadi has no single threat edge: attacks can arrive from every sector.
+    if (!g.wave) {
+      const th = g.defaultThreat(app.side), ey = Y(th.y < zn[1] ? zn[1] : zn[3]);
+      const lx = Math.min(Math.max(this.w / 2, x0 + 90), x1 - 90);
+      const ly = ey + (ey === y0 ? 14 : -14);
+      if (ly > 60 && ly < this.h - 150) {
+        const label = 'YOUR DEPLOYMENT ZONE';
+        ctx.font = '700 11px sans-serif'; ctx.fillStyle = AMBER; ctx.strokeStyle = 'rgba(15,18,10,0.85)'; ctx.lineWidth = 3;
+        ctx.strokeText(label, lx, ly); ctx.fillText(label, lx, ly);
+      }
     }
     ctx.globalAlpha = 1;
     if (app.mineMode && app.mineMode !== 'remove' && app.cursor) {
@@ -639,7 +701,10 @@ export class Overlay {
         if (planned.fireMode === 'ambush') this.ambushSector(app, planned, X(observer.x), Y(observer.y), planned.facing);
       }
     }
-    const txt = ok ? d.u.id + (d.check.position >= 0 ? ` · into ${g.map.positions[d.check.position].name}` : d.check.bld >= 0 ? ` · into ${g.buildings[d.check.bld].name || 'the building'}` : '') + (planned ? ' · SIGHT PREVIEW' : '') : `${d.u.id}: ${d.check.why}`;
+    const post = d.check.position >= 0 ? g.map.positions[d.check.position] : g.buildings[d.check.bld];
+    const destination = post ? ` · ${g.wave ? '' : 'into '}${post.name || 'the building'}` : '';
+    const preview = planned ? (g.wave ? ' · Sight preview' : ' · SIGHT PREVIEW') : '';
+    const txt = ok ? d.u.id + destination + preview : `${d.u.id}${g.wave ? ' ·' : ':'} ${d.check.why}`;
     ctx.font = '700 11px sans-serif'; const w = ctx.measureText(txt).width + 10;
     ctx.globalAlpha = 1; ctx.fillStyle = 'rgba(20,23,15,0.88)'; ctx.beginPath(); ctx.roundRect(px - w / 2, py - 34, w, 16, 3); ctx.fill(); ctx.fillStyle = col; ctx.fillText(txt, px, py - 25.5);
   }
@@ -680,8 +745,11 @@ export class Overlay {
         ctx.beginPath(); ctx.arc(ex, ey, fl, it.facing + (app.viewSign === -1 ? Math.PI : 0) - 0.55, it.facing + (app.viewSign === -1 ? Math.PI : 0) + 0.55); ctx.stroke();
       } else { ctx.beginPath(); ctx.arc(ex, ey, Math.max(9, 3.6 * z), 0, 6.2832); ctx.stroke(); }      // a tank
       const eta = it.path.length > 1 ? (it.eta >= 100 ? ` · ${Math.round(it.eta / 60)} min` : ` · ${Math.max(5, Math.round(it.eta / 5) * 5)} s`) : '';
+      const post = it.position >= 0 ? g.map.positions[it.position] : null;
+      const afterLull = g.lullUntil > g.t && post?.kind === 'wall' && it.eta > g.lullUntil - g.t;
       const ground = isVehicle(it.u.kind) ? null : groundInfo(g.T, it.end[0], it.end[1], it.bld);
-      tag(it.u.id + eta + (it.position >= 0 ? ` · into ${g.map.positions[it.position].name}` : it.bld >= 0 ? ` · into ${g.buildings[it.bld].name || 'the building'}` : ground ? ` · ${ground.label}` : ''), ex, ey - Math.max(16, 1.4 * z) - 6, col);
+      const place = post ? ` · into ${post.name}` : it.bld >= 0 ? ` · into ${g.buildings[it.bld].name || 'the building'}` : ground ? ` · ${ground.label}` : '';
+      tag(it.u.id + eta + place + (afterLull ? ' · After lull' : ''), ex, ey - Math.max(16, 1.4 * z) - 6, afterLull ? AMBER : col);
       if (pv.kind === 'sneak') {
         const formation = formationInfo(it.u, it.form);
         if (formation) tag(formation.text, ex, ey - Math.max(16, 1.4 * z) - 25, formation.wide ? AMBER : col);

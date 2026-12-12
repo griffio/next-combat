@@ -10,9 +10,10 @@ export const IFLOATS = 16;
 export const MAX_LIGHTS = 6;      // each light costs a loop iteration per pixel
 // Mean colours of the materials in assets/tex/manifest.json order: a 1x1 stand-in so the ground still renders if
 // the textures fail to load.
-const MAT_FALLBACK = [[0.36, 0.42, 0.22], [0.66, 0.60, 0.42], [0.42, 0.33, 0.24], [0.60, 0.53, 0.42], [0.55, 0.54, 0.52],
+export const MAT_FALLBACK = [[0.36, 0.42, 0.22], [0.66, 0.60, 0.42], [0.42, 0.33, 0.24], [0.60, 0.53, 0.42], [0.55, 0.54, 0.52],
   [0.28, 0.26, 0.17], [0.56, 0.53, 0.48], [0.20, 0.18, 0.16], [0.62, 0.36, 0.26], [0.34, 0.36, 0.40], [0.57, 0.49, 0.32], [0.45, 0.47, 0.47], [0.56, 0.53, 0.46],
-  [0.57, 0.54, 0.48], [0.45, 0.36, 0.27], [0.37, 0.39, 0.38], [0.46, 0.47, 0.45], [0.62, 0.58, 0.49]];
+  [0.57, 0.54, 0.48], [0.45, 0.36, 0.27], [0.37, 0.39, 0.38], [0.46, 0.47, 0.45], [0.62, 0.58, 0.49],
+  [0.56, 0.39, 0.33], [0.46, 0.51, 0.47], [0.59, 0.51, 0.38], [0.54, 0.50, 0.43], [0.56, 0.50, 0.40], [0.58, 0.50, 0.38]];
 const ROADS_AT = 24 + MAT_LAYERS + MAX_LIGHTS * 8;
 const SKY_AT = ROADS_AT + MAX_ROADS * 4 + MAX_ROADS;      // then the sky: cloud cover, cloud shade, mist, viewshed blend; wind x, y (m/s), cloud size (m), water height
 const CROSSINGS_AT = SKY_AT + 8;

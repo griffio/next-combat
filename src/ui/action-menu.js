@@ -102,7 +102,7 @@ export class ActionMenu {
         const action = { family, kind, label, shortcut };
         action.button = this.button(action, true);
         grid.append(action.button);
-        const contextual = TRANSPORT.includes(kind) || kind === 'flare';
+        const contextual = TRANSPORT.includes(kind);
         if (family === 'order' && (QUICK.includes(kind) || contextual)) {
           action.quick = this.button(action, contextual);
           if (contextual) action.quick.className = 'action-contextual';
@@ -127,7 +127,7 @@ export class ActionMenu {
     const tiles = document.createElement('div');
     tiles.className = 'action-tiles';
     for (const kind of QUICK) tiles.append(quickButtons.get(kind));
-    this.quick.append(tiles, quickButtons.get('flare'));
+    this.quick.append(tiles);
 
     const footer = document.createElement('div');
     footer.className = 'action-footer';
@@ -326,6 +326,12 @@ export class ActionMenu {
           label = `Load into ${this.loadTarget.id}`;
           reason = game.plan(side, this.loadTarget.id, { type: kind, squad: rifle.id }).why ?? '';
         }
+      } else if (kind === 'load' && live.length === 1 && live[0].kind === 'rifle') {
+        const rifle = live[0];
+        const { game, side } = this.app;
+        hidden = !game.units.some(u => u.side === side && u.kind === 'apc' && u.alive
+          && game.plan(side, rifle.id, { type: 'load', carrier: u.id }).ok);
+        label = 'Load into APC';
       } else if (transport) {
         const { game, side } = this.app;
         const passenger = apc && game.units[apc.passengerUid];
@@ -369,7 +375,7 @@ export class ActionMenu {
     if (text.lastElementChild.textContent !== reason) text.lastElementChild.textContent = reason;
     if (pressed !== null && button.getAttribute('aria-pressed') !== pressed) button.setAttribute('aria-pressed', pressed);
     if (quick) {
-      quick.hidden = hidden || !!reason || (kind === 'load' && !this.loadTarget);
+      quick.hidden = hidden || !!reason || (kind === 'load' && !this.loadTarget && !(live.length === 1 && live[0].kind === 'rifle'));
       quick.disabled = !!reason;
       quick.title = title;
       if (quick.getAttribute('aria-label') !== label) quick.setAttribute('aria-label', label);

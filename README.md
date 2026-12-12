@@ -99,6 +99,12 @@ freight warehouse. Follow the tram street with the APC or use the back alleys on
 and Laundry Yard start neutral. Both sides have five infantry teams and one APC, and the side that holds more
 passages at the twelve-minute deadline wins. Launch it from the lobby or with `?scenario=market-ward`.
 
+**Hold the Wadi** begins at night. Deploy the Marines on crenellated wall walks or in watchtowers and
+sandbag nests around a lit forward operating base. Hold the command post through three waves of infantry
+and technicals until the eleven-minute dawn deadline. If the post falls, you have 45 seconds to retake it. Select **Flare** or press
+**U** and aim past the wire to light a dark approach. The base restocks flares during lulls. Launch it from
+the lobby or with `?scenario=fob-wadi`.
+
 - **The map** is "Crossroads", 1000 × 1000 m: a village round a crossroads with its church, a walled farm to the
   west, an orchard on a hill to the east, three woods, hedged fields, Hill 112 and a knoll looking over the southern
   approach, and a ridge in the north. Twenty places have names, and messages use them.
@@ -637,7 +643,7 @@ saves the frame timings, render size and available GPU timings on the local serv
 The **Terrain detail** button switches between the two versions at the current camera position.
 Use `/?scenario=mill-crossing&perf=1` for a sweep over the river, ford and both bridges.
 Use `/?scenario=market-ward&perf=1` for the whole ward, Tram Gate, Market Court and the depot siding.
-Use `/?scenario=fob-wadi&perf=1` for a paused night sweep over the gully, cane fields and canal.
+Use `/?scenario=fob-wadi&perf=1` for a paused night sweep over the compound, irrigation canal and South Drain.
 **Run lighting comparison** holds terrain detail fixed and compares the local light map with the ambient grade alone. Select **30 FPS** before starting to measure the capped mode. Use `?scenario=fob-wadi&lightmap=0` to play with the cheaper ambient grade. Spotting uses the simulation’s light sources in either mode.
 Open `/?perf=firefight` and tap **Run firefight** to compare the same 15 seconds at Mill Bridge
 with moving units, smoke and terrain impacts. Each pass starts with a short warmup and uses
@@ -684,10 +690,11 @@ The battle pictures on this page were taken with `dev/shot.mjs` from scripted ma
 
 ## Regenerate the assets
 
-All cached under `tools/.cache/`; re-running makes no new requests.
+All successful generations are cached under `tools/.cache/`; re-running them makes no new requests. The Wadi recipes use the same cache and fall back to deterministic local procedural sources when Cloudflare is unavailable (see `assets/CREDITS.md`).
 
 ```
 python3 tools/gen_textures.py --model @cf/black-forest-labs/flux-2-klein-4b meadow dirt cobble roof_thatch stone_wall
+python3 tools/gen_textures.py --model @cf/black-forest-labs/flux-2-klein-4b wadi_alluvium wadi_scree wadi_gravel wadi_track
 python3 tools/gen_textures.py --farm-wood   # Cloudflare wood grain for the farm props
 python3 tools/gen_textures.py --tank-materials   # Cloudflare steel and track wear
 python3 tools/render_sprites.py     # sprite atlas (procedural)

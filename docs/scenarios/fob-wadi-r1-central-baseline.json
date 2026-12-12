@@ -1,0 +1,794 @@
+{
+  "geometry": {
+    "seed": 41,
+    "map": {
+      "w": 1000,
+      "h": 1000,
+      "terrainSize": 1000
+    },
+    "camera": {
+      "x": 500,
+      "y": 500,
+      "width": 900,
+      "height": 900
+    },
+    "toc": {
+      "x": 500,
+      "y": 500,
+      "owner": 0
+    },
+    "zones": {
+      "defend": [
+        400,
+        400,
+        600,
+        600
+      ],
+      "attack": [
+        80,
+        80,
+        920,
+        920
+      ]
+    },
+    "entryLanes": [
+      {
+        "id": "west",
+        "name": "West Ditch",
+        "spawn": [
+          440,
+          930
+        ],
+        "waypoints": [
+          [
+            455,
+            880
+          ],
+          [
+            470,
+            800
+          ],
+          [
+            485,
+            720
+          ]
+        ]
+      },
+      {
+        "id": "centre",
+        "name": "North Pass",
+        "spawn": [
+          500,
+          930
+        ],
+        "waypoints": [
+          [
+            496,
+            880
+          ],
+          [
+            505,
+            810
+          ],
+          [
+            510,
+            720
+          ]
+        ]
+      },
+      {
+        "id": "east",
+        "name": "East Terraces",
+        "spawn": [
+          560,
+          930
+        ],
+        "waypoints": [
+          [
+            545,
+            880
+          ],
+          [
+            530,
+            800
+          ],
+          [
+            515,
+            720
+          ]
+        ]
+      }
+    ],
+    "wire": {
+      "footSpeed": 0.35,
+      "width": 4,
+      "halfOpening": 10,
+      "limits": [
+        440,
+        560
+      ],
+      "belts": [
+        [
+          590,
+          500
+        ],
+        [
+          605,
+          500
+        ]
+      ],
+      "sectors": [
+        {
+          "id": "north",
+          "axis": "y",
+          "at": 590,
+          "from": 440,
+          "to": 560,
+          "gate": 500
+        },
+        {
+          "id": "north",
+          "axis": "y",
+          "at": 605,
+          "from": 440,
+          "to": 560,
+          "gate": 500
+        },
+        {
+          "id": "south",
+          "axis": "y",
+          "at": 410,
+          "from": 440,
+          "to": 560,
+          "gate": 500
+        },
+        {
+          "id": "south",
+          "axis": "y",
+          "at": 395,
+          "from": 440,
+          "to": 560,
+          "gate": 500
+        },
+        {
+          "id": "east",
+          "axis": "x",
+          "at": 590,
+          "from": 440,
+          "to": 560,
+          "gate": 500
+        },
+        {
+          "id": "east",
+          "axis": "x",
+          "at": 605,
+          "from": 440,
+          "to": 560,
+          "gate": 500
+        },
+        {
+          "id": "west",
+          "axis": "x",
+          "at": 410,
+          "from": 440,
+          "to": 560,
+          "gate": 500
+        },
+        {
+          "id": "west",
+          "axis": "x",
+          "at": 395,
+          "from": 440,
+          "to": 560,
+          "gate": 500
+        }
+      ]
+    },
+    "waveSchedule": [
+      {
+        "start": 0,
+        "limit": 150,
+        "force": {
+          "fighter": 2,
+          "rpg": 1
+        }
+      },
+      {
+        "start": 220,
+        "limit": 150,
+        "force": {
+          "fighter": 3,
+          "rpg": 1,
+          "technical": 1
+        }
+      },
+      {
+        "start": 440,
+        "limit": 150,
+        "force": {
+          "fighter": 4,
+          "rpg": 2,
+          "technical": 1
+        }
+      },
+      {
+        "start": 660,
+        "limit": 150,
+        "force": {
+          "fighter": 5,
+          "rpg": 2,
+          "technical": 2
+        }
+      },
+      {
+        "start": 880,
+        "limit": 220,
+        "arrivalEvery": 15,
+        "force": {
+          "fighter": 6,
+          "rpg": 3,
+          "technical": 2
+        },
+        "finalRush": true
+      }
+    ]
+  },
+  "ambient": [
+    {
+      "t": 0,
+      "value": 0.55
+    },
+    {
+      "t": 220,
+      "value": 0.4
+    },
+    {
+      "t": 440,
+      "value": 0.28
+    },
+    {
+      "t": 660,
+      "value": 0.18
+    },
+    {
+      "t": 880,
+      "value": 0.1
+    },
+    {
+      "t": 1140,
+      "value": 0.04
+    },
+    {
+      "t": 1200,
+      "value": 0.55
+    }
+  ],
+  "baseLight": {
+    "TOC": {
+      "x": 500,
+      "y": 500,
+      "dusk": 0.55,
+      "night": 0.04
+    },
+    "gate": {
+      "x": 500,
+      "y": 280,
+      "dusk": 0.55,
+      "night": 0.04
+    },
+    "caneWest": {
+      "x": 446,
+      "y": 408,
+      "dusk": 0.55,
+      "night": 0.04
+    },
+    "crossDitch": {
+      "x": 459,
+      "y": 380,
+      "dusk": 0.55,
+      "night": 0.04
+    },
+    "northPass": {
+      "x": 500,
+      "y": 780,
+      "dusk": 0.55,
+      "night": 0.04
+    },
+    "westRidge": {
+      "x": 285,
+      "y": 535,
+      "dusk": 0.55,
+      "night": 0.04
+    },
+    "eastRidge": {
+      "x": 715,
+      "y": 535,
+      "dusk": 0.55,
+      "night": 0.04
+    }
+  },
+  "illumination": {
+    "order": {
+      "ok": true,
+      "aim": {
+        "x": 446,
+        "y": 408,
+        "clipped": false,
+        "readyIn": 8
+      }
+    },
+    "flare": {
+      "type": "illumination",
+      "side": 0,
+      "x": 446,
+      "y": 408,
+      "start": 1140,
+      "until": 1185,
+      "phase": 5.34708021398216,
+      "announced": false
+    },
+    "samples": {
+      "TOC": 0.04,
+      "gate": 0.04,
+      "caneWest": 0.7191439003852247,
+      "crossDitch": 0.7191439003852247,
+      "northPass": 0.04,
+      "westRidge": 0.04,
+      "eastRidge": 0.04
+    }
+  },
+  "isolatedApproaches": [
+    {
+      "wave": 1,
+      "scheduledStart": 0,
+      "firstFighterAtOuterWire": 93.44999999999683,
+      "secondsFromStart": 93.45,
+      "frontY": 604.95
+    },
+    {
+      "wave": 2,
+      "scheduledStart": 220,
+      "firstFighterAtOuterWire": 312.300000000021,
+      "secondsFromStart": 92.3,
+      "frontY": 604.86
+    },
+    {
+      "wave": 3,
+      "scheduledStart": 440,
+      "firstFighterAtOuterWire": 533.349999999997,
+      "secondsFromStart": 93.35,
+      "frontY": 604.89
+    },
+    {
+      "wave": 4,
+      "scheduledStart": 660,
+      "firstFighterAtOuterWire": 753.7999999999147,
+      "secondsFromStart": 93.8,
+      "frontY": 604.89
+    },
+    {
+      "wave": 5,
+      "scheduledStart": 880,
+      "firstFighterAtOuterWire": 969.5999999999185,
+      "secondsFromStart": 89.6,
+      "frontY": 604.85
+    }
+  ],
+  "laneAssignments": [
+    {
+      "wave": 1,
+      "arrivals": [
+        {
+          "id": "I1",
+          "kind": "fighter",
+          "lane": "west",
+          "at": 0,
+          "x": 440,
+          "y": 930
+        },
+        {
+          "id": "K1",
+          "kind": "rpg",
+          "lane": "centre",
+          "at": 2,
+          "x": 500,
+          "y": 930
+        },
+        {
+          "id": "I2",
+          "kind": "fighter",
+          "lane": "east",
+          "at": 4,
+          "x": 560,
+          "y": 930
+        }
+      ]
+    },
+    {
+      "wave": 2,
+      "arrivals": [
+        {
+          "id": "I3",
+          "kind": "fighter",
+          "lane": "west",
+          "at": 220.00000000000554,
+          "x": 440,
+          "y": 930
+        },
+        {
+          "id": "K2",
+          "kind": "rpg",
+          "lane": "east",
+          "at": 222.00000000000554,
+          "x": 560,
+          "y": 930
+        },
+        {
+          "id": "V1",
+          "kind": "technical",
+          "lane": "centre",
+          "at": 224.00000000000554,
+          "x": 500,
+          "y": 930
+        },
+        {
+          "id": "I4",
+          "kind": "fighter",
+          "lane": "west",
+          "at": 240.00000000000554,
+          "x": 440,
+          "y": 938
+        },
+        {
+          "id": "I5",
+          "kind": "fighter",
+          "lane": "east",
+          "at": 242.00000000000554,
+          "x": 560,
+          "y": 938
+        }
+      ]
+    },
+    {
+      "wave": 3,
+      "arrivals": [
+        {
+          "id": "I6",
+          "kind": "fighter",
+          "lane": "centre",
+          "at": 483.0000000000653,
+          "x": 500,
+          "y": 930
+        },
+        {
+          "id": "K3",
+          "kind": "rpg",
+          "lane": "west",
+          "at": 485.0000000000653,
+          "x": 440,
+          "y": 930
+        },
+        {
+          "id": "V2",
+          "kind": "technical",
+          "lane": "east",
+          "at": 487.0000000000653,
+          "x": 560,
+          "y": 930
+        },
+        {
+          "id": "I7",
+          "kind": "fighter",
+          "lane": "centre",
+          "at": 503.0000000000653,
+          "x": 500,
+          "y": 938
+        },
+        {
+          "id": "K4",
+          "kind": "rpg",
+          "lane": "west",
+          "at": 505.0000000000653,
+          "x": 440,
+          "y": 938
+        },
+        {
+          "id": "I8",
+          "kind": "fighter",
+          "lane": "east",
+          "at": 507.0000000000653,
+          "x": 560,
+          "y": 938
+        },
+        {
+          "id": "I9",
+          "kind": "fighter",
+          "lane": "centre",
+          "at": 523.0000000000653,
+          "x": 500,
+          "y": 946
+        }
+      ]
+    },
+    {
+      "wave": 4,
+      "arrivals": [
+        {
+          "id": "I10",
+          "kind": "fighter",
+          "lane": "centre",
+          "at": 749.9999999999065,
+          "x": 500,
+          "y": 930
+        },
+        {
+          "id": "K5",
+          "kind": "rpg",
+          "lane": "west",
+          "at": 751.9999999999065,
+          "x": 440,
+          "y": 930
+        },
+        {
+          "id": "V3",
+          "kind": "technical",
+          "lane": "east",
+          "at": 753.9999999999065,
+          "x": 560,
+          "y": 930
+        },
+        {
+          "id": "I11",
+          "kind": "fighter",
+          "lane": "centre",
+          "at": 769.9999999999065,
+          "x": 500,
+          "y": 938
+        },
+        {
+          "id": "K6",
+          "kind": "rpg",
+          "lane": "west",
+          "at": 771.9999999999065,
+          "x": 440,
+          "y": 938
+        },
+        {
+          "id": "V4",
+          "kind": "technical",
+          "lane": "east",
+          "at": 773.9999999999065,
+          "x": 560,
+          "y": 938
+        },
+        {
+          "id": "I12",
+          "kind": "fighter",
+          "lane": "centre",
+          "at": 789.9999999999065,
+          "x": 500,
+          "y": 946
+        },
+        {
+          "id": "I13",
+          "kind": "fighter",
+          "lane": "west",
+          "at": 791.9999999999065,
+          "x": 440,
+          "y": 946
+        },
+        {
+          "id": "I14",
+          "kind": "fighter",
+          "lane": "east",
+          "at": 793.9999999999065,
+          "x": 560,
+          "y": 946
+        }
+      ]
+    },
+    {
+      "wave": 5,
+      "arrivals": [
+        {
+          "id": "I15",
+          "kind": "fighter",
+          "lane": "east",
+          "at": 1012.9999999996674,
+          "x": 560,
+          "y": 930
+        },
+        {
+          "id": "K7",
+          "kind": "rpg",
+          "lane": "centre",
+          "at": 1014.9999999996674,
+          "x": 500,
+          "y": 930
+        },
+        {
+          "id": "V5",
+          "kind": "technical",
+          "lane": "west",
+          "at": 1016.9999999996674,
+          "x": 440,
+          "y": 930
+        },
+        {
+          "id": "I16",
+          "kind": "fighter",
+          "lane": "east",
+          "at": 1027.9999999996674,
+          "x": 560,
+          "y": 938
+        },
+        {
+          "id": "K8",
+          "kind": "rpg",
+          "lane": "centre",
+          "at": 1029.9999999996674,
+          "x": 500,
+          "y": 938
+        },
+        {
+          "id": "V6",
+          "kind": "technical",
+          "lane": "west",
+          "at": 1031.9999999996674,
+          "x": 440,
+          "y": 938
+        },
+        {
+          "id": "I17",
+          "kind": "fighter",
+          "lane": "east",
+          "at": 1042.9999999996674,
+          "x": 560,
+          "y": 946
+        },
+        {
+          "id": "K9",
+          "kind": "rpg",
+          "lane": "centre",
+          "at": 1044.9999999996674,
+          "x": 500,
+          "y": 946
+        },
+        {
+          "id": "I18",
+          "kind": "fighter",
+          "lane": "west",
+          "at": 1046.9999999996674,
+          "x": 440,
+          "y": 946
+        },
+        {
+          "id": "I19",
+          "kind": "fighter",
+          "lane": "east",
+          "at": 1057.9999999996674,
+          "x": 560,
+          "y": 954
+        },
+        {
+          "id": "I20",
+          "kind": "fighter",
+          "lane": "centre",
+          "at": 1059.9999999996674,
+          "x": 500,
+          "y": 954
+        }
+      ]
+    }
+  ],
+  "autoplay": {
+    "result": {
+      "winner": 0,
+      "reason": "the Marines held until first light",
+      "t": 1295.5999999993694,
+      "flags": [
+        1,
+        0
+      ]
+    },
+    "hash": 1157612190,
+    "ambientAtEnd": 0.5499999999995362,
+    "waves": [
+      {
+        "wave": 1,
+        "startsAt": 0,
+        "firstContactAt": 22.5,
+        "secondsToContact": 22.5,
+        "clearedAt": 147.7,
+        "secondsToClear": 147.7,
+        "timedOut": false,
+        "losses": [
+          2,
+          12
+        ],
+        "casualties": [
+          2,
+          12
+        ],
+        "flares": 1,
+        "withdrew": 0
+      },
+      {
+        "wave": 2,
+        "startsAt": 220,
+        "firstContactAt": 233,
+        "secondsToContact": 13,
+        "clearedAt": 438,
+        "secondsToClear": 218,
+        "timedOut": true,
+        "losses": [
+          3,
+          12
+        ],
+        "casualties": [
+          3,
+          13
+        ],
+        "flares": 7,
+        "withdrew": 2
+      },
+      {
+        "wave": 3,
+        "startsAt": 483,
+        "firstContactAt": 498,
+        "secondsToContact": 15,
+        "clearedAt": 705,
+        "secondsToClear": 222,
+        "timedOut": true,
+        "losses": [
+          1,
+          16
+        ],
+        "casualties": [
+          1,
+          17
+        ],
+        "flares": 3,
+        "withdrew": 3
+      },
+      {
+        "wave": 4,
+        "startsAt": 750,
+        "firstContactAt": 765.5,
+        "secondsToContact": 15.5,
+        "clearedAt": 968,
+        "secondsToClear": 218,
+        "timedOut": true,
+        "losses": [
+          0,
+          20
+        ],
+        "casualties": [
+          0,
+          22
+        ],
+        "flares": 3,
+        "withdrew": 3
+      },
+      {
+        "wave": 5,
+        "startsAt": 1013,
+        "firstContactAt": 1029.5,
+        "secondsToContact": 16.5,
+        "clearedAt": 1235.6,
+        "secondsToClear": 222.6,
+        "timedOut": true,
+        "losses": [
+          0,
+          37
+        ],
+        "casualties": [
+          0,
+          39
+        ],
+        "flares": 4,
+        "withdrew": 1
+      }
+    ]
+  }
+}

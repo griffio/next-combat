@@ -1,5 +1,7 @@
 import { clamp, lerp } from '../util.js';
+import { WRECK_FIRE } from './data.js';
 import { flarePoseAt } from './flares.js';
+import { wadiLampFactor } from './wadi-power.js';
 
 export function ambientLightAt(time, lighting) {
   if (!lighting) return 1;
@@ -14,22 +16,33 @@ export function ambientLightAt(time, lighting) {
   return curve.at(-1)[1];
 }
 
-export function battleAmbientAt(time, state) {
-  const objective = state.wadiObjective;
-  if (!objective) return ambientLightAt(time, state.lighting);
-  const { dawnAt, dawnDuration } = objective.rules;
-  const dawnStart = objective.dawnUntil === null ? Infinity : objective.dawnUntil - dawnDuration;
-  const curveTime = Math.min(time, dawnAt) + Math.max(0, time - dawnStart);
-  return ambientLightAt(curveTime, state.lighting);
-}
-
 export function radialLight(distance, radius, strength, core = 0) {
   return strength * clamp((1 - distance / radius) / (1 - core), 0, 1);
 }
 
+// Fixed lamps use the same clock as dawn, spotting and the renderer.
+export function fixedLightFactorAt(time, state) {
+  const rules = state.lighting?.fixedLights;
+  if (!rules || !state.fixedLights?.length) return 0;
+  const dawnStart = rules.dawnAt ?? rules.firstLight ?? Infinity;
+  const fade = rules.fade ?? Math.max(0, (rules.firstLight ?? dawnStart) - dawnStart);
+  if (!(fade > 0)) return time < dawnStart ? 1 : 0;
+  return clamp((dawnStart + fade - time) / fade, 0, 1);
+}
+
+export function fixedLightStrengthAt(light, time, state, factor = fixedLightFactorAt(time, state)) {
+  return light.strength * factor * wadiLampFactor(state.wadiPower, light, time);
+}
+
+export function wreckFireIntensityAt(fire, time) {
+  return time < fire.start ? 0 : clamp((fire.until - time) / WRECK_FIRE.fade, 0, 1);
+}
+
 export function fireLightSpec(fire, time, lighting) {
   if (time < fire.start || time >= fire.until) return null;
-  return fire.kind === 'flame' ? lighting.flame : lighting.wreck;
+  if (fire.kind === 'flame') return lighting.flame;
+  const { radius, strength } = lighting.wreck;
+  return { radius, strength: strength * wreckFireIntensityAt(fire, time) };
 }
 
 export function flashStrengthAt(flash, time, rules) {
@@ -41,7 +54,12 @@ export function flashStrengthAt(flash, time, rules) {
 export function lightAt(x, y, time, state, includeFlashes = true) {
   const { lighting } = state;
   if (!lighting) return 1;
-  let light = battleAmbientAt(time, state);
+  let light = ambientLightAt(time, lighting);
+  const fixedFactor = fixedLightFactorAt(time, state);
+  if (fixedFactor > 0) for (const source of state.fixedLights) {
+    const strength = fixedLightStrengthAt(source, time, state, fixedFactor);
+    if (strength > light) light = Math.max(light, radialLight(Math.hypot(x - source.x, y - source.y), source.radius, strength));
+  }
   for (const fire of state.fires) {
     const spec = fireLightSpec(fire, time, lighting);
     if (spec) light = Math.max(light, radialLight(Math.hypot(x - fire.x, y - fire.y), spec.radius, spec.strength));

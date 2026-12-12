@@ -1,0 +1,1166 @@
+{
+  "configuration": {
+    "scenario": "fob-wadi",
+    "deployment": "gate-nest",
+    "seeds": [
+      41,
+      42,
+      43,
+      44,
+      45,
+      46,
+      47,
+      48,
+      49,
+      50,
+      51,
+      52,
+      53,
+      54,
+      55,
+      56,
+      57,
+      58,
+      59,
+      60,
+      61,
+      62,
+      63,
+      64,
+      65,
+      66,
+      67,
+      68,
+      69,
+      70
+    ],
+    "fixedStep": 0.05,
+    "marineForce": {
+      "force": {
+        "rifle": 3,
+        "sniper": 1,
+        "mg": 2
+      },
+      "max": {
+        "rifle": 4,
+        "sniper": 2,
+        "mg": 3
+      },
+      "budget": 640,
+      "rifleFrags": 4,
+      "resiteTime": 15
+    },
+    "terrain": {
+      "size": 1000,
+      "centre": {
+        "x": 500,
+        "y": 500
+      },
+      "floorHeight": 4,
+      "benchHeight": 8,
+      "ridgeInner": 230,
+      "ridgeOuter": 440,
+      "ridgeRise": 30,
+      "corridorHalf": 46,
+      "corridorFade": 110,
+      "dipRadius": 170,
+      "dipWidth": 55,
+      "dipLength": 72,
+      "dipDepth": 3.3,
+      "crestRadius": 335,
+      "crestLength": 60,
+      "crestRise": 10,
+      "crossDitch": {
+        "y": 640,
+        "halfWidth": 3.5,
+        "depth": 0.85,
+        "x0": 430,
+        "x1": 570
+      },
+      "plots": {
+        "west": {
+          "x0": 250,
+          "x1": 390,
+          "y0": 280,
+          "y1": 410,
+          "ditchPitch": 16,
+          "ditchDepth": 0.44
+        },
+        "east": {
+          "x0": 610,
+          "x1": 750,
+          "y0": 590,
+          "y1": 730,
+          "ditchPitch": 16,
+          "ditchDepth": 0.44
+        }
+      },
+      "canal": {
+        "x": 690,
+        "start": 590,
+        "end": 730,
+        "halfWidth": 2.8,
+        "bank": 3.5,
+        "surface": 3.8,
+        "depth": 0.9
+      }
+    },
+    "wire": {
+      "footSpeed": 0.35,
+      "width": 4,
+      "halfOpening": 10,
+      "limits": [
+        440,
+        560
+      ],
+      "belts": [
+        [
+          590,
+          500
+        ],
+        [
+          605,
+          500
+        ]
+      ],
+      "innerRadius": 90,
+      "outerRadius": 105,
+      "sectors": [
+        {
+          "id": "north",
+          "axis": "y",
+          "at": 590,
+          "from": 440,
+          "to": 560,
+          "gate": 500
+        },
+        {
+          "id": "north",
+          "axis": "y",
+          "at": 605,
+          "from": 440,
+          "to": 560,
+          "gate": 500
+        },
+        {
+          "id": "south",
+          "axis": "y",
+          "at": 410,
+          "from": 440,
+          "to": 560,
+          "gate": 500
+        },
+        {
+          "id": "south",
+          "axis": "y",
+          "at": 395,
+          "from": 440,
+          "to": 560,
+          "gate": 500
+        },
+        {
+          "id": "east",
+          "axis": "x",
+          "at": 590,
+          "from": 440,
+          "to": 560,
+          "gate": 500
+        },
+        {
+          "id": "east",
+          "axis": "x",
+          "at": 605,
+          "from": 440,
+          "to": 560,
+          "gate": 500
+        },
+        {
+          "id": "west",
+          "axis": "x",
+          "at": 410,
+          "from": 440,
+          "to": 560,
+          "gate": 500
+        },
+        {
+          "id": "west",
+          "axis": "x",
+          "at": 395,
+          "from": 440,
+          "to": 560,
+          "gate": 500
+        }
+      ]
+    },
+    "objective": {
+      "overrunTime": 180,
+      "dawnAt": 1140,
+      "dawnDuration": 60
+    },
+    "fixedLightSources": [
+      {
+        "id": "toc-work",
+        "kind": "work",
+        "x": 500,
+        "y": 500,
+        "radius": 30,
+        "strength": 0.62,
+        "tint": [
+          1,
+          0.74,
+          0.46
+        ]
+      },
+      {
+        "id": "west-work",
+        "kind": "work",
+        "x": 465,
+        "y": 475,
+        "radius": 24,
+        "strength": 0.6,
+        "tint": [
+          1,
+          0.78,
+          0.5
+        ]
+      },
+      {
+        "id": "east-work",
+        "kind": "work",
+        "x": 535,
+        "y": 475,
+        "radius": 24,
+        "strength": 0.6,
+        "tint": [
+          1,
+          0.78,
+          0.5
+        ]
+      },
+      {
+        "id": "logistics-work",
+        "kind": "work",
+        "x": 545,
+        "y": 535,
+        "radius": 22,
+        "strength": 0.58,
+        "tint": [
+          1,
+          0.7,
+          0.42
+        ]
+      },
+      {
+        "id": "north-gate",
+        "kind": "perimeter",
+        "x": 500,
+        "y": 575,
+        "radius": 24,
+        "strength": 0.58,
+        "tint": [
+          0.82,
+          0.9,
+          1
+        ]
+      },
+      {
+        "id": "east-gate",
+        "kind": "perimeter",
+        "x": 575,
+        "y": 500,
+        "radius": 24,
+        "strength": 0.58,
+        "tint": [
+          0.82,
+          0.9,
+          1
+        ]
+      },
+      {
+        "id": "south-gate",
+        "kind": "perimeter",
+        "x": 500,
+        "y": 425,
+        "radius": 24,
+        "strength": 0.58,
+        "tint": [
+          0.82,
+          0.9,
+          1
+        ]
+      },
+      {
+        "id": "west-gate",
+        "kind": "perimeter",
+        "x": 425,
+        "y": 500,
+        "radius": 24,
+        "strength": 0.58,
+        "tint": [
+          0.82,
+          0.9,
+          1
+        ]
+      }
+    ],
+    "waves": {
+      "firstLight": 1200,
+      "lull": 45,
+      "arrivalEvery": 20,
+      "arrivalGap": 2,
+      "stagingDepth": 8,
+      "exitRadius": 14,
+      "screenedExitRadius": 8,
+      "rerouteEvery": 4,
+      "schedule": [
+        {
+          "start": 0,
+          "limit": 150,
+          "force": {
+            "fighter": 4,
+            "rpg": 1
+          }
+        },
+        {
+          "start": 220,
+          "limit": 150,
+          "force": {
+            "fighter": 5,
+            "rpg": 1,
+            "technical": 1
+          }
+        },
+        {
+          "start": 440,
+          "limit": 150,
+          "force": {
+            "fighter": 7,
+            "rpg": 2,
+            "technical": 1
+          }
+        },
+        {
+          "start": 660,
+          "limit": 150,
+          "force": {
+            "fighter": 9,
+            "rpg": 2,
+            "technical": 2
+          }
+        },
+        {
+          "start": 880,
+          "limit": 220,
+          "arrivalEvery": 15,
+          "force": {
+            "fighter": 11,
+            "rpg": 3,
+            "technical": 2
+          },
+          "finalRush": true
+        }
+      ]
+    },
+    "script": {
+      "interval": 1,
+      "waypointRadius": 12,
+      "progressDistance": 3,
+      "stalledAfter": 12,
+      "retryAfter": 4,
+      "crossDitchWait": 4,
+      "coverWait": 14,
+      "vehicleWait": 20,
+      "vehicleApproachWait": 6,
+      "vehicleBreachWait": 8,
+      "emplacementWait": 12,
+      "vehiclePushWave": 4,
+      "darkAmbient": 0.32,
+      "exposedLight": 0.3,
+      "darkWait": 5,
+      "darkWaitTotal": 12,
+      "coverBonus": 0.04,
+      "laneChangePenalty": 0.08
+    },
+    "defence": {
+      "interval": 1,
+      "flareInterval": 12,
+      "flareLight": 0.48,
+      "flareSetback": 10,
+      "resiteGain": 24
+    },
+    "lighting": {
+      "ambient": [
+        [
+          0,
+          0.55
+        ],
+        [
+          220,
+          0.4
+        ],
+        [
+          440,
+          0.28
+        ],
+        [
+          660,
+          0.18
+        ],
+        [
+          880,
+          0.1
+        ],
+        [
+          1140,
+          0.04
+        ],
+        [
+          1200,
+          0.55
+        ]
+      ],
+      "nightSky": {
+        "light": 0.04,
+        "tint": [
+          0.8,
+          0.91,
+          1.12
+        ],
+        "ambient": 0.38,
+        "desaturation": 0.72,
+        "shadow": 0.32,
+        "shade": 0.06,
+        "mist": 0
+      },
+      "localLight": {
+        "cell": 4,
+        "flare": [
+          1,
+          0.85,
+          0.58
+        ],
+        "fire": [
+          1,
+          0.57,
+          0.26
+        ],
+        "flash": [
+          1,
+          0.92,
+          0.76
+        ],
+        "fixed": {
+          "glowRadius": 1.5,
+          "glowPixels": 3,
+          "alpha": 0.82
+        },
+        "glowRadius": 2.5,
+        "glowPixels": 4
+      },
+      "fixedLights": {
+        "dawnAt": 1140,
+        "firstLight": 1200,
+        "fade": 60
+      },
+      "wreck": {
+        "radius": 24,
+        "strength": 0.64
+      },
+      "flame": {
+        "radius": 15,
+        "strength": 0.52
+      },
+      "flash": {
+        "radius": 12,
+        "strength": 0.72,
+        "duration": 0.2
+      },
+      "spotting": {
+        "darkest": 0.04,
+        "fullLight": 0.7,
+        "darkRange": 40,
+        "darkChance": 0.08,
+        "rangeFade": 0.8,
+        "scopeRelief": 0.5,
+        "cueChance": 0.78,
+        "cueFade": 215,
+        "cueRange": 270,
+        "cueConceal": 0.8
+      },
+      "flares": {
+        "flare": {
+          "stock": 3,
+          "range": 100,
+          "scatter": 8,
+          "delay": 1.2,
+          "radius": 40,
+          "life": 25
+        },
+        "illumination": {
+          "stock": 4,
+          "cap": 8,
+          "refill": 1,
+          "range": 400,
+          "minRange": 60,
+          "cooldown": 12,
+          "delay": 8,
+          "radius": 85,
+          "life": 45
+        },
+        "strength": 0.74,
+        "brightShare": 0.7,
+        "coreShare": 0.55,
+        "shrink": 0.28,
+        "flicker": 0.035,
+        "flickerHz": 1.6
+      }
+    }
+  },
+  "summary": {
+    "matches": 30,
+    "marineWins": 18,
+    "attackerWins": 12,
+    "draws": 0,
+    "marineWinRate": 0.6,
+    "meanTime": 1229.1,
+    "meanWaveReached": 5,
+    "meanAttackerTocSeconds": 18.5,
+    "meanFlares": 15.3,
+    "meanLosses": [
+      13.5,
+      169.6
+    ]
+  },
+  "matches": [
+    {
+      "seed": 41,
+      "deployment": "gate-nest",
+      "winner": "attacker",
+      "reason": "the Marine force broke",
+      "time": 1134.15,
+      "waves": 5,
+      "waveReached": 5,
+      "losses": [
+        13,
+        155
+      ],
+      "toc": {
+        "attackerSeconds": 18,
+        "defenderSeconds": 1116.1
+      },
+      "flares": 17,
+      "waveFlares": 17,
+      "withdrew": 13,
+      "hash": 2403120034
+    },
+    {
+      "seed": 42,
+      "deployment": "gate-nest",
+      "winner": "marines",
+      "reason": "the Marines held until first light",
+      "time": 1256.05,
+      "waves": 5,
+      "waveReached": 5,
+      "losses": [
+        10,
+        181
+      ],
+      "toc": {
+        "attackerSeconds": 0,
+        "defenderSeconds": 1256
+      },
+      "flares": 12,
+      "waveFlares": 12,
+      "withdrew": 10,
+      "hash": 2628474008
+    },
+    {
+      "seed": 43,
+      "deployment": "gate-nest",
+      "winner": "attacker",
+      "reason": "the Marine force broke",
+      "time": 1089.25,
+      "waves": 5,
+      "waveReached": 5,
+      "losses": [
+        22,
+        129
+      ],
+      "toc": {
+        "attackerSeconds": 28.8,
+        "defenderSeconds": 1060.4
+      },
+      "flares": 13,
+      "waveFlares": 13,
+      "withdrew": 14,
+      "hash": 1776009617
+    },
+    {
+      "seed": 44,
+      "deployment": "gate-nest",
+      "winner": "marines",
+      "reason": "the Marines held until first light",
+      "time": 1363.25,
+      "waves": 5,
+      "waveReached": 5,
+      "losses": [
+        16,
+        183
+      ],
+      "toc": {
+        "attackerSeconds": 23,
+        "defenderSeconds": 1340.2
+      },
+      "flares": 12,
+      "waveFlares": 12,
+      "withdrew": 12,
+      "hash": 3561289886
+    },
+    {
+      "seed": 45,
+      "deployment": "gate-nest",
+      "winner": "attacker",
+      "reason": "the Marine force broke",
+      "time": 1094.35,
+      "waves": 5,
+      "waveReached": 5,
+      "losses": [
+        20,
+        161
+      ],
+      "toc": {
+        "attackerSeconds": 27.4,
+        "defenderSeconds": 1066.9
+      },
+      "flares": 8,
+      "waveFlares": 8,
+      "withdrew": 6,
+      "hash": 3222867231
+    },
+    {
+      "seed": 46,
+      "deployment": "gate-nest",
+      "winner": "marines",
+      "reason": "the Marines held until first light",
+      "time": 1317.1,
+      "waves": 5,
+      "waveReached": 5,
+      "losses": [
+        11,
+        166
+      ],
+      "toc": {
+        "attackerSeconds": 0,
+        "defenderSeconds": 1317.1
+      },
+      "flares": 17,
+      "waveFlares": 17,
+      "withdrew": 12,
+      "hash": 336207507
+    },
+    {
+      "seed": 47,
+      "deployment": "gate-nest",
+      "winner": "marines",
+      "reason": "the Marines held until first light",
+      "time": 1244.2,
+      "waves": 5,
+      "waveReached": 5,
+      "losses": [
+        8,
+        191
+      ],
+      "toc": {
+        "attackerSeconds": 0,
+        "defenderSeconds": 1244.2
+      },
+      "flares": 14,
+      "waveFlares": 14,
+      "withdrew": 7,
+      "hash": 1009896989
+    },
+    {
+      "seed": 48,
+      "deployment": "gate-nest",
+      "winner": "marines",
+      "reason": "the Marines held until first light",
+      "time": 1240.9,
+      "waves": 5,
+      "waveReached": 5,
+      "losses": [
+        15,
+        188
+      ],
+      "toc": {
+        "attackerSeconds": 22.1,
+        "defenderSeconds": 1218.8
+      },
+      "flares": 13,
+      "waveFlares": 13,
+      "withdrew": 11,
+      "hash": 3627473560
+    },
+    {
+      "seed": 49,
+      "deployment": "gate-nest",
+      "winner": "marines",
+      "reason": "the Marines held until first light",
+      "time": 1216.85,
+      "waves": 5,
+      "waveReached": 5,
+      "losses": [
+        8,
+        194
+      ],
+      "toc": {
+        "attackerSeconds": 0,
+        "defenderSeconds": 1216.8
+      },
+      "flares": 14,
+      "waveFlares": 14,
+      "withdrew": 6,
+      "hash": 4107516229
+    },
+    {
+      "seed": 50,
+      "deployment": "gate-nest",
+      "winner": "attacker",
+      "reason": "the Marine force broke",
+      "time": 1201.75,
+      "waves": 5,
+      "waveReached": 5,
+      "losses": [
+        14,
+        165
+      ],
+      "toc": {
+        "attackerSeconds": 20.8,
+        "defenderSeconds": 1180.9
+      },
+      "flares": 16,
+      "waveFlares": 16,
+      "withdrew": 8,
+      "hash": 122567384
+    },
+    {
+      "seed": 51,
+      "deployment": "gate-nest",
+      "winner": "marines",
+      "reason": "the Marines held until first light",
+      "time": 1317.45,
+      "waves": 5,
+      "waveReached": 5,
+      "losses": [
+        9,
+        174
+      ],
+      "toc": {
+        "attackerSeconds": 0,
+        "defenderSeconds": 1317.4
+      },
+      "flares": 19,
+      "waveFlares": 19,
+      "withdrew": 10,
+      "hash": 4207368423
+    },
+    {
+      "seed": 52,
+      "deployment": "gate-nest",
+      "winner": "attacker",
+      "reason": "the Marine force broke",
+      "time": 1155.5,
+      "waves": 5,
+      "waveReached": 5,
+      "losses": [
+        17,
+        158
+      ],
+      "toc": {
+        "attackerSeconds": 36.9,
+        "defenderSeconds": 1118.6
+      },
+      "flares": 12,
+      "waveFlares": 12,
+      "withdrew": 10,
+      "hash": 2858463875
+    },
+    {
+      "seed": 53,
+      "deployment": "gate-nest",
+      "winner": "attacker",
+      "reason": "the Marine force broke",
+      "time": 1111.25,
+      "waves": 5,
+      "waveReached": 5,
+      "losses": [
+        16,
+        181
+      ],
+      "toc": {
+        "attackerSeconds": 29.4,
+        "defenderSeconds": 1081.9
+      },
+      "flares": 11,
+      "waveFlares": 11,
+      "withdrew": 6,
+      "hash": 2583796921
+    },
+    {
+      "seed": 54,
+      "deployment": "gate-nest",
+      "winner": "marines",
+      "reason": "the Marines held until first light",
+      "time": 1303.65,
+      "waves": 5,
+      "waveReached": 5,
+      "losses": [
+        8,
+        169
+      ],
+      "toc": {
+        "attackerSeconds": 0,
+        "defenderSeconds": 1303.6
+      },
+      "flares": 16,
+      "waveFlares": 16,
+      "withdrew": 12,
+      "hash": 3590987602
+    },
+    {
+      "seed": 55,
+      "deployment": "gate-nest",
+      "winner": "attacker",
+      "reason": "the Marine force broke",
+      "time": 1132.25,
+      "waves": 5,
+      "waveReached": 5,
+      "losses": [
+        17,
+        170
+      ],
+      "toc": {
+        "attackerSeconds": 34.9,
+        "defenderSeconds": 1097.4
+      },
+      "flares": 16,
+      "waveFlares": 16,
+      "withdrew": 8,
+      "hash": 3504757000
+    },
+    {
+      "seed": 56,
+      "deployment": "gate-nest",
+      "winner": "marines",
+      "reason": "the Marines held until first light",
+      "time": 1322.45,
+      "waves": 5,
+      "waveReached": 5,
+      "losses": [
+        9,
+        156
+      ],
+      "toc": {
+        "attackerSeconds": 0,
+        "defenderSeconds": 1322.4
+      },
+      "flares": 10,
+      "waveFlares": 10,
+      "withdrew": 16,
+      "hash": 3653769760
+    },
+    {
+      "seed": 57,
+      "deployment": "gate-nest",
+      "winner": "marines",
+      "reason": "the Marines held until first light",
+      "time": 1323.5,
+      "waves": 5,
+      "waveReached": 5,
+      "losses": [
+        8,
+        165
+      ],
+      "toc": {
+        "attackerSeconds": 0,
+        "defenderSeconds": 1323.5
+      },
+      "flares": 17,
+      "waveFlares": 17,
+      "withdrew": 13,
+      "hash": 3083332470
+    },
+    {
+      "seed": 58,
+      "deployment": "gate-nest",
+      "winner": "marines",
+      "reason": "the Marines held until first light",
+      "time": 1256.15,
+      "waves": 5,
+      "waveReached": 5,
+      "losses": [
+        16,
+        187
+      ],
+      "toc": {
+        "attackerSeconds": 44.7,
+        "defenderSeconds": 1211.4
+      },
+      "flares": 16,
+      "waveFlares": 16,
+      "withdrew": 9,
+      "hash": 1105197992
+    },
+    {
+      "seed": 59,
+      "deployment": "gate-nest",
+      "winner": "marines",
+      "reason": "the Marines held until first light",
+      "time": 1283.05,
+      "waves": 5,
+      "waveReached": 5,
+      "losses": [
+        7,
+        175
+      ],
+      "toc": {
+        "attackerSeconds": 0,
+        "defenderSeconds": 1283
+      },
+      "flares": 34,
+      "waveFlares": 34,
+      "withdrew": 9,
+      "hash": 1138393692
+    },
+    {
+      "seed": 60,
+      "deployment": "gate-nest",
+      "winner": "attacker",
+      "reason": "the Marine force broke",
+      "time": 1126.45,
+      "waves": 5,
+      "waveReached": 5,
+      "losses": [
+        18,
+        173
+      ],
+      "toc": {
+        "attackerSeconds": 27,
+        "defenderSeconds": 1099.4
+      },
+      "flares": 17,
+      "waveFlares": 17,
+      "withdrew": 8,
+      "hash": 1724223746
+    },
+    {
+      "seed": 61,
+      "deployment": "gate-nest",
+      "winner": "marines",
+      "reason": "the Marines held until first light",
+      "time": 1352.85,
+      "waves": 5,
+      "waveReached": 5,
+      "losses": [
+        7,
+        162
+      ],
+      "toc": {
+        "attackerSeconds": 0,
+        "defenderSeconds": 1352.8
+      },
+      "flares": 12,
+      "waveFlares": 12,
+      "withdrew": 15,
+      "hash": 1409474200
+    },
+    {
+      "seed": 62,
+      "deployment": "gate-nest",
+      "winner": "marines",
+      "reason": "the Marines held until first light",
+      "time": 1268.95,
+      "waves": 5,
+      "waveReached": 5,
+      "losses": [
+        10,
+        185
+      ],
+      "toc": {
+        "attackerSeconds": 0,
+        "defenderSeconds": 1268.9
+      },
+      "flares": 15,
+      "waveFlares": 15,
+      "withdrew": 10,
+      "hash": 1625822923
+    },
+    {
+      "seed": 63,
+      "deployment": "gate-nest",
+      "winner": "marines",
+      "reason": "the Marines held until first light",
+      "time": 1324.15,
+      "waves": 5,
+      "waveReached": 5,
+      "losses": [
+        9,
+        169
+      ],
+      "toc": {
+        "attackerSeconds": 0,
+        "defenderSeconds": 1324.1
+      },
+      "flares": 18,
+      "waveFlares": 18,
+      "withdrew": 14,
+      "hash": 2874294081
+    },
+    {
+      "seed": 64,
+      "deployment": "gate-nest",
+      "winner": "attacker",
+      "reason": "the Marine force broke",
+      "time": 1113,
+      "waves": 5,
+      "waveReached": 5,
+      "losses": [
+        16,
+        158
+      ],
+      "toc": {
+        "attackerSeconds": 41.9,
+        "defenderSeconds": 1071.1
+      },
+      "flares": 14,
+      "waveFlares": 14,
+      "withdrew": 11,
+      "hash": 2825726834
+    },
+    {
+      "seed": 65,
+      "deployment": "gate-nest",
+      "winner": "marines",
+      "reason": "the Marines held until first light",
+      "time": 1332.45,
+      "waves": 5,
+      "waveReached": 5,
+      "losses": [
+        16,
+        172
+      ],
+      "toc": {
+        "attackerSeconds": 40.8,
+        "defenderSeconds": 1291.6
+      },
+      "flares": 16,
+      "waveFlares": 16,
+      "withdrew": 11,
+      "hash": 53914570
+    },
+    {
+      "seed": 66,
+      "deployment": "gate-nest",
+      "winner": "attacker",
+      "reason": "the Marine force broke",
+      "time": 1095.5,
+      "waves": 5,
+      "waveReached": 5,
+      "losses": [
+        20,
+        171
+      ],
+      "toc": {
+        "attackerSeconds": 46.7,
+        "defenderSeconds": 1048.7
+      },
+      "flares": 9,
+      "waveFlares": 9,
+      "withdrew": 4,
+      "hash": 1140697011
+    },
+    {
+      "seed": 67,
+      "deployment": "gate-nest",
+      "winner": "marines",
+      "reason": "the Marines held until first light",
+      "time": 1292.85,
+      "waves": 5,
+      "waveReached": 5,
+      "losses": [
+        10,
+        170
+      ],
+      "toc": {
+        "attackerSeconds": 0,
+        "defenderSeconds": 1292.8
+      },
+      "flares": 27,
+      "waveFlares": 27,
+      "withdrew": 14,
+      "hash": 3757481015
+    },
+    {
+      "seed": 68,
+      "deployment": "gate-nest",
+      "winner": "attacker",
+      "reason": "the Marine force broke",
+      "time": 1175.75,
+      "waves": 5,
+      "waveReached": 5,
+      "losses": [
+        19,
+        163
+      ],
+      "toc": {
+        "attackerSeconds": 36.1,
+        "defenderSeconds": 1139.7
+      },
+      "flares": 13,
+      "waveFlares": 13,
+      "withdrew": 11,
+      "hash": 3453938119
+    },
+    {
+      "seed": 69,
+      "deployment": "gate-nest",
+      "winner": "attacker",
+      "reason": "the Marine force broke",
+      "time": 1078,
+      "waves": 5,
+      "waveReached": 5,
+      "losses": [
+        20,
+        162
+      ],
+      "toc": {
+        "attackerSeconds": 41.5,
+        "defenderSeconds": 1036.5
+      },
+      "flares": 11,
+      "waveFlares": 11,
+      "withdrew": 6,
+      "hash": 4091917142
+    },
+    {
+      "seed": 70,
+      "deployment": "gate-nest",
+      "winner": "marines",
+      "reason": "the Marines held until first light",
+      "time": 1351,
+      "waves": 5,
+      "waveReached": 5,
+      "losses": [
+        15,
+        155
+      ],
+      "toc": {
+        "attackerSeconds": 35.1,
+        "defenderSeconds": 1315.9
+      },
+      "flares": 19,
+      "waveFlares": 19,
+      "withdrew": 15,
+      "hash": 1501643154
+    }
+  ]
+}

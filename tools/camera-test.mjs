@@ -107,8 +107,9 @@ const wadiMap = new Minimap(small, { ...map.app, viewSign: -1 });
 wadiMap.setGame(new Game({ scenario: 'fob-wadi', seed: 41 }));
 wadiMap.bake = () => {};
 wadiMap.draw(1);
-const labelX = name => small.calls.find(call => call[0] === 'fillText' && call[1] === name)[2];
-assert.ok(labelX('East Terraces') >= small.ctx.measureText('East Terraces').width + 2);
-assert.ok(labelX('West Ditch') + small.ctx.measureText('West Ditch').width <= small.clientWidth - 2);
+const label = name => small.calls.find(call => call[0] === 'fillText' && call[1] === name);
+assert.ok(label('Canal Road')[2] >= small.ctx.measureText('Canal Road').width + 2);
+assert.ok(label('West Farm')[2] + small.ctx.measureText('West Farm').width <= small.clientWidth - 2);
+assert.ok(label('South Drain')[3] < label('North Cut')[3], 'Wadi labels agree with the south-up compass');
 
 console.log('PASS: both orientations, mouse/touch zoom anchors, minimap terrain updates and clicks, deployment overlay, facing arcs and positional sound');

@@ -147,6 +147,7 @@ export const VEHICLES = {
 };
 export const isVehicle = kind => Object.hasOwn(VEHICLES, kind);
 export const contactLabel = kind => !isVehicle(kind) ? 'infantry' : kind === 'tank' ? 'tank' : UNITS[kind].short;
+export const WRECK_FIRE = { duration: 45, fade: 15 };
 
 export const RULES = {
   dt: 0.05,                 // fixed sim step: 20 Hz
@@ -223,23 +224,10 @@ export const RULES = {
   building: { cover: [0.35, 0.55], spot: 0.12, spotFiring: 0.6, ignore: 3.2 },   // exposure intact / damaged; how hard a garrison is to see
 };
 
-// Hold the Wadi heightfield. Cross sections run from the back of the bench towards the mouth.
-// Each row gives world y and the x coordinates of the two toes of the scree.
 export const WADI_TERRAIN = {
-  size: 1000, southEnd: 155, northEnd: 825,
-  sections: [
-    [155, 393, 602], [210, 372, 625], [280, 380, 619], [375, 361, 626],
-    [435, 377, 626], [475, 383, 608], [505, 407, 587], [540, 422, 562],
-    [573, 435, 585], [617, 401, 611], [681, 373, 672], [730, 318, 701],
-    [780, 278, 728], [825, 268, 738],
-  ],
-  benchHeight: 9, floorHeight: 4, descent: [282, 543],
-  dip: { x: 500, y: 480, halfWidth: 79, halfLength: 27, depth: 3.3 },
-  ridgeRise: 31, ridgeRun: 79,
-  canal: { x: 488, start: 328, end: 448, halfWidth: 2.8, bank: 3.5, surface: 4.8, depth: 0.9 },
-  plots: { inner: 14, outer: 95, start: 330, end: 450, ditchPitch: 16, ditchDepth: 0.44 },
-  crossDitch: { y: 380, halfWidth: 3.5, depth: 0.85 },
-  entryCrest: { y: 749, length: 25, rise: 8 },
+  size: 1000, centre: { x: 500, y: 500 },
+  floorHeight: 6.2, benchHeight: 7.7,
+  canal: { halfWidth: 4.1, bank: 5, surface: 4.6, depth: 1.2 },
 };
 
 export const WADI_CANE = {
@@ -247,12 +235,26 @@ export const WADI_CANE = {
 };
 
 export const WADI_FOB = {
-  wallHP: 4, towerHP: 3, towerPlatform: 3.4, wallHeight: 1.8, wallWidth: 4,
-  wallBay: 14, towerCapacity: 2, tocCapacity: 7, nestBank: 0.55,
+  wallHP: 4, wallHeight: 1.8, wallWidth: 5, wallBay: 14, crenelHeight: 0.65, wallWalkHeight: 1.2,
+  towerHP: 3, towerPlatform: 3.4, towerCapacity: 2, tocCapacity: 7, nestBank: 0.55,
 };
 
+// Fixed work/perimeter pools. Strength is the absolute local light level, kept below the
+// 0.70 full-light spotting threshold and the 0.74 flare output. Positions live on the
+// battlefield; the simulation copies them into game.fixedLights for queries and rendering.
+export const WADI_FOB_LIGHTS = [
+  { id: 'toc-work', kind: 'work', x: 500, y: 500, radius: 48, strength: 0.62, tint: [1, 0.81, 0.57] },
+  { id: 'northwest-tower', kind: 'work', x: 435, y: 435, radius: 32, strength: 0.64, tint: [1, 0.80, 0.55] },
+  { id: 'southeast-tower', kind: 'work', x: 565, y: 565, radius: 32, strength: 0.64, tint: [1, 0.80, 0.55] },
+  { id: 'yard-work', kind: 'work', x: 518, y: 470, radius: 39, strength: 0.61, tint: [1, 0.79, 0.53] },
+  { id: 'north-gate', kind: 'perimeter', x: 500, y: 433, radius: 24, strength: 0.59, tint: [1, 0.86, 0.62] },
+  { id: 'east-gate', kind: 'perimeter', x: 565, y: 500, radius: 35, strength: 0.63, tint: [1, 0.86, 0.62] },
+  { id: 'south-gate', kind: 'perimeter', x: 500, y: 566, radius: 27, strength: 0.59, tint: [1, 0.86, 0.62] },
+  { id: 'west-gate', kind: 'perimeter', x: 435, y: 500, radius: 27, strength: 0.59, tint: [1, 0.86, 0.62] },
+];
+
 export const WADI_MARINES = {
-  force: { rifle: 3, sniper: 2, mg: 2 },
+  force: { rifle: 3, sniper: 1, mg: 2 },
   max: { rifle: 4, sniper: 2, mg: 3 },
   budget: 640,
   rifleFrags: 4,
@@ -272,33 +274,56 @@ export function checkMarineForce(force) {
 }
 
 export const WADI_WIRE = {
-  footSpeed: 0.35, width: 4, halfOpening: 10, limits: [350, 650],
-  belts: [[292, 490], [308, 512]], // world y and gate opening centre
+  footSpeed: 0.35, width: 4, halfOpening: 10, limits: [440, 560],
+  // The two original belts are retained for the R0 comparison tool.
+  belts: [[590, 500], [605, 500]],
+  innerRadius: 90, outerRadius: 105,
+  sectors: [
+    { id: 'south', axis: 'y', at: 590, from: 440, to: 560, gate: 500 },
+    { id: 'south', axis: 'y', at: 605, from: 440, to: 560, gate: 500 },
+    { id: 'north', axis: 'y', at: 410, from: 440, to: 560, gate: 500 },
+    { id: 'north', axis: 'y', at: 395, from: 440, to: 560, gate: 500 },
+    { id: 'east', axis: 'x', at: 590, from: 440, to: 560, gate: 500 },
+    { id: 'east', axis: 'x', at: 605, from: 440, to: 560, gate: 500 },
+    { id: 'west', axis: 'x', at: 410, from: 440, to: 560, gate: 500 },
+    { id: 'west', axis: 'x', at: 395, from: 440, to: 560, gate: 500 },
+  ],
 };
 
-const WADI_FIRST_LIGHT = 1200;
-const WADI_DAWN = 1140;
+const WADI_FIRST_LIGHT = 660;
+const WADI_DAWN = WADI_FIRST_LIGHT - 40;
 export const WADI_OBJECTIVE = {
-  overrunTime: 180,
-  dawnAt: WADI_DAWN, dawnDuration: WADI_FIRST_LIGHT - WADI_DAWN,
+  overrunTime: 45, dawnAt: WADI_DAWN,
+  reliefLine: 'Relief here. Command post secure.',
+};
+
+export const WADI_POWER = {
+  lamp: 'east-gate', wave: 2, warningDelay: 32, flickerTime: 3, repairTime: 10, repairRadius: 9,
 };
 
 export const WADI_WAVES = {
   firstLight: WADI_FIRST_LIGHT,
-  lull: 45, arrivalEvery: 20, arrivalGap: 2, stagingDepth: 8,
-  exitRadius: 14, screenedExitRadius: 8, rerouteEvery: 4,
+  lull: 27, arrivalEvery: 8, arrivalGap: 2, stagingDepth: 4, cueDelay: 12,
+  exitRadius: 14, screenedExitRadius: 8, rerouteEvery: 4, retreatWindow: 34,
+  finaleVariants: [
+    { lanes: ['north', 'west'], stagger: 20 },
+    { lanes: ['west', 'north'], stagger: 38 },
+    { lanes: ['north', 'west'], stagger: 32 },
+  ],
   schedule: [
-    { start: 0, limit: 150, force: { fighter: 2, rpg: 1 } },
-    { start: 220, limit: 150, force: { fighter: 3, rpg: 1, technical: 1 } },
-    { start: 440, limit: 150, force: { fighter: 4, rpg: 2, technical: 1 } },
-    { start: 660, limit: 150, force: { fighter: 5, rpg: 2, technical: 2 } },
-    { start: 880, limit: 220, arrivalEvery: 15, force: { fighter: 6, rpg: 3, technical: 2 }, finalRush: true },
+    { start: 0, limit: 117, lanes: ['south'], force: { fighter: 5, rpg: 1 } },
+    { start: 155, limit: 151, lanes: ['east'], force: { fighter: 7, technical: 1, rpg: 2 } },
+    { start: 360, limit: 273, lanes: ['west', 'north'], stagger: 28, arrivalEvery: 5, force: { fighter: 20, technical: 4, rpg: 4 }, finalRush: true },
   ],
 };
 
 export const WADI_SCRIPT = {
   interval: 1, waypointRadius: 12, progressDistance: 3, stalledAfter: 12, retryAfter: 4,
-  crossDitchWait: 4, coverWait: 14, vehicleWait: 20, emplacementWait: 12, vehiclePushWave: 4,
+  crossDitchWait: 2, coverWait: 7, vehicleWait: 12, vehicleApproachWait: 4, vehicleBreachWait: 5, emplacementWait: 7, vehiclePushWave: 3,
+  // Darkness discipline begins once ambient light is low. A leg is exposed above
+  // exposedLight; each unit may spend at most darkWaitTotal seconds waiting per match.
+  darkAmbient: 0.32, exposedLight: 0.30, darkWait: 5, darkWaitTotal: 12, coverBonus: 0.04,
+  laneChangePenalty: 0.08,
 };
 
 export const WADI_DEFENCE = {
@@ -307,26 +332,29 @@ export const WADI_DEFENCE = {
 
 export const WADI_LIGHT = {
   // Seconds on the battle clock, including lulls and the first-light transition.
-  ambient: [[0, 0.55], [220, 0.40], [440, 0.28], [660, 0.18], [880, 0.10], [WADI_DAWN, 0.04], [WADI_FIRST_LIGHT, 0.55]],
+  ambient: [[0, 0.04], [WADI_DAWN, 0.04], [WADI_FIRST_LIGHT, 0.55]],
   // The display keeps some exposure even at the darkest playable light level.
   nightSky: {
-    light: 0.04, tint: [0.80, 0.91, 1.12], ambient: 0.38, desaturation: 0.72,
-    shadow: 0.32, shade: 0.06, mist: 0,
+    light: 0.04, tint: [0.78, 0.88, 1.05], ambient: 0.34, desaturation: 0.49,
+    shadow: 0.35, shade: 0.04, mist: 0,
   },
   localLight: {
     cell: 4, flare: [1, 0.85, 0.58], fire: [1, 0.57, 0.26], flash: [1, 0.92, 0.76],
+    fixed: { glowRadius: 1.5, glowPixels: 3, alpha: 0.82 },
     glowRadius: 2.5, glowPixels: 4,
   },
+  // Fixed sources stay on until dawn, then fade as daylight returns.
+  fixedLights: { dawnAt: WADI_DAWN, firstLight: WADI_FIRST_LIGHT, fade: WADI_FIRST_LIGHT - WADI_DAWN },
   wreck: { radius: 24, strength: 0.64 },
   flame: { radius: 15, strength: 0.52 },
   flash: { radius: 12, strength: 0.72, duration: 0.2 },
   spotting: {
     darkest: 0.04, fullLight: 0.70, darkRange: 40, darkChance: 0.08, rangeFade: 0.80,
-    scopeRelief: 0.5, cueChance: 0.78, cueFade: 215, cueRange: 270, cueConceal: 0.8,
+    scopeRelief: 0.22, cueChance: 0.78, cueFade: 215, cueRange: 270, cueConceal: 0.8,
   },
   flares: {
     flare: { stock: 3, range: 100, scatter: 8, delay: 1.2, radius: 40, life: 25 },
-    illumination: { stock: 4, cap: 8, refill: 1, range: 400, minRange: 60, cooldown: 12, delay: 8, radius: 85, life: 45 },
+    illumination: { stock: 3, cap: 4, refill: 2, range: 400, minRange: 60, cooldown: 12, delay: 4, radius: 76, life: 35 },
     strength: 0.74, brightShare: 0.70, coreShare: 0.55, shrink: 0.28, flicker: 0.035, flickerHz: 1.6,
   },
 };

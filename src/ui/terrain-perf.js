@@ -1,5 +1,6 @@
 import { FIREFIGHT, FirefightReplay } from './firefight-replay.js';
 import { RULES } from '../sim/data.js';
+import { fixedLightStrengthAt } from '../sim/light.js';
 
 const PHASE_MS = 3600;
 const WARMUP_MS = 800;
@@ -13,18 +14,18 @@ const comparisonViews = map => map.scenery?.perfViews ?? (map.scenery?.groundCov
 const OPEN_COMPARISON = 'Open Crossroads, Mill Crossing, Market Ward or Hold the Wadi to run the comparison.';
 const round = value => Number(value.toFixed(2));
 
-// Only the direct performance URL starts here. The ordinary scenario opens at dusk.
+// Only the direct performance URL injects this lighting fixture.
 export function prepareWadiNight(game) {
-  const [darkest] = game.lighting.ambient.reduce((lowest, sample) => sample[1] < lowest[1] ? sample : lowest);
+  const darkest = Math.min(50, game.lighting.fixedLights.dawnAt);
   game.t = darkest - game.lighting.flares.illumination.delay;
-  game.order(game.defender, null, { type: 'illumination', x: 446, y: 408 });
+  game.order(game.defender, null, { type: 'illumination', x: 645, y: 629 });
   game.t = darkest;
   game.tickN = Math.round(darkest / RULES.dt);
-  game.placeUnit(game.unit(game.defender, 'R1'), 510, 405, Math.PI / 2);
-  const contact = game.spawn(game.attacker, 'I1', 'fighter', 538, 558, -Math.PI / 2);
-  contact.lastSeen = { x: 457, y: 380, t: darkest - 12, men: contact.fit };
-  game.fires.push({ x: 563, y: 373, r: 3, start: darkest - 5, until: darkest + 20 });
-  game.ev({ type: 'shot', x: 510, y: 405, tx: 510, ty: 488, n: 1, side: game.defender });
+  game.placeUnit(game.unit(game.defender, 'R1'), 510, 600, Math.PI / 2);
+  const contact = game.spawn(game.attacker, 'I1', 'fighter', 538, 658, -Math.PI / 2);
+  contact.lastSeen = { x: 457, y: 640, t: darkest - 12, men: contact.fit };
+  game.fires.push({ x: 563, y: 573, r: 3, start: darkest - 5, until: darkest + 20 });
+  game.ev({ type: 'shot', x: 510, y: 600, tx: 510, ty: 688, n: 1, side: game.defender });
 }
 
 function percentile(values, fraction) {
@@ -129,7 +130,10 @@ export class TerrainPerf {
     if (this.run.compareLighting) {
       const active = sources => sources.filter(source => source.start <= g.t && g.t < source.until).length;
       Object.assign(this.run.meta, { comparison: 'local-lighting', ambient_light: round(g.ambientLight), terrain_detail: app.terrainDetail,
-        sources: { flares: active(g.flares), flashes: active(g.lightFlashes), fires: active(g.fires) } });
+        sources: {
+          fixed: (g.fixedLights ?? []).filter(light => fixedLightStrengthAt(light, g.t, g) > g.ambientLight).length,
+          flares: active(g.flares), flashes: active(g.lightFlashes), fires: active(g.fires),
+        } });
     }
     if (this.firefight) {
       this.run.meta.segment = { id: FIREFIGHT.id, start_s: FIREFIGHT.start, end_s: FIREFIGHT.end, warmup_s: FIREFIGHT.warmup, camera: FIREFIGHT.camera };

@@ -3,7 +3,7 @@ import { makeRelayRidge } from '../world/relay-ridge.js';
 import { makeMillCrossing } from '../world/mill-crossing.js';
 import { makeMarketWard } from '../world/market-ward.js';
 import { makeFobWadi } from '../world/fob-wadi.js';
-import { WADI_LIGHT, WADI_MARINES, WADI_OBJECTIVE, WADI_WAVES } from './data.js';
+import { WADI_LIGHT, WADI_MARINES, WADI_OBJECTIVE, WADI_POWER, WADI_WAVES } from './data.js';
 
 export const SCENARIOS = new Map([
   ['farm', {
@@ -53,14 +53,15 @@ export const SCENARIOS = new Map([
     briefing: 'Tram Gate, Market Court, and Laundry Yard start neutral. Use the sidings and back alleys to stage out of sight. Hold more passages than Red when the twelve-minute clock ends.',
   }],
   ['fob-wadi', {
-    seed: 41, sky: 'dusk', objective: 'hold', makeMap: makeFobWadi, lighting: WADI_LIGHT,
+    seed: 41, sky: 'dawn', objective: 'hold', makeMap: makeFobWadi, lighting: WADI_LIGHT,
     commanderTier: 'recruit',
-    waves: WADI_WAVES, matchTime: WADI_WAVES.firstLight, wadiObjective: WADI_OBJECTIVE,
+    waves: WADI_WAVES, matchTime: WADI_WAVES.firstLight, wadiObjective: WADI_OBJECTIVE, wadiPower: WADI_POWER,
     blueRole: 'defend', manualDeployment: true, sideNames: ['US Marines', 'Insurgents'],
-    camera: { x: 500, y: 505, width: 720, height: 840 },
+    camera: { x: 514, y: 549, width: 420, height: 400 },
+    deploymentCamera: { x: 500, y: 500, width: 280, height: 345 },
     forces: [WADI_MARINES.force, {}], marineForce: WADI_MARINES,
-    briefing: 'You command the US Marines (Blue). Hold the TOC against the Insurgents (Red).',
-    guide: ['HOLD THE WADI', 'Defend the TOC.'],
+    deploymentBriefing: 'Hold the command post until dawn. Drag teams onto wall walks or into watchtowers and nests. You can also select a team and tap a post.',
+    briefing: 'Hold the command post until dawn. When you hear movement, fire a flare beyond the wire.',
   }],
 ]);
 

@@ -1,10 +1,11 @@
 import { OK, RULES, isVehicle } from './data.js';
 import { stepWadiWaves } from './wadi-waves.js';
+import { stepWadiPower } from './wadi-power.js';
 
 const EPS = 1e-8;
 
 export function createWadiObjective(rules) {
-  return { rules, overrunLeft: null, contested: false, dawnUntil: null };
+  return { rules, overrunLeft: null, dawnStarted: false };
 }
 
 function objectiveEvent(game, type, text) {
@@ -18,25 +19,17 @@ function stepOverrun(game, dt) {
   if (toc.owner !== game.attacker) {
     if (objective.overrunLeft !== null) {
       objective.overrunLeft = null;
-      objective.contested = false;
-      objectiveEvent(game, 'wadi-recapture', 'TOC recovered. Overrun countdown reset.');
+      objectiveEvent(game, 'wadi-recapture', 'Command post recovered.');
     }
     return;
   }
-  // Ownership holds through an empty ring. Fit Marines in the ring halt the clock while a recapture is pending.
-  const contested = (toc.n?.[game.defender] ?? 0) > 0;
   if (objective.overrunLeft === null) {
     objective.overrunLeft = objective.rules.overrunTime;
-    objectiveEvent(game, 'wadi-overrun', 'TOC lost. Overrun countdown started.');
-  } else if (!contested) {
+    objectiveEvent(game, 'wadi-overrun', 'Command post lost. Retake it before the countdown ends.');
+  } else {
     const left = objective.overrunLeft - dt;
     objective.overrunLeft = left <= EPS ? 0 : left;
   }
-  if (contested !== objective.contested) {
-    objectiveEvent(game, contested ? 'wadi-contest' : 'wadi-overrun-resume',
-      contested ? 'TOC challenged. Overrun countdown paused.' : 'TOC still lost. Overrun countdown resumed.');
-  }
-  objective.contested = contested;
 }
 
 function marinesBroken(game) {
@@ -50,20 +43,18 @@ function marinesBroken(game) {
 export function stepWadiBattle(game, dt) {
   const objective = game.wadiObjective;
   stepOverrun(game, dt);
-  if (objective.overrunLeft === 0) return { winner: game.attacker, reason: 'the TOC was overrun' };
+  if (objective.overrunLeft === 0) return { winner: game.attacker, reason: 'the command post was overrun' };
   if (marinesBroken(game)) return { winner: game.attacker, reason: 'the Marine force broke' };
-  stepWadiWaves(game);
-  const wave = game.wave;
-  if (game.flags[0].owner !== game.defender) {
-    objective.dawnUntil = null;
-    return;
+  if (!objective.dawnStarted && game.t + EPS >= objective.rules.dawnAt) {
+    objective.dawnStarted = true;
+    objectiveEvent(game, 'wadi-dawn', 'First light. Hold the command post.');
   }
-  if (!wave || wave.history.length !== wave.rules.schedule.length || game.t + EPS < objective.rules.dawnAt) return;
-  if (objective.dawnUntil === null) {
-    objective.dawnUntil = Math.max(game.t, objective.rules.dawnAt) + objective.rules.dawnDuration;
-    objectiveEvent(game, 'wadi-dawn', 'Final wave cleared. First light approaching.');
+  if (game.t + EPS >= game.matchTime && game.flags[0].owner === game.defender) {
+    const reason = game.t > game.matchTime + EPS ? 'the Marines recovered the command post after dawn'
+      : 'the Marines held the command post at dawn';
+    objectiveEvent(game, 'wadi-relief', objective.rules.reliefLine);
+    return { winner: game.defender, reason };
   }
-  if (game.t + EPS >= objective.dawnUntil) {
-    return { winner: game.defender, reason: 'the Marines held until first light' };
-  }
+  if (game.t + EPS < game.matchTime) stepWadiWaves(game);
+  stepWadiPower(game);
 }

@@ -3,8 +3,13 @@
 import { ROAD_TILE, ROAD_SEGMENT_WORDS } from './road-index.js';
 
 export const MAX_ROADS = 56;
-export const MAT_LAYERS = 20;
+export const MAT_LAYERS = 24;
+export const WADI_LAYERS = { alluvium: 20, scree: 21, gravel: 22, track: 23 };
 const COMMON = /* wgsl */`
+const WADI_ALLUVIUM: i32 = ${WADI_LAYERS.alluvium};
+const WADI_SCREE: i32 = ${WADI_LAYERS.scree};
+const WADI_GRAVEL: i32 = ${WADI_LAYERS.gravel};
+const WADI_TRACK: i32 = ${WADI_LAYERS.track};
 struct U {
   cam: vec4f,    // cx, cy, zoom (device px per m), time
   view: vec4f,   // w, h, 1/w, 1/h (device px)
@@ -666,45 +671,48 @@ fn contour(h: f32, iv: f32, hw: f32, wpx: f32) -> f32 {
   return 1.0 - smoothstep(wpx * 0.5, wpx * 0.5 + 1.0, abs(fract(h / iv + 0.5) - 0.5) * iv / hw);
 }
 
+fn wadiMaterial(p: vec2f, layer: i32, fallback: vec3f, sun: vec2f, offset: vec2f) -> vec3f {
+  let a = surfaceMaterial(p, MPX, layer, fallback, sun);
+  // At tactical/wide zooms, mix in a shifted copy so the same small tile does not read as a grid.
+  let far = smoothstep(0.08, 0.35, MPX);
+  if (far <= 0.001) { return a; }
+  let blend = far * 0.65 * smoothstep(0.20, 0.80, vnoiseR(p * 0.70 + offset));
+  if (blend <= 0.001) { return a; }
+  let b = surfaceMaterial(p * 0.73 + offset, MPX * 0.73, layer, fallback, sun);
+  return mix(a, b, blend);
+}
+
 fn wadiGround(p: vec2f, h: f32, slope: f32, heightPerPixel: f32, weights: vec4f, veg: f32,
     rubble: f32, grain: f32, grit: f32, detail: bool) -> vec3f {
   let sun = normalize(u.sun.xyz).xy;
   let flecks = vnoiseR(p * 0.20 + vec2f(9.2, 13.6));
   let deposit = vnoiseR(p * 0.031 + vec2f(15.7, 8.3));
-  let sand = surfaceMaterial(p * 1.27, MPX * 1.27, 3, vec3f(0.59, 0.52, 0.41), sun);
-  var surface = sand * vec3f(1.24, 1.24, 1.28) * (0.92 + 0.14 * grain + 0.11 * deposit);
+  let alluvium = wadiMaterial(p, WADI_ALLUVIUM, vec3f(0.59, 0.51, 0.38), sun, vec2f(11.3, 5.7));
+  var surface = alluvium * (0.96 + 0.05 * grain + 0.04 * deposit);
 
   let screeWeight = smoothstep(0.11, 0.86, weights.r + (grain - 0.5) * 0.19);
   let gravelWeight = smoothstep(0.09, 0.87, weights.a + (grain - 0.5) * 0.13);
-  if (max(screeWeight, gravelWeight) > 0.004) {
-    // Loose rock fans alternate between dusty fines and pockets of angular, sun-bleached stone.
-    let stones = surfaceMaterial(p * 1.42 + vec2f(2.8, 7.6), MPX * 1.42, 13, vec3f(0.57, 0.54, 0.48), sun);
-    let bank = mix(sand * vec3f(1.04, 0.99, 0.92), stones * vec3f(1.22, 1.15, 1.04), 0.36 + 0.60 * flecks);
-    if (screeWeight > 0.004) {
-      // Bent, discontinuous beds follow the slope, with erosion exposing ledges between loose deposits.
-      let broken = smoothstep(0.30, 0.73, deposit * 0.60 + flecks * 0.40);
-      let bedding = h + dot(p, vec2f(-0.025, 0.051)) + 7.1 * deposit + 1.8 * grain;
-      let seam = fract(bedding / 5.9);
-      let ledge = smoothstep(0.04, 0.23, seam) * (1.0 - smoothstep(0.38, 0.73, seam));
-      let recess = 1.0 - smoothstep(0.01, 0.62, min(seam, 1.0 - seam));
-      let beddingWeight = smoothstep(0.10, 0.38, slope) * (0.22 + 0.78 * broken)
-        * (1.0 - smoothstep(1.2, 3.6, heightPerPixel));
-      let fractured = surfaceMaterial(p * 0.68 + vec2f(5.6, 9.3), MPX * 0.68, 6, vec3f(0.54, 0.47, 0.42), sun);
-      let mineral = mix(vec3f(0.91, 0.95, 1.00), vec3f(1.24, 1.17, 1.05), deposit);
-      let fragments = mix(bank, fractured * mineral, 0.22 + 0.56 * broken);
-      let layering = select(0.45, 1.0, detail) * beddingWeight;
-      let rock = fragments * (0.81 + 0.19 * grain + 0.13 * flecks)
-        * (1.0 + layering * (0.33 * ledge - 0.21 * recess));
-      surface = mix(surface, rock, screeWeight);
-    }
+  if (screeWeight > 0.004) {
+    let scree = wadiMaterial(p, WADI_SCREE, vec3f(0.54, 0.50, 0.43), sun, vec2f(7.1, 13.9));
+    let mineral = mix(vec3f(0.94, 0.95, 0.96), vec3f(1.08, 1.04, 0.99), deposit);
+    let rock = scree * mineral * (0.92 + 0.08 * grain + 0.05 * flecks);
+    surface = mix(surface, rock, screeWeight);
+  }
+  if (gravelWeight > 0.004) {
+    let washed = surfaceMaterial(p, MPX, 13, vec3f(0.57, 0.54, 0.48), sun);
+    let local = wadiMaterial(p, WADI_GRAVEL, vec3f(0.56, 0.50, 0.40), sun, vec2f(17.3, 3.1));
+    let gravel = mix(washed, local, smoothstep(0.28, 0.73, deposit) * 0.36);
+    let bank = mix(alluvium * vec3f(0.96, 0.88, 0.77), gravel * vec3f(1.05, 1.04, 1.01), 0.54 + 0.31 * flecks);
     surface = mix(surface, bank, gravelWeight);
   }
 
   let field = smoothstep(0.26, 0.70, weights.g + (grain - 0.5) * 0.11);
   if (field > 0.004) {
     let tilled = surfaceMaterial(p, MPX, 2, vec3f(0.40, 0.31, 0.24), sun);
+    let stubble = surfaceMaterial(p, MPX, 1, vec3f(0.61, 0.55, 0.39), sun);
     let growth = smoothstep(0.10, 0.70, veg);
-    let earth = tilled * vec3f(1.22, 1.18, 1.05) * (0.89 + 0.24 * grain);
+    let dry = 0.62 * smoothstep(0.27, 0.72, deposit) * (1.0 - growth);
+    let earth = mix(tilled * vec3f(1.29, 1.20, 1.08), stubble, dry) * (0.79 + 0.23 * grain + 0.12 * weights.g);
     let leaf = vnoiseR(p * vec2f(0.95, 0.27));
     let blades = surfaceMaterial(p * 1.6, MPX * 1.6, 5, vec3f(0.31, 0.38, 0.19), sun);
     let canopy = mix(vec3f(0.22, 0.27, 0.12), vec3f(0.40, 0.48, 0.23), smoothstep(0.22, 0.79, leaf));
@@ -713,7 +721,9 @@ fn wadiGround(p: vec2f, h: f32, slope: f32, heightPerPixel: f32, weights: vec4f,
 
   let track = smoothstep(0.15, 0.78, weights.b + (grain - 0.5) * 0.14);
   if (track > 0.004) {
-    let traffic = sand * vec3f(1.30, 1.28, 1.26) * (0.92 + 0.13 * grit + 0.05 * flecks);
+    let packedDirt = surfaceMaterial(p, MPX, 3, vec3f(0.59, 0.51, 0.41), sun);
+    let local = wadiMaterial(p, WADI_TRACK, vec3f(0.58, 0.50, 0.38), sun, vec2f(4.7, 19.3));
+    let traffic = mix(packedDirt, local, 0.21 + 0.22 * deposit) * vec3f(1.18, 1.13, 1.03) * (0.93 + 0.09 * grit + 0.08 * flecks);
     var tread = 0.0;
     if (detail && u.surface.w > 0.0) {
       let road = indexedRoadAt(p, 0u);
@@ -722,7 +732,7 @@ fn wadiGround(p: vec2f, h: f32, slope: f32, heightPerPixel: f32, weights: vec4f,
       let onRoad = 1.0 - smoothstep(road.shape.y - 0.3, road.shape.y + 0.3, across);
       tread = rut * onRoad * detailFade(0.78) * (0.40 + 0.60 * vnoise(vec2f(road.along * 0.27, 8.1)));
     }
-    surface = mix(surface, traffic * (1.0 - 0.15 * tread), track);
+    surface = mix(surface, traffic * (1.0 - 0.10 * tread), track);
   }
 
   if (rubble > 0.004) {
@@ -1015,6 +1025,10 @@ fn temperateGround(p: vec2f, warp: vec2f, sp: vec4f, sr: vec4f, veg: f32, rubW: 
     col = mix(saddle, col, rubW);
   }
   var waterM = 1.0 - smoothstep(-1.65, -1.18, t0.z);
+  if (wadi) {
+    // Use the interpolated bank profile to soften the simulated wet-cell boundary.
+    waterM = smoothstep(-0.12, 0.33, u.wind.w - h) * smoothstep(0.22, 0.82, -t0.z);
+  }
   let river = enhanced && u.footbridge.w > 0.0;
   var bankDistance = 1000.0;
   var riverAcross = 0.0;

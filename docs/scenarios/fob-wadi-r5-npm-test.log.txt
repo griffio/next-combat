@@ -1,0 +1,65 @@
+
+> next-combat@0.1.0 test
+> node tools/sim-test.mjs --seeds 30 && node tools/sitrep-test.mjs && node tools/terrain-test.mjs && node tools/camera-test.mjs && node tools/positions-test.mjs && node tools/fire-control-test.mjs && node tools/sight-routing-test.mjs && node tools/scripted-tactics-test.mjs && node tools/unit-feedback-test.mjs && node tools/fire-lanes-test.mjs && node tools/smoke-planning-test.mjs && node tools/deployment-preview-test.mjs && node tools/firing-position-test.mjs && node tools/incoming-fire-test.mjs && node tools/route-smoothing-test.mjs && node tools/order-integrity-test.mjs && node tools/battle-intensity-test.mjs && node tools/farm-scenario-test.mjs && node tools/church-scenario-test.mjs && node tools/contact-stop-test.mjs && node tools/battle-review-test.mjs && node tools/vehicle-cover-test.mjs && node tools/specialist-test.mjs && node tools/battlefield-graphics-test.mjs && node tools/perf-report-test.mjs && node tools/firefight-replay-test.mjs && node tools/transport-vehicles-test.mjs && node tools/relay-ridge-test.mjs && node tools/mill-crossing-test.mjs && node tools/market-ward-test.mjs && node tools/wadi-materials-test.mjs && node tools/fob-wadi-test.mjs && node tools/fob-wadi-light-test.mjs && node tools/fob-wadi-waves-test.mjs && node tools/fob-wadi-objective-test.mjs && node tools/fob-wadi-script-test.mjs && node tools/fob-wadi-defence-test.mjs && node tools/fob-wadi-darkness-test.mjs && node tools/fob-wadi-flare-controls-test.mjs
+
+60 matches in 337.3 s; attacker won 37 (62%); mean length 11.3 min; mean men lost: attacker 32.1 of 58, defender 17.3 of 28
+endings: {"Blue force broken":27,"Red force broken":33}
+determinism: ok
+forces: the standard and computer forces are within budget | 8 odd-force matches played through
+PASS
+fog of war: 109 checks, 1166 contacts reported, none unknown
+largest sitrep 4756 chars (about 1441 tokens); briefing 17892 chars
+validator: ok
+remote commander: ok
+review regressions: ok
+grenades: ok
+sneak: ok
+mortar: ok
+artillery: ok
+forces: ok
+formations: ok
+names: ok
+roster: ok
+order preview: ok
+deployment: ok
+the commander at named places, its briefing, the launchers' start: ok
+tank facing, ambush start, standing contacts, tank against tank: ok
+PASS
+PASS: cover distinguishes concealment; field entrances are clear and passable across three seeds
+PASS: three approaches have separated overlapping fire, masked low movement and reachable flanks across eight seeds
+PASS: both orientations, mouse/touch zoom anchors, minimap terrain updates and clicks, deployment overlay, facing arcs and positional sound
+PASS: optional deployment, capacity, shared slots, casualties, previews, release/reoccupation, physical protection and map isolation
+PASS: persistent discipline, stealth arrival, sector/range and LOS triggers, self defence, weapons, ambush reasons, rearming, private batched reports and shared radio limit
+PASS: observer and target posture, rough contact confirmation, rifle pressure falloff, known-contact routing, terrain/smoke invalidation, preview agreement and GPU packing
+PASS: prepared defence, reserves, custom placement, no live redeployment, scout phases, emergency fire, facing updates and fog of war
+PASS: urgent status, discipline, ambush explanations/rearming, refusals, actual cover, setup/ammo/track feedback, loss, groups and report clicks
+PASS: terrain-clipped overlap, discipline, posture, smoke, cache, both views, read-only planning (2 ms for standard defence)
+PASS: shared smoke aim, closest fit thrower, clipping, scatter, growth/flight/drift, order preservation, both views, touch/mouse aim, cancel and pinch
+PASS: deployment previews, exact slots/windows, RNG isolation, both orientations, and continuous sight shading during worker refreshes
+PASS: covered firing places, wood edges, clear forward windows, pinned posture, silent orders, smoke, trigger range and read-only terrain estimates
+PASS: coarse bearings, crossfire/flank warnings, adjacent directions, fading, bounded private records, unchanged suppression/orders/RNG, urgency and both views
+PASS: blocked-corner smoothing in eight directions, infantry/tank rules, reopened corners, surviving formation spread, preview/order agreement and both views
+PASS: refused orders preserve formation/cover/discipline, group previews spread work across frames, and requested formations agree at stopping distance
+Battle intensity: gun placement and suppression, mine deployment and triggers, friendly radio timing passed.
+The Farm: both approaches capture and the five-minute timeout holds. Sheltered openings and Crossroads setup passed.
+The Church: direct and flank victories, enemy recapture after withdrawal, assault timeout, and fixed hold deadline passed.
+Run until contact: private sighting and incoming fire reports, ongoing fire, tank hits, and destination framing passed.
+Battle review: historical fog of war, turning points, intercept timing and exact deployment retry passed.
+Vehicle cover: hull shape, flanks, height, moving cover, spotting, direct fire and area fire passed.
+Specialists: mines, breaches, flame and burn injuries, and Farm capture passed.
+Battlefield graphics: scenery, terrain damage, flame rendering, Wadi light map, per-pass GPU timing and terrain comparison passed.
+Performance reports: same-origin upload, size and schema checks, saved receipt and concurrent retry passed.
+Firefight replay: identical simulation and local events at 60 and 24 FPS, including movement, smoke and terrain impacts.
+Vehicles: presets, transport, retry, dismount and wreck, MK19 ammo and smoke, rendering, audio, scripted orders and touch input passed.
+Relay Ridge passed: screened deployment and staging, first contact at 131.0 s, capture, recapture, draw and scripted match.
+Mill Crossing passed: screened approaches, ford and footbridge access, bridge transport, dismount and captures. First scripted contact at 111.5 s.
+Market Ward passed: screened staging, driveable tram street, loaded art, and all captures. First contact at 123.0 s.
+Wadi materials passed: four 512 px albedo/normal pairs, 24 stable layers, tuned scales, provenance and shader assignments.
+Hold the Wadi passed: terrain, deployment, entry and gate movement, opening fog, Marine MG re-siting, technical combat and audio.
+Hold the Wadi lighting passed: ambient curve, night spotting, flare lifecycle and deterministic replay.
+Hold the Wadi waves passed: five waves in 20 minutes, seeded stagger, withdrawal, TOC-gated lulls, resupply and exact deployment retry.
+Hold the Wadi objective passed: capture, contest, empty TOC, recapture and reset, force break, delayed dawn, and same-tick loss precedence.
+Hold the Wadi scripted waves passed: four-axis approaches, blocked-route recovery, RPG and technical fire, screened withdrawal and exact retry (1248 s active match).
+Hold the Wadi defence passed: observed-contact flares, real lull re-siting, preserved deployment, and deterministic autoplay retry.
+Hold the Wadi darkness passed: dark-route preference, bounded waits, public-light-only scoring, flare response and wave timing.
+Hold the Wadi flare controls passed: shared aim, range and coverage preview, one thrower, mouse and keyboard, touch drag and cancellation.

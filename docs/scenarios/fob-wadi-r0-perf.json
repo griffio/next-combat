@@ -1,0 +1,113 @@
+{
+  "version": 1,
+  "completedAt": "2026-12-08T18:24:40.993Z",
+  "meta": {
+    "map": "Hold the Wadi",
+    "scenario": "fob-wadi",
+    "seed": 41,
+    "time": 1140,
+    "sky": "dusk",
+    "screen": [
+      680,
+      520
+    ],
+    "render": [
+      680,
+      520
+    ],
+    "dpr": 1,
+    "render_scale": 1,
+    "fps_cap": "display",
+    "gpu_timestamps": true,
+    "road_segments": 19,
+    "browser": "Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) AppleWebKit/537.36 (KHTML, like Gecko) HeadlessChrome/149.0.7827.55 Safari/537.36",
+    "comparison": "local-lighting",
+    "ambient_light": 0.04,
+    "terrain_detail": true,
+    "sources": {
+      "flares": 1,
+      "flashes": 1,
+      "fires": 1
+    }
+  },
+  "results": [
+    {
+      "view": "Gully",
+      "zoom": 0.68,
+      "mode": "baseline",
+      "frames": 6,
+      "fps": 2.24,
+      "frame_p95": 483.4,
+      "world_cpu_p95": 0.5,
+      "overlay_cpu_p95": 0.4,
+      "ground_cover_max": 0,
+      "gpu_samples": 0,
+      "local_lighting": false
+    },
+    {
+      "view": "Gully",
+      "zoom": 0.68,
+      "mode": "enhanced",
+      "frames": 6,
+      "fps": 2.11,
+      "frame_p95": 533.4,
+      "world_cpu_p95": 0.6,
+      "overlay_cpu_p95": 0.5,
+      "ground_cover_max": 0,
+      "gpu_samples": 0,
+      "local_lighting": true
+    },
+    {
+      "view": "Cane fields",
+      "zoom": 2,
+      "mode": "baseline",
+      "frames": 6,
+      "fps": 2.14,
+      "frame_p95": 516.7,
+      "world_cpu_p95": 0.3,
+      "overlay_cpu_p95": 0.3,
+      "ground_cover_max": 0,
+      "gpu_samples": 0,
+      "local_lighting": false
+    },
+    {
+      "view": "Cane fields",
+      "zoom": 2,
+      "mode": "enhanced",
+      "frames": 6,
+      "fps": 2.29,
+      "frame_p95": 450,
+      "world_cpu_p95": 0.3,
+      "overlay_cpu_p95": 0.2,
+      "ground_cover_max": 0,
+      "gpu_samples": 0,
+      "local_lighting": true
+    },
+    {
+      "view": "Canal and cross ditch",
+      "zoom": 8.97,
+      "mode": "baseline",
+      "frames": 5,
+      "fps": 1.67,
+      "frame_p95": 666.7,
+      "world_cpu_p95": 0.8,
+      "overlay_cpu_p95": 0.3,
+      "ground_cover_max": 798,
+      "gpu_samples": 0,
+      "local_lighting": false
+    },
+    {
+      "view": "Canal and cross ditch",
+      "zoom": 8.97,
+      "mode": "enhanced",
+      "frames": 4,
+      "fps": 1.45,
+      "frame_p95": 716.6,
+      "world_cpu_p95": 0.6,
+      "overlay_cpu_p95": 0.5,
+      "ground_cover_max": 798,
+      "gpu_samples": 0,
+      "local_lighting": true
+    }
+  ]
+}

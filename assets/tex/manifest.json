@@ -21,6 +21,10 @@
   {"name": "ward_setts", "tile": 5, "source": "OpenAI ImageGen, packed for the game material array", "mean": [117, 119, 115]},
   {"name": "ward_flagstones", "tile": 4.5, "source": "OpenAI ImageGen, packed for the game material array", "mean": [159, 149, 125]},
   {"name": "market_stall", "kind": "sprite", "source": "OpenAI ImageGen, packed for the game material array", "mean": [143, 99, 85]},
-  {"name": "ward_tram", "kind": "sprite", "source": "OpenAI ImageGen, packed for the game material array", "mean": [117, 129, 120]}
+  {"name": "ward_tram", "kind": "sprite", "source": "OpenAI ImageGen, packed for the game material array", "mean": [117, 129, 120]},
+  {"name": "wadi_alluvium", "tile": 6, "source": "Deterministic procedural fallback, tools/gen_textures.py (Cloudflare Workers AI unavailable)", "reference": "SCR-20261129-jwys.jpeg", "mean": [154, 137, 106]},
+  {"name": "wadi_scree", "tile": 4, "source": "Deterministic procedural fallback, tools/gen_textures.py (Cloudflare Workers AI unavailable)", "reference": "SCR-20261129-jtyw.jpeg", "mean": [142, 132, 114]},
+  {"name": "wadi_gravel", "tile": 3, "source": "Deterministic procedural fallback, tools/gen_textures.py (Cloudflare Workers AI unavailable)", "reference": "construction-site-from-above.jpg", "mean": [146, 133, 110]},
+  {"name": "wadi_track", "tile": 6, "source": "Deterministic procedural fallback, tools/gen_textures.py (Cloudflare Workers AI unavailable)", "reference": "SCR-20261129-kibw.jpeg", "mean": [153, 134, 103]}
  ]
 }

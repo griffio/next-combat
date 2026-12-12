@@ -1,0 +1,26 @@
+{
+  "environment": {
+    "runtime": "v26.13.1",
+    "platform": "darwin",
+    "gpu": "not available in this tool sandbox; browser WebGPU frame timings must be captured with ?perf=1"
+  },
+  "lightMapSamples": 600,
+  "fixedLightMapMs": {
+    "mean": 0.0709,
+    "p95": 0.1108,
+    "max": 0.8143
+  },
+  "ambientOnlyLightMapMs": {
+    "mean": 0.0016,
+    "p95": 0.0035,
+    "max": 0.0979
+  },
+  "lightAtQueries": 200000,
+  "fixedLightAtMicroseconds": 0.327,
+  "ambientLightAtMicroseconds": 0.0619,
+  "fixedLightMapAtFob": 0.62,
+  "ambientAtFob": 0.04,
+  "approachLight": 0.04,
+  "deterministicReplay": true,
+  "checksum": 16514.964
+}

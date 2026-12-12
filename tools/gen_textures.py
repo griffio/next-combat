@@ -32,6 +32,7 @@ from PIL import Image
 ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 TEX = os.path.join(ROOT, 'assets', 'tex')
 CACHE = os.path.join(ROOT, 'tools', '.cache')
+REFERENCE_ROOT = os.environ.get('WADI_REFERENCE_DIR', '/Users/macmini/projects/terrain')
 GEMINI_CACHE = os.path.join(CACHE, 'gemini')
 REQUEST_LOG = os.path.join(CACHE, 'requests.jsonl')
 API = 'https://generativelanguage.googleapis.com/v1beta/models/{model}:generateContent'
@@ -55,7 +56,7 @@ def env_value(name):
     return None
 
 
-def klein_image(prompt, seed, image=None, size=(1024, 1024)):
+def klein_image(prompt, seed, image=None, size=(1024, 1024), tag=''):
     """Generate or edit an image on native Workers AI. Cache the exact request."""
     ref = None
     request = hashlib.sha256(f'{KLEIN}\0{seed}\0{prompt}'.encode())
@@ -71,6 +72,7 @@ def klein_image(prompt, seed, image=None, size=(1024, 1024)):
     ident = request.hexdigest()
     dest = os.path.join(CACHE, 'workers-ai', ident + '.png')
     if os.path.isfile(dest):
+        _log(model=KLEIN, key=ident, tag=tag, status='cache', cached=True)
         with Image.open(dest) as img: return img.convert('RGB'), True
 
     account = env_value('CLOUDFLARE_ACCOUNT_ID') or env_value('CLOUDFLARE_API_ACCOUNT')
@@ -88,12 +90,14 @@ def klein_image(prompt, seed, image=None, size=(1024, 1024)):
     req = urllib.request.Request(f'https://api.cloudflare.com/client/v4/accounts/{account}/ai/run/{KLEIN}', b''.join(parts), {
         'Authorization': f'Bearer {token}', 'Content-Type': f'multipart/form-data; boundary={boundary}'
     })
+    t0 = time.time()
     try:
         with urllib.request.urlopen(req, timeout=120) as res:
             result = json.load(res)
         data = base64.b64decode(result['result']['image'], validate=True)
         with Image.open(io.BytesIO(data)) as img: image = img.convert('RGB')
     except urllib.error.HTTPError as e:
+        _log(model=KLEIN, key=ident, tag=tag, status=f'http {e.code}', cached=False, secs=round(time.time() - t0, 1))
         try:
             err = json.load(e).get('errors', [{}])[0]
             detail = f'{err.get("code", "")}: {err.get("message", "")}'.strip(': ')
@@ -101,9 +105,11 @@ def klein_image(prompt, seed, image=None, size=(1024, 1024)):
             detail = ''
         raise RuntimeError(f'Workers AI HTTP {e.code} {detail}'.replace(token, '***').replace(account, '***')) from None
     except (ValueError, KeyError, TypeError, OSError) as e:
+        _log(model=KLEIN, key=ident, tag=tag, status='no image', cached=False, secs=round(time.time() - t0, 1))
         raise RuntimeError(f'Workers AI received no usable image ({type(e).__name__}: {getattr(e, "reason", "")})') from None
     os.makedirs(os.path.dirname(dest), exist_ok=True)
     image.save(dest, 'PNG')
+    _log(model=KLEIN, key=ident, tag=tag, status='ok', cached=False, secs=round(time.time() - t0, 1))
     return image, False
 
 
@@ -111,7 +117,7 @@ def requests_made():
     """Image requests that reached the model and returned an image (from the request log)."""
     if not os.path.exists(REQUEST_LOG): return 0
     with open(REQUEST_LOG) as f:
-        return sum(1 for line in f if '"status": "ok"' in line)
+        return sum(1 for line in f if '"status": "ok"' in line and f'"model": "{KLEIN}"' not in line)
 
 
 def _log(**kw):
@@ -290,6 +296,23 @@ MATERIALS = {
     'tank_track': dict(span=1.6, target=(100, 93, 79), sat=0.65, contrast=0.14, bump=0.25, feather=16,
                        desc='flat scuffed dark grey steel partly covered with dried brown clay. The clay forms small gritty patches with worn '
                             'steel peeking through. The frame is a close material study without a complete object, track links, or machine parts.'),
+    'wadi_alluvium': dict(span=6, tile=6, target=(154, 137, 106), sat=0.78, contrast=0.060, bump=0.26, feather=24, even=0.35,
+                          reference='SCR-20261129-jwys.jpeg',
+                          desc='the dry bed of a desert wadi: pale tan alluvium with very fine silt, tiny sand grains, sparse pinhead pebbles and '
+                               'only a few faint, shallow shrinkage cracks. Mostly smooth compacted sediment, not loose dunes and not a field of stones.'),
+    'wadi_scree': dict(span=4, tile=4, target=(142, 132, 114), sat=0.68, contrast=0.088, bump=0.58, feather=12,
+                       reference='SCR-20261129-jtyw.jpeg',
+                       desc='a continuous layer of angular desert scree: broken grey-brown limestone and sandstone fragments from five to twenty-five '
+                             'centimetres across, sharp chipped edges, a few larger flat shards, and small gritty fines caught between them. '
+                             'Dry, sun-bleached and tightly packed, with no soil patches and no rounded river pebbles.'),
+    'wadi_gravel': dict(span=3, tile=3, target=(146, 133, 110), sat=0.72, contrast=0.090, bump=0.50, feather=14,
+                        reference='construction-site-from-above.jpg',
+                        desc='the floor of a dry desert channel: small rounded and sub-angular gravel, mostly two to eight centimetres across, mixed '
+                              'grey, tan and pale brown, with finer grit and coarse sand filling the gaps. A natural unsorted stream bed, not a road surface.'),
+    'wadi_track': dict(span=6, tile=6, target=(153, 134, 103), sat=0.74, contrast=0.064, bump=0.30, feather=22, even=0.25,
+                       reference='SCR-20261129-kibw.jpeg',
+                       desc='a packed desert vehicle track on flat ground: hard compacted tan earth and fine gravel, dense and dusty, with only '
+                             'very faint shallow longitudinal wheel wear and a little loose grit along the margins. No deep ruts, no grass, no loose sand.'),
 }
 
 KLEIN_SURFACES = {
@@ -307,7 +330,140 @@ KLEIN_SURFACES = {
     'dirt': 'A compacted rural farmyard of sandy brown earth with scattered fine grey gravel, chips of stone as large as 10 centimetres, '
             'crumbled topsoil, and gently mottled dry and slightly damp dust. Even random distribution, with no tracks, '
             'impressions, large patches, cracks, or lines.',
+    'wadi_alluvium': 'Dry desert wadi bed alluvium in a warm pale tan. Mostly fine compacted silt and sand with a very subtle granular '
+                     'texture, sparse pinhead pebbles and a few faint shallow shrinkage cracks. The sediment is dense and level, with '
+                     'small natural variations in grain and a handful of slightly darker mineral flecks. No dunes, no large stones, '
+                     'no plants and no regular pattern.',
+    'wadi_scree': 'Angular desert scree made of broken grey-brown limestone and sandstone, with a few ochre and pale chalky faces. '
+                  'Irregular sharp-edged fragments from a few centimetres to a handspan across interlock with smaller chips and gritty '
+                  'fines. The stones are dry, matte and sun-bleached, with varied shapes and no preferred alignment. No rounded river '
+                  'pebbles, no soil, no vegetation and no large boulders.',
+    'wadi_gravel': 'A dry desert stream-bed gravel of small rounded and sub-angular stones, mostly two to eight centimetres across, in '
+                   'muted tan, grey and pale brown. Fine grit and coarse sand sit between the pebbles. The distribution is unsorted and '
+                   'natural, with no wheel marks, no water, no plants and no regular rows.',
+    'wadi_track': 'A hard-packed desert track of compacted tan earth and fine gravel. Dense dusty mineral grains and tiny stone chips '
+                  'form a firm, dry surface with only very faint shallow longitudinal wheel wear and slightly looser grit at the edges. '
+                  'No deep ruts, no mud, no grass, no loose dune sand and no strong directional streaks.',
 }
+
+
+def _periodic_noise(n, scale, rng):
+    """Zero-mean, unit-variance periodic noise; `scale` is the feature size in pixels."""
+    fy = np.fft.fftfreq(n)[:, None]
+    fx = np.fft.fftfreq(n)[None, :]
+    sigma = 1.0 / scale
+    envelope = np.exp(-(fx * fx + fy * fy) / (2 * sigma * sigma))
+    spectrum = (rng.normal(size=(n, n)) + 1j * rng.normal(size=(n, n))) * envelope
+    a = np.fft.ifft2(spectrum).real
+    return (a - a.mean()) / (a.std() + 1e-6)
+
+
+def _fbm(n, scales, rng):
+    out = np.zeros((n, n), np.float32)
+    for i, scale in enumerate(scales):
+        out += _periodic_noise(n, scale, rng) * (0.55 ** i)
+    return out / (out.std() + 1e-6)
+
+
+def procedural_surface(name, seed=7, size=1024):
+    """Deterministic local source for a Wadi material when the approved image route is unavailable.
+
+    The result is a periodic photographic-style source, not a finished game texture: the normal
+    de-light, seam, grading and normal-map stages in process() still apply.
+    """
+    from PIL import ImageDraw
+    rng = np.random.default_rng(seed + sum(map(ord, name)))
+    n = size
+    target = np.array(MATERIALS[name]['target'], np.float32) / 255.0
+    base = np.clip(target[None, None, :] + 0.035 * _fbm(n, [180, 64, 18, 5], rng)[..., None], 0, 1)
+    image = Image.fromarray((base * 255 + 0.5).astype(np.uint8))
+    draw = ImageDraw.Draw(image)
+    grain = _fbm(n, [7.5, 2.2], rng)
+
+    if name == 'wadi_scree':
+        base[:] = np.clip(target * 0.72, 0, 1)
+        image = Image.fromarray((base * 255 + 0.5).astype(np.uint8))
+        draw = ImageDraw.Draw(image)
+        for _ in range(950):
+            x, y = rng.uniform(0, n, 2)
+            radius = float(np.clip(rng.lognormal(3.0, 0.42), 8, 42))
+            sides = int(rng.integers(5, 10))
+            angles = np.sort(rng.uniform(0, 2 * np.pi, sides))
+            radii = radius * rng.uniform(0.62, 1.24, sides)
+            points = [(float(x + np.cos(a) * r), float(y + np.sin(a) * r)) for a, r in zip(angles, radii)]
+            shade = float(np.clip(rng.normal(0, 0.055), -0.13, 0.13))
+            colour = np.clip(target + shade + np.array([0.015, 0.005, -0.015]), 0, 1)
+            fill = tuple((colour * 255 + 0.5).astype(int))
+            edge = tuple((np.clip(colour * 0.72, 0, 1) * 255 + 0.5).astype(int))
+            for dy in (-n, 0, n):
+                for dx in (-n, 0, n):
+                    draw.polygon([(px + dx, py + dy) for px, py in points], fill=fill, outline=edge)
+        # Fine chips and dust between the larger angular fragments.
+        for _ in range(2600):
+            x, y = rng.uniform(0, n, 2)
+            r = float(rng.uniform(0.6, 2.4))
+            colour = np.clip(target + rng.normal(0, 0.07, 3), 0, 1)
+            fill = tuple((colour * 255 + 0.5).astype(int))
+            for dy in (-n, 0, n):
+                for dx in (-n, 0, n):
+                    draw.ellipse((x + dx - r, y + dy - r, x + dx + r, y + dy + r), fill=fill)
+    elif name == 'wadi_gravel':
+        for _ in range(2400):
+            x, y = rng.uniform(0, n, 2)
+            rx = float(np.clip(rng.lognormal(2.0, 0.38), 3, 16))
+            ry = rx * float(rng.uniform(0.68, 1.0))
+            colour = np.clip(target + rng.normal(0, 0.075, 3), 0, 1)
+            fill = tuple((colour * 255 + 0.5).astype(int))
+            edge = tuple((np.clip(colour * 0.78, 0, 1) * 255 + 0.5).astype(int))
+            for dy in (-n, 0, n):
+                for dx in (-n, 0, n):
+                    draw.ellipse((x + dx - rx, y + dy - ry, x + dx + rx, y + dy + ry), fill=fill, outline=edge)
+        for _ in range(3500):
+            x, y = rng.uniform(0, n, 2)
+            r = float(rng.uniform(0.5, 1.8))
+            colour = np.clip(target + rng.normal(0, 0.09, 3), 0, 1)
+            fill = tuple((colour * 255 + 0.5).astype(int))
+            for dy in (-n, 0, n):
+                for dx in (-n, 0, n):
+                    draw.ellipse((x + dx - r, y + dy - r, x + dx + r, y + dy + r), fill=fill)
+    elif name == 'wadi_track':
+        # Two shallow, irregular wear lines give direction without turning the surface into a rutted road.
+        yy = np.arange(n, dtype=np.float32)[:, None]
+        xx = np.arange(n, dtype=np.float32)[None, :]
+        for _ in range(2):
+            centre = float(rng.uniform(0, n))
+            width = float(rng.uniform(26, 58))
+            wander = 5.0 * _periodic_noise(n, 90, rng)
+            distance = np.abs(yy - centre + wander)
+            rut = np.exp(-(distance * distance) / (2 * width * width))
+            base -= (0.026 * rut)[..., None]
+        base += (0.020 * grain)[..., None]
+        image = Image.fromarray((np.clip(base, 0, 1) * 255 + 0.5).astype(np.uint8))
+        draw = ImageDraw.Draw(image)
+        for _ in range(1200):
+            x, y = rng.uniform(0, n, 2)
+            r = float(rng.uniform(0.4, 1.5))
+            colour = np.clip(target + rng.normal(0, 0.07, 3), 0, 1)
+            fill = tuple((colour * 255 + 0.5).astype(int))
+            for dy in (-n, 0, n):
+                for dx in (-n, 0, n):
+                    draw.ellipse((x + dx - r, y + dy - r, x + dx + r, y + dy + r), fill=fill)
+    else:  # alluvium: fine sediment, a few faint shrinkage lines and sparse pinhead grit
+        base += (0.026 * grain)[..., None]
+        image = Image.fromarray((np.clip(base, 0, 1) * 255 + 0.5).astype(np.uint8))
+        draw = ImageDraw.Draw(image)
+        for _ in range(450):
+            x, y = rng.uniform(0, n, 2)
+            r = float(rng.uniform(0.4, 1.2))
+            colour = np.clip(target + rng.normal(0, 0.05, 3), 0, 1)
+            fill = tuple((colour * 255 + 0.5).astype(int))
+            for dy in (-n, 0, n):
+                for dx in (-n, 0, n):
+                    draw.ellipse((x + dx - r, y + dy - r, x + dx + r, y + dy + r), fill=fill)
+
+    a = np.asarray(image, np.float32) / 255.0
+    a = np.clip(a + 0.012 * grain[..., None], 0, 1)
+    return Image.fromarray((a * 255 + 0.5).astype(np.uint8))
 
 
 def prompt_for(name, model=FLASH):
@@ -467,18 +623,24 @@ def seam_report(a):
     return dict(seam_x=float(sx), inner_x=float(ix), seam_y=float(sy), inner_y=float(iy), blotch=float(low.std() / low.mean() * 100))
 
 
-def process(name, src):
+def process(name, src, periodic=False):
     """Model image -> (albedo float (N,N,3), normal uint8 (N,N,3), info)."""
     M = MATERIALS[name]
     S = min(src.size)
     a = np.asarray(src.crop(((src.width - S) // 2, (src.height - S) // 2, (src.width + S) // 2, (src.height + S) // 2)), np.float32) / 255
-    m = max(4, S // 128); a = a[m:-m, m:-m]                      # the outermost pixels are often a soft border
-    a = flatten(a, a.shape[0] / 7.0)
+    m = 0 if periodic else max(4, S // 128)
+    if m: a = a[m:-m, m:-m]
+    a = flatten(a, a.shape[0] / 7.0, wrap=periodic)
     ang = 0.0
     if M.get('rows'): a, ang = deskew(a)
-    sc = a.shape[0] / 1008.0
-    tile, period, fit = make_tile(a, int(96 * sc), max(3, int(M['feather'] * sc)))
-    t = resample_wrap(tile, N)
+    if periodic:
+        period = [a.shape[1], a.shape[0]]
+        fit = [0.0, 0.0]
+        t = resample_wrap(a, N)
+    else:
+        sc = a.shape[0] / 1008.0
+        tile, period, fit = make_tile(a, int(96 * sc), max(3, int(M['feather'] * sc)))
+        t = resample_wrap(tile, N)
     t = flatten(t, N / 6.0, 0.85, wrap=True)
     if M.get('even'): t = flatten(t, N / 14.0, M['even'], wrap=True)
     if M.get('rows'): t = deband(t, N / 14.0, 0.8)
@@ -552,14 +714,31 @@ def main():
     if 'stone_wall' in todo and 'stone_wall' not in order:
         order.append('stone_wall')
     for nme in todo:
-        if nme not in order: sys.exit(f'{nme} is not in the manifest')
+        if nme not in order:
+            if nme not in MATERIALS: sys.exit(f'{nme} is not in the manifest')
+            order.append(nme)
     workers_ai = args.model == KLEIN
 
     def fetch(nme):
         v = MATERIALS[nme].get('variant', 0)
+        if workers_ai:
+            try:
+                guide = None
+                ref = MATERIALS[nme].get('reference')
+                if ref:
+                    path = ref if os.path.isabs(ref) else os.path.join(REFERENCE_ROOT, ref)
+                    with Image.open(path) as im: guide = im.convert('RGB')
+                img, cached = klein_image(prompt_for(nme, KLEIN), seed=7 + v, image=guide, tag='tex:' + nme)
+                return img, cached, 'cache' if cached else 'request'
+            except (RuntimeError, OSError) as e:
+                _log(model=KLEIN, tag='tex:' + nme, status='failed', detail=str(e)[:300])
+                if nme.startswith('wadi_'):
+                    _log(model='local-procedural', tag='tex:' + nme, status='fallback', detail='Cloudflare unavailable; deterministic local source')
+                    return procedural_surface(nme), True, 'fallback'
+                return e
         try:
-            if workers_ai: return klein_image(prompt_for(nme, KLEIN), seed=7 + v)
-            return gemini_image(prompt_for(nme), args.model, aspect='1:1', size='1K', variant=v, tag='tex:' + nme)
+            img, cached = gemini_image(prompt_for(nme), args.model, aspect='1:1', size='1K', variant=v, tag='tex:' + nme)
+            return img, cached, 'cache' if cached else 'request'
         except RuntimeError as e: return e
     with ThreadPoolExecutor(4) as ex: got = dict(zip(todo, ex.map(fetch, todo)))
 
@@ -569,9 +748,9 @@ def main():
     for nme in todo:
         if isinstance(got[nme], Exception):
             print(f'{nme:11s} FAILED: {got[nme]}'); failed.append(nme); continue
-        src, cached = got[nme]
-        new_requests += not cached
-        alb, nrm, info = process(nme, src)
+        src, cached, origin = got[nme]
+        new_requests += origin == 'request'
+        alb, nrm, info = process(nme, src, periodic=origin == 'fallback')
         albedo_path = os.path.join(args.out, nme + '_d.webp')
         Image.fromarray((alb * 255 + 0.5).astype(np.uint8)).save(albedo_path, quality=88, method=6)
         Image.fromarray(nrm).save(os.path.join(args.out, nme + '_n.webp'), quality=88, method=6)
@@ -580,15 +759,19 @@ def main():
         nz = float((nrm[..., 2].astype(np.float32) / 255 * 2 - 1).mean())
         print(f'{nme:11s} ({mean[0]:3d},{mean[1]:3d},{mean[2]:3d})  {r["seam_x"]:6.2f} {r["inner_x"]:6.2f} {r["seam_x"] / r["inner_x"]:5.2f}  '
               f'{r["seam_y"]:6.2f} {r["inner_y"]:6.2f} {r["seam_y"] / r["inner_y"]:5.2f}  {r["blotch"]:7.2f}  {nz:.2f}  '
-              f'{"cache" if cached else "NEW"} src {info["src"][0]}x{info["src"][1]} skew {info["skew"]} period {info["period"]} fit {info["fit"]}')
+              f'{origin} src {info["src"][0]}x{info["src"][1]} skew {info["skew"]} period {info["period"]} fit {info["fit"]}')
         results[nme] = saved
         m = next((entry for entry in man['materials'] if entry['name'] == nme), None)
         if m is None:
             m = {'name': nme}
             man['materials'].append(m)
         if 'tile' in MATERIALS[nme]: m['tile'] = MATERIALS[nme]['tile']
-        source = f'Cloudflare Workers AI {KLEIN}' if workers_ai else f'Google Gemini {args.model} (SynthID watermarked)'
-        m['source'] = f'{source}, post-processed by tools/gen_textures.py'
+        if origin == 'fallback':
+            m['source'] = 'Deterministic procedural fallback, tools/gen_textures.py (Cloudflare Workers AI unavailable)'
+        else:
+            source = f'Cloudflare Workers AI {KLEIN}' if workers_ai else f'Google Gemini {args.model} (SynthID watermarked)'
+            m['source'] = f'{source}, post-processed by tools/gen_textures.py'
+        if MATERIALS[nme].get('reference'): m['reference'] = MATERIALS[nme]['reference']
         m['mean'] = [int(v) for v in mean]
     man['_note'] = ('Order is the texture-array layer index used by the terrain and roof shaders. Files are <name>_d.webp (albedo) and '
                     '<name>_n.webp (tangent-space normal, OpenGL convention). tile: metres one repeat covers. mean: mean sRGB of the albedo. '

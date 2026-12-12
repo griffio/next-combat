@@ -23,8 +23,8 @@ const sunOf = (s) => { const a = s.az * Math.PI / 180, e = s.el * Math.PI / 180;
 function battleSky(sky, game) {
   const night = game.lighting?.nightSky;
   if (!night) return sky;
-  const dusk = game.lighting.ambient[0][1];
-  const darkness = clamp((dusk - game.ambientLight) / (dusk - night.light), 0, 1);
+  const daylight = game.lighting.ambient.at(-1)[1];
+  const darkness = clamp((daylight - game.ambientLight) / Math.max(0.01, daylight - night.light), 0, 1);
   if (!darkness) return sky;
   return {
     ...sky,

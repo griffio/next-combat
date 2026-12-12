@@ -14,7 +14,7 @@ import { Game } from '../src/sim/game.js';
 import { lightAt } from '../src/sim/light.js';
 import { MINES } from '../src/sim/mines.js';
 import { F } from '../src/world/terrain.js';
-import { TANK } from '../src/sim/data.js';
+import { TANK, WRECK_FIRE } from '../src/sim/data.js';
 
 const g = new Game({ seed: 2 }), map = g.map;
 const readJSON = p => JSON.parse(readFileSync(new URL(p, import.meta.url), 'utf8'));
@@ -182,15 +182,103 @@ renderer.device.createTexture = ({ size: [width, height] }) => ({ width, height 
 renderer.device.queue.writeTexture = ({ texture }, data) => { texture.pixels = data.slice(); uploads++; };
 renderer.makeBindGroups = () => {};
 
+// Fixed-only light map: no flares, fires or flashes exist in this fixture.
+const fixedWadi = new Game({ scenario: 'fob-wadi', seed: 41 });
+const fixedMap = new LightMap(fixedWadi.map, fixedWadi.lighting.localLight.cell);
+const fixedPacked = (x, y) => fixedMap.data.subarray(
+  4 * (Math.floor(y / fixedMap.dy) * fixedMap.width + Math.floor(x / fixedMap.dx)),
+  4 * (Math.floor(y / fixedMap.dy) * fixedMap.width + Math.floor(x / fixedMap.dx)) + 4);
+const expectFixedTexel = (x, y) => {
+  const tx = (Math.floor(x / fixedMap.dx) + 0.5) * fixedMap.dx;
+  const ty = (Math.floor(y / fixedMap.dy) + 0.5) * fixedMap.dy;
+  const expected = Math.max(0, Math.round((lightAt(tx, ty, fixedWadi.t, fixedWadi) - fixedWadi.ambientLight) * 255));
+  assert.equal(fixedPacked(x, y)[3], expected, `fixed light map matches lightAt at ${x},${y}`);
+};
+fixedWadi.t = 0;
+assert.ok(fixedMap.sample(fixedWadi), 'fixed FOB lights upload a light map with no transient sources');
+assert.ok(lightAt(500, 500, 0, fixedWadi) > fixedWadi.ambientLight);
+expectFixedTexel(500, 500);
+expectFixedTexel(500, 610);
+assert.equal(fixedPacked(500, 610)[3], 0, 'the approach outside the fixed pools stays dark');
+const workPixel = fixedPacked(500, 500);
+assert.ok(workPixel[0] > workPixel[1] && workPixel[1] > workPixel[2], 'work lights retain a warm tint');
+
+fixedWadi.t = 50;
+assert.ok(fixedMap.sample(fixedWadi), 'fixed lights remain available at the darkest point');
+expectFixedTexel(500, 500);
+expectFixedTexel(500, 610);
+const gatePixel = fixedPacked(575, 500);
+assert.ok(gatePixel[0] > gatePixel[1] && gatePixel[1] > gatePixel[2], 'perimeter lights retain a warm tint');
+fixedWadi.wadiPower.warningAt = fixedWadi.t;
+fixedWadi.t += fixedWadi.wadiPower.rules.flickerTime;
+assert.ok(fixedMap.sample(fixedWadi));
+expectFixedTexel(575, 500);
+assert.equal(fixedPacked(575, 500)[3], 0, 'the blackout removes the east light from the rendered map');
+assert.ok(fixedPacked(425, 500)[3] > 0, 'the west gate stays lit');
+fixedWadi.wadiPower.restoredAt = ++fixedWadi.t;
+assert.ok(fixedMap.sample(fixedWadi));
+expectFixedTexel(575, 500);
+assert.ok(fixedPacked(575, 500)[3] > 0, 'the east light returns to the rendered map after repair');
+const fixedRandom = fixedWadi.rng.clone()();
+fixedMap.sample(fixedWadi);
+lightAt(500, 500, fixedWadi.t, fixedWadi);
+assert.equal(fixedWadi.rng.clone()(), fixedRandom, 'fixed-light rendering and sampling consume no RNG');
+
+const { dawnAt, fade: fixedFade } = fixedWadi.lighting.fixedLights;
+fixedWadi.t = dawnAt + fixedFade / 4;
+assert.ok(fixedMap.sample(fixedWadi), 'fixed lights fade during the dawn transition');
+fixedWadi.t = dawnAt + fixedFade;
+assert.equal(fixedMap.sample(fixedWadi), null, 'fixed lights are off at first light');
+
+const overlapWadi = new Game({ scenario: 'fob-wadi', seed: 41 });
+overlapWadi.t = 50;
+const overlapMap = new LightMap(overlapWadi.map, overlapWadi.lighting.localLight.cell);
+assert.ok(overlapMap.sample(overlapWadi), 'fixed lights render before a flare exists');
+overlapWadi.flares.push({ type: 'illumination', side: 0, x: 500, y: 500,
+  start: 50, until: 85, phase: 0, announced: true });
+assert.ok(overlapMap.sample(overlapWadi), 'a same-tick flare shares the fixed-light map');
+const overlapPacked = (x, y) => overlapMap.data.subarray(
+  4 * (Math.floor(y / overlapMap.dy) * overlapMap.width + Math.floor(x / overlapMap.dx)),
+  4 * (Math.floor(y / overlapMap.dy) * overlapMap.width + Math.floor(x / overlapMap.dx)) + 4);
+const overlapLevel = lightAt(502, 502, 50, overlapWadi);
+const overlapBoost = Math.round((overlapLevel - overlapWadi.ambientLight) * 255);
+assert.ok(overlapLevel > fixedWadi.fixedLights.find(light => light.id === 'toc-work').strength);
+assert.equal(overlapPacked(500, 500)[3], overlapBoost);
+assert.equal(overlapPacked(500, 500)[1], Math.round(overlapBoost * overlapWadi.lighting.localLight.flare[1]),
+  'the stronger overlapping flare supplies the colour');
+
 const wadi = new Game({ scenario: 'fob-wadi', seed: 41 });
 wadi.startBattle();
-wadi.t = 1132;
+wadi.fixedLights = []; // the transient-source assertions below isolate fires, flashes and flares
+wadi.t = 46;
 assert.equal(wadi.order(0, null, { type: 'illumination', x: 446, y: 406 }).ok, true);
 const lightMap = new LightMap(wadi.map, wadi.lighting.localLight.cell);
 assert.equal(lightMap.sample(wadi), null, 'pending illumination contributes no light');
-wadi.t = 1140;
-const fires = [2, 102, 202, 302, 402, 502, 602, 702].map(x => ({ x, y: 602, start: 1140, until: 1145 }));
-wadi.fires.push(...fires, { x: 446, y: 406, start: 1140, until: 1145 });
+const flareScene = new Scene(r);
+flareScene.setMap(wadi.map);
+wadi.events.length = 0;
+const flareSpritesAt = (time, k = 1) => {
+  wadi.t = time;
+  flareScene.build(wadi, { cam: { x: 472, y: 451, zoom: 4 }, dt: 0, k, side: wadi.defender }, [400, 370, 530, 530]);
+  const { n, data } = flareScene.add;
+  return Array.from({ length: n }, (_, i) => Array.from(data.subarray(i * IFLOATS, (i + 1) * IFLOATS)));
+};
+const tipAt = sprites => sprites.find(i => i[5] === K.SPARK)?.slice(0, 2);
+assert.equal(tipAt(flareSpritesAt(45.9)), undefined, 'no tip appears before the launch');
+assert.deepEqual(tipAt(flareSpritesAt(46)), [500, 500], 'the visible flare starts at the command post');
+const inFlight = flareSpritesAt(48);
+assert.deepEqual(tipAt(inFlight), [473, 453], 'the visible flare flies toward the target');
+assert.ok(inFlight.some(i => i[5] === K.GLOW && i[0] > 473 && i[1] > 453 && i[11] > 0), 'the glowing trail lies behind the moving flare');
+assert.deepEqual(flareSpritesAt(48), inFlight, 'a paused frame redraws the same trail after the launch event is drained');
+assert.ok(tipAt(flareSpritesAt(48, 0.5))[0] > 473, 'the flare moves smoothly between simulation ticks');
+assert.equal(lightMap.sample(wadi), null, 'the flight effect does not light the terrain');
+const ignited = flareSpritesAt(50);
+assert.equal(tipAt(ignited), undefined, 'the flight ends at ignition');
+assert.ok(ignited.some(i => i[5] === K.GLOW && i[0] === 446 && i[1] === 406), 'the flare lights at the aim point');
+assert.ok(ignited.length > flareSpritesAt(51).length, 'the flight trail fades away after ignition');
+wadi.t = 50;
+const fires = [2, 102, 202, 302, 402, 502, 602, 702].map(x => ({ x, y: 602, start: 25, until: 25 + WRECK_FIRE.duration }));
+wadi.fires.push(...fires, { ...fires[0], x: 446, y: 406 });
 wadi.ev({ type: 'shot', x: 602, y: 606 });
 wadi.events.length = 0;
 const frame = lightMap.sample(wadi);
@@ -220,6 +308,11 @@ wadi.t = wadi.lightFlashes[0].until;
 assert.notEqual(lightMap.sample(wadi), frame);
 expectLight(602, 606);
 assert.equal(packed(602, 606)[1], Math.round(packed(602, 606)[3] * wadi.lighting.localLight.fire[1]));
+const fullWreckLight = packed(602, 602)[3];
+wadi.t = fires[0].until - WRECK_FIRE.fade / 2;
+assert.ok(lightMap.sample(wadi));
+expectLight(602, 602);
+assert.ok(packed(602, 602)[3] > 0 && packed(602, 602)[3] < fullWreckLight, 'wreck light fades in the sim and the renderer');
 wadi.t = wadi.flares[0].until;
 assert.equal(lightMap.sample(wadi), null, 'expired sources return to the ambient-only pass');
 uploads = 0;
@@ -332,13 +425,13 @@ assert.equal(testApp.localLighting, false, 'the lighting sweep restores the orig
 assert.equal(testApp.lowPower, true);
 assert.equal(perf.report.meta.fps_cap, 30);
 assert.equal(perf.report.meta.ambient_light, 0.04);
-assert.deepEqual(perf.report.meta.sources, { flares: 1, flashes: 1, fires: 1 });
+assert.deepEqual(perf.report.meta.sources, { fixed: 8, flares: 1, flashes: 1, fires: 1 });
 assert.deepEqual(perf.report.results.map(row => row.local_lighting), [false, true, false, true, false, true]);
 
 const technical = night.spawn(night.attacker, 'V1', 'technical', 500, 415, -Math.PI / 2);
 night.spawn(night.attacker, 'K1', 'rpg', 507, 406, -Math.PI / 2);
-const wadiScene = nightGfx.scene, wadiView = { cam: { x: 500, y: 350, zoom: 8 }, reveal: true };
-const wadiRect = [360, 175, 640, 455];
+const wadiScene = nightGfx.scene, wadiView = { cam: { x: 500, y: 500, zoom: 8 }, reveal: true };
+const wadiRect = [280, 280, 720, 720];
 const countArt = name => {
   const { n, data } = wadiScene.alpha;
   const uv = spriteMan.sprites[name].uv.map(Math.fround);
@@ -355,9 +448,16 @@ for (const name of ['technical_hull', 'technical_turret', 'sol_marine_crouch_rif
   'bastion', 'sandbags', 'wire', 'barrier', 'tower', 'hut', 'container']) {
   assert.ok(countArt('wadi_' + name) > 0, `${name} uses the Wadi art`);
 }
+const bastion = night.buildings.find(b => b.kind === 'bastion');
+const sandbags = countArt('wadi_sandbags');
+assert.ok(bastion.parapetBlocks.length > 0);
+damageBuilding(night, bastion, bastion.hp, null);
+wadiScene.build(night, wadiView, wadiRect);
+assert.equal(countArt('wadi_sandbags'), sandbags - bastion.parapetBlocks.length,
+  'the raised parapet blocks disappear with the destroyed wall bay');
 const beforeFlattening = caneCount();
 assert.ok(beforeFlattening > 0);
-night.T.flattenCane(455, 410, 16);
+night.T.flattenCane(320, 345, 16);
 wadiScene.build(night, wadiView, wadiRect);
 assert.ok(caneCount() < beforeFlattening, 'flattened cane disappears from the atlas draw');
 wadiScene.build(night, { ...wadiView, terrainDetail: false }, wadiRect);

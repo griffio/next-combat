@@ -6,11 +6,11 @@ import { distanceToHull } from './vehicle-cover.js';
 const BLOCKED = F.BUILDING | F.WALL | F.HEDGE | F.WRECK | F.PREPARED | F.WATER | F.ROCK | F.WIRE;
 const fail = why => ({ ok: false, why });
 export const transportStopped = u => !u.path && Math.abs(u.speed) <= 0.3;
-const carrierName = u => u.kind === 'apc' ? 'APC' : 'technical';
+const carrierName = u => u?.kind === 'apc' ? 'APC' : 'technical';
 
-export function loadCheck(g, carrier, squad) {
-  const spec = VEHICLES[carrier.kind], name = carrierName(carrier);
-  if (g.over || !spec?.seats || !carrier.alive) return fail(`select an operational ${spec?.seats ? name : 'APC'}`);
+export function loadCheck(g, carrier, squad, { approach = false } = {}) {
+  const spec = VEHICLES[carrier?.kind], name = carrierName(carrier);
+  if (g.over || !spec?.seats || !carrier?.alive) return fail(`select an operational ${spec?.seats ? name : 'APC'}`);
   if (carrier.passengerUid != null) return fail(`the ${name} already carries a squad`);
   if (carrier.crew && carrier.immob) return fail('the technical is disabled');
   if (!transportStopped(carrier)) return fail(`stop the ${name} before loading`);
@@ -20,7 +20,8 @@ export function loadCheck(g, carrier, squad) {
   if (squad.state === 'broken' || squad.fleeing) return fail('the squad must rally before loading');
   const fit = squad.men.filter(m => m.state === OK);
   if (!fit.length || fit.length > spec.seats) return fail('the squad does not fit');
-  if (fit.some(m => distanceToHull(carrier, m.x, m.y) > RULES.transport.loadRange)) return fail(`bring the whole squad within ${RULES.transport.loadRange} m of the ${name}`);
+  if (!approach && fit.some(m => distanceToHull(carrier, m.x, m.y) > RULES.transport.loadRange)) return fail(`bring the whole squad within ${RULES.transport.loadRange} m of the ${name}`);
+  if (approach) return { ok: true, fit };
   for (const m of fit) {
     // Allow a team to come out of its own building. A different wall or building cuts off the approach.
     const d = dist(m.x, m.y, carrier.x, carrier.y);
@@ -32,6 +33,8 @@ export function loadCheck(g, carrier, squad) {
   }
   return { ok: true, fit };
 }
+
+export const loadApproachCheck = (g, carrier, squad) => loadCheck(g, carrier, squad, { approach: true });
 
 export function syncPassengers(g, carrier) {
   if (carrier.passengerUid == null) return;

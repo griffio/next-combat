@@ -2,7 +2,7 @@ import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
 import { clamp, dist } from '../src/util.js';
 import { Game } from '../src/sim/game.js';
-import { VEHICLE_FORCE, VEHICLES, OK, DOWN, W, RULES, isVehicle, checkForce } from '../src/sim/data.js';
+import { VEHICLE_FORCE, VEHICLES, OK, DOWN, W, RULES, WRECK_FIRE, isVehicle, checkForce } from '../src/sim/data.js';
 import { MC } from '../src/sim/nav.js';
 import { F } from '../src/world/terrain.js';
 import { damageVehicle, explode, stepCombat, stepShells } from '../src/sim/combat.js';
@@ -103,6 +103,22 @@ for (const role of ['attack', 'defend']) {
 
 {
   const g = world(), apc = g.unit(0, 'P1'), rifle = g.unit(0, 'R1');
+  g.placeUnit(rifle, apc.x + 100, apc.y, rifle.facing);
+  g.startBattle();
+  const order = { type: 'load', carrier: apc.id };
+  const plan = g.plan(0, rifle.id, order);
+  assert.ok(plan.ok && plan.approaching && plan.path.length > 1, plan.why);
+  const result = g.order(0, rifle.id, order);
+  assert.ok(result.ok && result.approaching);
+  assert.equal(rifle.carrierUid ?? null, null, 'the squad approaches before boarding');
+  assert.equal(rifle.order.boardCarrierUid, apc.uid);
+  for (let i = 0; i < 1800 && rifle.carrierUid == null && rifle.path; i++) g.step();
+  assert.equal(rifle.carrierUid, apc.uid, 'the squad boards when it reaches the APC');
+  assert.equal(apc.passengerUid, rifle.uid);
+}
+
+{
+  const g = world(), apc = g.unit(0, 'P1'), rifle = g.unit(0, 'R1');
   const h = g.unit(0, 'H1');
   const report = { units: ['P1', 'R1', 'H1'], landmarks: [] };
   const load = validateOrders({ orders: [{ unit: 'P1', order: 'load', at: 'r1' }] }, report);
@@ -171,20 +187,50 @@ for (const role of ['attack', 'defend']) {
   const spriteMan = JSON.parse(readFileSync(new URL('../assets/atlas/manifest.json', import.meta.url)));
   const scene = new Scene({ spriteMan, addDecal() {} });
   scene.setMap(g.map);
-  scene.build(g, { cam: { x: 455, y: 962, zoom: 8 }, dt: 0, side: 0, k: 1 }, [350, 920, 550, 1000]);
-  const sprites = Array.from({ length: scene.alpha.n }, (_, i) => scene.alpha.data.subarray(i * IFLOATS, (i + 1) * IFLOATS));
+  const rect = [350, 920, 550, 1000];
+  const draw = () => scene.build(g, { cam: { x: 455, y: 962, zoom: 8 }, dt: 0, side: 0, k: 1 }, rect);
+  const alphaSprites = () => Array.from({ length: scene.alpha.n }, (_, i) => scene.alpha.data.subarray(i * IFLOATS, (i + 1) * IFLOATS));
+  draw();
+  const sprites = alphaSprites();
   const uv = name => spriteMan.sprites[name].uv;
   for (const name of ['apc_blue_hull', 'humvee_blue_hull', 'humvee_blue_turret']) {
     assert.ok(sprites.some(s => s[5] === K.ATLAS && Math.abs(s[12] - uv(name)[0]) < 1e-6 && Math.abs(s[13] - uv(name)[1]) < 1e-6));
   }
   assert.equal(sprites.filter(s => s[5] === K.ATLAS && s[0] === apc.x && s[1] === apc.y).length, 1, 'only the APC hull renders at the cargo position');
   const sound = new Sound(), loops = [];
+  let crackle = 0;
   sound.ctx = { state: 'running', currentTime: 1 };
-  sound.loop = (key, id, vol, settings) => { if (key.startsWith('eng')) loops.push({ id, settings }); };
+  sound.loop = (key, id, vol, settings) => {
+    if (key.startsWith('eng')) loops.push({ id, settings });
+    if (key === 'fire') crackle = vol;
+  };
   sound.snd.engine_humvee = { bufs: [{}] };
-  sound.frame({ cam: { x: h.x, y: h.y, zoom: 4 }, game: g });
+  const listen = () => {
+    sound.ctx.currentTime += 0.25;
+    sound.frame({ cam: { x: h.x, y: h.y, zoom: 4 }, game: g });
+  };
+  listen();
   assert.deepEqual(loops.map(l => l.id), ['engine_tank', 'engine_humvee'], 'the APC can fall back to the tank recording while the Humvee has its own loop');
   assert.notEqual(loops[0].settings.rate, loops[1].settings.rate);
+
+  g.t = 20;
+  damageVehicle(g, h, { ...W.rocket, vsVeh: 1000 }, h.x, h.y + 5, null, false);
+  const [fire] = g.fires;
+  assert.equal(fire.until - fire.start, 45, 'burn duration is measured from destruction on the battle clock');
+  draw(); listen();
+  const fullCrackle = crackle;
+  assert.ok(fullCrackle > 0, 'the burning wreck crackles');
+  assert.ok(scene.lights(g, rect, 8).length > 0, 'the burning wreck casts light');
+  g.t = fire.until - WRECK_FIRE.fade / 2;
+  listen();
+  assert.equal(crackle, fullCrackle / 2, 'the crackle fades with the flames');
+  g.t = fire.until;
+  g.step(); draw(); listen();
+  assert.equal(g.fires.length, 0);
+  assert.equal(crackle, 0);
+  assert.equal(scene.add.n, 0, 'the cold wreck emits no glow or flame');
+  assert.ok(h.wreck && (g.T.flagsAt(h.x, h.y) & F.WRECK), 'the husk still gives cover after the flames go out');
+  assert.ok(alphaSprites().some(s => s[5] === K.ATLAS && s[6] === 1 && Math.abs(s[12] - uv('humvee_blue_hull')[0]) < 1e-6), 'the cold hull still renders');
 }
 
 {
@@ -223,6 +269,13 @@ for (const role of ['attack', 'defend']) {
   tap(rifle);
   assert.equal(rifle.carrierUid, apc.uid);
   assert.equal(app.pick(apc.x, apc.y, 0), apc);
+  app.arm('unload');
+  assert.equal(rifle.carrierUid, null);
+  tap(rifle);
+  app.arm('load');
+  tap(apc);
+  assert.equal(rifle.carrierUid, apc.uid, 'a rifle squad can choose its APC from the Load action');
+  tap(apc);
   app.arm('unload');
   assert.equal(rifle.carrierUid, null);
   if (role === 'defend') continue;

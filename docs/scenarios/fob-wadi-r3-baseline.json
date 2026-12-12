@@ -1,0 +1,55 @@
+{
+  "seed": 41,
+  "fixedLights": 8,
+  "workLights": 4,
+  "perimeterLights": 4,
+  "samples": {
+    "0": {
+      "ambient": 0.55,
+      "factor": 1,
+      "TOC": 0.62,
+      "northGate": 0.58,
+      "northApproach": 0.55,
+      "northStaging": 0.55
+    },
+    "220": {
+      "ambient": 0.4,
+      "factor": 1,
+      "TOC": 0.62,
+      "northGate": 0.58,
+      "northApproach": 0.4,
+      "northStaging": 0.4
+    },
+    "660": {
+      "ambient": 0.18,
+      "factor": 1,
+      "TOC": 0.62,
+      "northGate": 0.58,
+      "northApproach": 0.18,
+      "northStaging": 0.18
+    },
+    "1140": {
+      "ambient": 0.04,
+      "factor": 1,
+      "TOC": 0.62,
+      "northGate": 0.58,
+      "northApproach": 0.04,
+      "northStaging": 0.04
+    }
+  },
+  "dawn": {
+    "dawnUntil": 1200,
+    "samples": {
+      "1140": { "ambient": 0.04, "factor": 1, "TOC": 0.62 },
+      "1170": { "ambient": 0.295, "factor": 0.5, "TOC": 0.31 },
+      "1200": { "ambient": 0.55, "factor": 0, "TOC": 0.55 }
+    }
+  },
+  "delayedDawn": {
+    "time": 1200,
+    "dawnUntil": null,
+    "ambient": 0.04,
+    "factor": 1,
+    "TOC": 0.62
+  }
+}

@@ -10,12 +10,12 @@ export function planFlare(g, side, u, { type, x, y }) {
   const spec = rules[type];
   if (type === 'illumination') {
     const { left, readyAt } = g.illumination;
-    if (left <= 0) return { ok: false, why: 'no illumination missions left' };
-    if (g.t < readyAt) return { ok: false, why: 'illumination is reloading', wait: readyAt - g.t };
+    if (left <= 0) return { ok: false, why: 'no base flares left' };
+    if (g.t < readyAt) return { ok: false, why: 'flare launcher is reloading', wait: readyAt - g.t };
     const { x: fx, y: fy } = g.flags[0];
     const distance = dist(fx, fy, x, y);
     if (distance < spec.minRange || distance > spec.range)
-      return { ok: false, why: `illumination must be ${spec.minRange}–${spec.range} m from the TOC` };
+      return { ok: false, why: `Aim ${spec.minRange}–${spec.range} m from the command post` };
     return { ok: true, x, y, distance, readyIn: spec.delay, radius: spec.radius, life: spec.life };
   }
 
@@ -40,7 +40,10 @@ export function launchFlare(g, side, u, order) {
   if (!aim.ok) return aim;
   const { type } = order;
   let { x, y } = aim;
+  let launch;
   if (type === 'illumination') {
+    const post = g.flags[0];
+    launch = { x: post.x, y: post.y, time: g.t };
     g.illumination.left--;
     g.illumination.readyAt = g.t + g.lighting.flares.illumination.cooldown;
   } else {
@@ -52,8 +55,9 @@ export function launchFlare(g, side, u, order) {
   }
   const start = g.t + aim.readyIn;
   if (g.wave) g.wave.flareCalls++;
-  g.flares.push({ type, side, x, y, start, until: start + aim.life, phase: g.rng() * TAU, announced: false });
-  const text = type === 'illumination' ? 'Illumination requested' : `${u.id}: hand flare launched`;
+  g.flares.push({ type, side, x, y, start, until: start + aim.life, phase: g.rng() * TAU, announced: false,
+    ...(launch && { launch }) });
+  const text = type === 'illumination' ? `Flare launched. Light in ${aim.readyIn} s.` : `${u.id} launched a hand flare.`;
   g.say(side, 'flare-call', text, aim.x, aim.y);
   g.ev({ type: 'flare-call', kind: type, side, x: aim.x, y: aim.y });
   return { ok: true, aim: { x: aim.x, y: aim.y, clipped: !!aim.clipped, readyIn: aim.readyIn } };
@@ -88,5 +92,5 @@ export function resupplyFlares(g) {
   const rules = g.lighting.flares;
   for (const u of g.units) if (u.alive && u.side === g.defender && u.kind === 'rifle') u.flares = rules.flare.stock;
   g.illumination.left = Math.min(rules.illumination.cap, g.illumination.left + rules.illumination.refill);
-  g.say(g.defender, 'flare-resupply', 'Flare supplies replenished');
+  g.say(g.defender, 'flare-resupply', 'Flares restocked.');
 }

@@ -8,6 +8,7 @@ import { knownMine } from '../sim/specialists.js';
 import { RULES, isVehicle } from '../sim/data.js';
 import { F } from '../world/terrain.js';
 import { clamp } from '../util.js';
+import { wadiPowerPhase } from '../sim/wadi-power.js';
 
 const N = 250;                       // the picture's size in pixels: every second terrain cell of a 1 km map
 const SIDE = ['#6fb1e6', '#e8705a'], INK = '#e9e6d6', AMBER = '#e6b455';
@@ -142,6 +143,11 @@ export class Minimap {
       ctx.fillStyle = SIDE[f.owner] ?? INK; ctx.strokeStyle = f.capBy >= 0 ? SIDE[f.capBy] : '#14170f'; ctx.lineWidth = (f.capBy >= 0 ? 2.5 : 1.5) * dpr;
       ctx.beginPath(); ctx.arc(X(f.x), Y(f.y), 5.5 * dpr, 0, 6.2832); ctx.fill(); ctx.stroke();
       ctx.fillStyle = '#14170f'; ctx.font = `700 ${7.5 * dpr}px sans-serif`; ctx.textAlign = 'center'; ctx.textBaseline = 'middle'; ctx.fillText(f.id, X(f.x), Y(f.y) + 0.5 * dpr);
+    }
+    if (!g.over && me === g.defender && wadiPowerPhase(g.wadiPower, g.t) === 'off') {
+      const { x, y } = g.map.powerSite;
+      ctx.strokeStyle = AMBER; ctx.lineWidth = 1.5 * dpr;
+      ctx.beginPath(); ctx.arc(X(x), Y(y), 4 * dpr, 0, 2 * Math.PI); ctx.stroke();
     }
     // the enemy: seen now, a solid mark; seen a while ago, a hollow one where he was
     const mark = (x, y, tank, r) => { ctx.beginPath(); if (tank) { ctx.moveTo(x, y - r * 1.5); ctx.lineTo(x + r * 1.5, y); ctx.lineTo(x, y + r * 1.5); ctx.lineTo(x - r * 1.5, y); ctx.closePath(); } else ctx.rect(x - r, y - r, r * 2, r * 2); };

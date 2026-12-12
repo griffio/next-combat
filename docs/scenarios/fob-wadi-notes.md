@@ -1,5 +1,36 @@
 # Hold the Wadi implementation notes
 
+## Current scenario
+
+Hold the Wadi begins at night and runs until dawn at 11 minutes of simulation time. Infantry probes the South Drain first. A technical joins the second wave on the Canal Road. West Farm leads the authored finale, with North Cut following 28 seconds later. **New Wadi run** uses a seeded variant of the two fronts and their timing. **Retry this deployment** repeats the same seed and wave schedule. If the command post falls, the player has 45 seconds to retake it. A recapture grace period can extend past dawn. A win closes with a skippable wide shot and a relief radio call.
+
+Deploy Marines on the raised wall walks or in watchtowers and sandbag nests by dragging a team or selecting it and tapping a post. Each wall walk has room for a rifle squad and has an infantry path down to the yard. The crenellated parapets give directional cover, and the four nests face out with access from the yard. The standard deployment puts rifle squads on the south and east walls and in the command post. Select **Flare** or press **U** to aim beyond the wire. It takes four seconds to light and burns for 35 seconds. The base restocks during lulls. Each lull shows time to the next wave, the last observed contact, known wall damage and teams fit to reposition.
+
+The east gate lamps flicker and fail during the second wave. Select a fit rifle squad and choose **Restore lights** to send it to the marked service yard. The squad needs ten seconds at the yard to restore the east gate lamps. Flares can cover the dark sector while the squad stays on the wall or makes the repair.
+
+To move between parapets, select one rifle or sniper team and right-click a free wall post, or tap it and choose **Move** or **Rush**. The preview shows estimated travel time and flags a route that will carry into the next wave. Marine MG teams re-site to free MG nests during lulls using **Move** or **Defend**.
+
+The previous compound already had modular barriers and scattered plywood huts. The revised layout groups the quarters and aid station, puts supply containers together, and gives the motor pool its own yard. The visual references are Marine imagery of modular barriers, expeditionary shelters and a repurposed shipping container. [Naw Zad FOB](https://www.dvidshub.net/image/358062/engineers-tighten-security-naw-zad-base), [Marine company FOB in Nawa](https://www.dvidshub.net/image/9218055/us-marines-carry-their-tent-their-living-hole-companys-forward-operating-base), [FOB Sabit Qadam](https://www.dvidshub.net/image/1182877/mobile-exchange-brings-comforts-forward-operating-bases).
+
+The map uses separate rocky shoulders, worked dirt and gravel roads, uneven field plots, a wet irrigation canal with a road bridge, and a dry drain. The Wadi scree and alluvium use the existing local textures. Gravel, dirt and cultivated ground blend in the layers used by Mill Crossing, Relay Ridge and Crossroads. Permanent lamps illuminate the base and gates. Night outside the light pools remains dark in both the renderer and spotting simulation.
+
+With the blackout and the authored finale, the standard deployment won **17/30** scripted matches on seeds 41–70 and reached the third wave in each match. Attackers held the command post for a mean of 4.3 seconds per match. Run `node tools/fob-wadi-balance.mjs --seeds=41-70`.
+
+### Verification before the wall-walk revision
+
+- The complete `npm test` suite passed, including Crossroads balance and the earlier named scenarios.
+- In a paired opening on seed 41, a flare aimed at `(530, 674)` after the movement report at 12 seconds gave the first confirmed contact at **16.5 s**. Without the flare the first contact was at **48.5 s**. The Marines held through the first wave in both runs.
+- Scripted Marines won **16/30** on standard positions and **15/30** when G1 started at Gate nest. Both used match seeds 41–70 and reached wave three in each match. Mean durations were 627.2 s and 624.1 s. Run `node tools/fob-wadi-balance.mjs --seeds=41-70` and repeat with `--deployment=gate-nest`.
+- Desktop Chrome at 1440 × 900 and touch-emulated Chrome at 844 × 390 exercised tower deployment, starting the battle and aiming a flare on the normal scenario screen. The compact toolbar keeps secondary controls under **Tools**. A full browser run reached dawn, listed all three waves in the debrief and restored the original deployment and flare stock on retry.
+- The CPU light-map probe reported 0.12 ms at p95 and reproduced seed 41 exactly. The 1440 × 900 WebGPU comparison at a 30 FPS cap sustained 29.8–30 FPS across three views with local lights. GPU p95 was at most 13.1 ms. The close South Drain view recorded a 50 ms p95 frame interval despite averaging 29.8 FPS. Run `node tools/fob-wadi-perf.mjs` for the CPU probe or use `?scenario=fob-wadi&perf=1` for the rendered comparison.
+- [Deployment](../screenshots/fob-wadi-deployment.jpg) is seed 41 at tick 0 with S1 selected and the pointer on Southeast Tower. [Dark opening](../screenshots/fob-wadi-opening-dark.jpg) and [flare opening](../screenshots/fob-wadi-opening-flare.jpg) use the default deployment at tick 400, with camera `(514, 549)`, zoom 2.25 and 1440 × 900 at DPR 1. Launch `?scenario=fob-wadi` and use `dev/shot.mjs` to hold these states for comparison.
+
+Beads work is tracked under `nc-igz`.
+
+## Earlier implementations
+
+The [central FOB and night incursion plan](fob-wadi-centre-night-plan.md) (`nc-fgu`) records the earlier four-axis, five-wave revision. The original north-only survey follows.
+
 T0.1 · `fob-wadi` · source revision `d2cf868`. This is the pre-feature survey for implementing the scenario. References below name current files and symbols. The proposed Wadi map, director, and light model are future work.
 
 ## Starting conditions

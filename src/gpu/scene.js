@@ -6,6 +6,7 @@ import { FX } from './fx.js';
 import { K } from '../kinds.js';
 import { DEAD, DOWN, VEHICLES, W, STANCE_H, RULES } from '../sim/data.js';
 import { flarePoseAt } from '../sim/flares.js';
+import { fixedLightFactorAt, fixedLightStrengthAt, wreckFireIntensityAt } from '../sim/light.js';
 import { normAngle, clamp, smoothstep, makeRng } from '../util.js';
 import { stampVehicleTracks, vehicleDamage, vehicleSurface } from './vehicle-effects.js';
 import { F } from '../world/terrain.js';
@@ -85,6 +86,37 @@ const hash = (a, b) => frac(Math.sin(a * 12.9898 + b * 78.233) * 43758.5453);
 function drawArt(list, sprite, x, y, w, h, rot, alpha, wear = 0, crown = 0) {
   list.push(x, y, sprite.hx * w / sprite.len, sprite.hy * h / sprite.wid, rot, K.ATLAS,
     -wear, crown, 1, 1, 1, alpha, ...sprite.uv);
+}
+
+function drawFlareFlight(list, flare, time, interpolation, pxm, inView) {
+  const launch = flare.launch;
+  if (!launch) return;
+  const trailLife = 0.8, interval = trailLife / 12;
+  const duration = flare.start - launch.time;
+  const flying = time < flare.start;
+  const elapsed = flying ? Math.max(0, time - launch.time - RULES.dt * (1 - interpolation)) : time - launch.time;
+  if (time < launch.time || duration <= 0 || elapsed >= duration + trailLife) return;
+
+  const dx = flare.x - launch.x, dy = flare.y - launch.y;
+  const angle = Math.atan2(dy, dx), speed = Math.hypot(dx, dy) / duration;
+  const trailWidth = Math.max(0.7, 1.5 * pxm), trailLength = Math.max(trailWidth, speed * interval * 1.25);
+  // Sample the trail by time since launch so it is also visible on a paused frame or after a camera cut.
+  const first = Math.max(0, Math.ceil((elapsed - trailLife) / interval));
+  const last = Math.floor(Math.min(elapsed, duration) / interval);
+  for (let i = first; i <= last; i++) {
+    const sample = i * interval, progress = sample / duration;
+    const x = launch.x + dx * progress, y = launch.y + dy * progress;
+    const strength = (1 - (elapsed - sample) / trailLife) ** 2;
+    if (inView(x, y, trailLength)) list.push(x, y, trailLength, trailWidth, angle, K.GLOW, 0, 0, 1, 0.58, 0.24, strength * 0.85);
+  }
+
+  if (!flying) return;
+  const x = launch.x + dx * elapsed / duration, y = launch.y + dy * elapsed / duration;
+  const core = Math.max(1.2, 3 * pxm), glow = 3 * core;
+  if (inView(x, y, glow)) {
+    list.push(x, y, glow, glow, 0, K.GLOW, 0, 0, 1, 0.72, 0.38, 0.72);
+    list.push(x, y, core, core, 0, K.SPARK, 0, 0, 1, 0.96, 0.82, 1);
+  }
 }
 
 function drawCane(list, terrain, rect, art, alpha) {
@@ -437,6 +469,9 @@ export class Scene {
       const art = wadiArt?.[b.kind];
       if (art) {
         drawArt(A, art, b.x, b.y, b.w, b.h, b.rot, a, damage);
+        if (b.parapetBlocks && wadiArt.sandbags) for (const { x, y, w, h } of b.parapetBlocks) {
+          drawArt(A, wadiArt.sandbags, x, y, w, h, b.rot, a, damage);
+        }
         continue;
       }
       if (b.kind === 'tram' && this.tramLayer >= 0) {
@@ -502,13 +537,17 @@ export class Scene {
         if (t >= f.start && t < f.until && inView(f.x, f.y, 30)) this.ignitedSite(g, f, dt, pxm);
         continue;
       }
-      const fade = clamp((f.until - t) / 20, 0, 1), st = this.st(f);
+      const fade = wreckFireIntensityAt(f, t);
+      if (!fade) continue;
+      const left = f.until - t, st = this.st(f);
       if (dt > 0) {
-        st.a += dt;
+        st.a += Math.min(dt, t - f.start);
         while (st.a > 0.14) {
           st.a -= 0.14;
-          fx.P(K.SMOKE, f.x + sym() * f.r * 0.6, f.y + sym() * f.r * 0.6, 2.2 + rnd() * 1.2, -1.3 + rnd() * 0.8, 8 + rnd() * 5, 1.2, 0.75, [0.085, 0.08, 0.075, 0.42 * fade + 0.08], false, 0, 0, 0);
-          if (rnd() < 0.55 * fade) fx.P(K.FIRE, f.x + sym() * f.r, f.y + sym() * f.r, 0.4, -0.3, 0.5 + rnd() * 0.3, f.r * 0.55, 0.5, [1, 1, 1, 1], true);
+          fx.P(K.SMOKE, f.x + sym() * f.r * 0.6, f.y + sym() * f.r * 0.6, 2.2 + rnd() * 1.2, -1.3 + rnd() * 0.8,
+            Math.min(left, 8 + rnd() * 5), 1.2, 0.75, [0.085, 0.08, 0.075, 0.5 * fade], false, 0, 0, 0);
+          if (rnd() < 0.55 * fade) fx.P(K.FIRE, f.x + sym() * f.r, f.y + sym() * f.r, 0.4, -0.3,
+            Math.min(left, 0.5 + rnd() * 0.3), f.r * 0.55, 0.5, [1, 1, 1, fade], true);
         }
       }
       if (!inView(f.x, f.y, 12)) continue;
@@ -519,10 +558,21 @@ export class Scene {
 
     const flareLight = g.lighting?.localLight;
     if (flareLight) for (const flare of g.flares) {
+      drawFlareFlight(D, flare, t, ik, pxm, inView);
       const pose = flarePoseAt(flare, t, g.lighting.flares);
       const size = Math.max(flareLight.glowRadius, flareLight.glowPixels * pxm);
       if (pose && inView(pose.x, pose.y, size)) {
         D.push(pose.x, pose.y, size, size, 0, K.GLOW, 0, 0, ...flareLight.flare, pose.strength);
+      }
+    }
+    const fixedRules = g.lighting?.localLight?.fixed;
+    const fixedFactor = fixedLightFactorAt(t, g);
+    if (fixedRules && fixedFactor > 0) for (const source of g.fixedLights) {
+      const strength = fixedLightStrengthAt(source, t, g, fixedFactor);
+      if (strength <= g.ambientLight) continue;
+      const size = Math.max(fixedRules.glowRadius, fixedRules.glowPixels * pxm);
+      if (inView(source.x, source.y, size)) {
+        D.push(source.x, source.y, size, size, 0, K.GLOW, 0, 0, ...source.tint, fixedRules.alpha * strength / source.strength);
       }
     }
 
@@ -566,10 +616,11 @@ export class Scene {
     const out = [], [x0, y0, x1, y1] = rect;
     const vis = (x, y, r) => x > x0 - r && x < x1 + r && y > y0 - r && y < y1 + r;
     for (const f of g.fires) {
-      if (f.kind === 'flame' && (g.t < f.start || g.t >= f.until)) continue;
+      if (g.t < f.start || g.t >= f.until) continue;
       const flame = f.kind === 'flame', range = flame ? 31 : 26;
+      const intensity = flame ? clamp((f.until - g.t) / 4, 0, 1) : wreckFireIntensityAt(f, g.t);
       if (vis(f.x, f.y, range)) out.push({ x: f.x, y: f.y, r: range,
-        i: (flame ? 1.17 : 0.8) * clamp((f.until - g.t) / (flame ? 4 : 20), 0, 1) * (0.85 + rnd() * 0.3), c: [1, 0.55, 0.2] });
+        i: (flame ? 1.17 : 0.8) * intensity * (0.85 + rnd() * 0.3), c: [1, 0.55, 0.2] });
     }
     for (const l of this.fx.flashLights) if (vis(l.x, l.y, l.r)) out.push({ x: l.x, y: l.y, r: l.r, i: l.i * (1 - l.t / l.life), c: l.c });
     if (out.length > max) { out.sort((a, b) => b.i * b.r - a.i * a.r); out.length = max; }

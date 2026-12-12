@@ -6,7 +6,8 @@
 // The page uses one facade, Sound: create() -> unlock() inside a gesture -> event() per sim event, frame() per frame.
 // The clips and their takes are named by assets/sfx/manifest.json (written by tools/gen_sfx.mjs), each mastered to a
 // fixed level for its category (guns -14 dBFS peak-RMS, explosions -8, impacts -22, UI -20, loops -24 mean).
-import { VEHICLES, W } from '../sim/data.js';
+import { VEHICLES, W, WADI_OBJECTIVE } from '../sim/data.js';
+import { wreckFireIntensityAt } from '../sim/light.js';
 
 // gain: level in the mix; rev: reverb send; thump: sub-bass layer; debris: falling debris after the blast;
 // shock: muffle + camera shake when close; poly: voices of it at once; cat: the level a stand-in is synthesised at.
@@ -63,6 +64,7 @@ export const VOICE = {
   v_empty_he: 'We are out of high explosive, over.',
   v_empty_smoke: 'We are out of smoke rounds, over.',
   v_abandon: 'Mortar team broken. Mission abandoned.',
+  v_wadi_relief: WADI_OBJECTIVE.reliefLine,
 };
 const LEVEL = { gun: 0.6, explosion: 0.9, impact: 0.25, ui: 0.25, loop: 0.16, voice: 0.3 };   // peak of a synthesised stand-in, by category
 const SPEED_OF_SOUND = 343;
@@ -462,7 +464,10 @@ export class Sound {
       case 'casualty': if (e.side === this.player) this.battleVoice(e.dead ? 'v_man_down' : 'v_wounded', 22); break;
       case 'spotted': if (e.side === this.player && e.kind === 'tank') this.voice('v_tank_spotted', 45); break;      // (not again within 45 s: a tank in and out of sight)
       case 'mortar': if (e.side === this.player) this.voice('v_' + e.what); break;
-      case 'end': if (e.winner !== null) this.ui(e.winner === this.player ? 'win' : 'lose'); break;
+      case 'wadi-relief': if (game?.defender === this.player) this.voice('v_wadi_relief'); break;
+      case 'end':
+        if (e.winner !== null && !(game?.wadiObjective && e.winner === game.defender)) this.ui(e.winner === this.player ? 'win' : 'lose');
+        break;
     }
   }
 
@@ -565,12 +570,12 @@ export class Sound {
         { rate: pitch * (0.78 + 0.5 * k), pan: sp.pan, cut: Math.min(cutoff(sp.D), filter) });
     }
     for (const key in this.loops) if (key.startsWith('eng') && !want[key]) this.drop(key);
-    // the nearest burning wreck crackles (synthesised)
+    // Play the loudest nearby fire (synthesised).
     let fire = null;
     for (const f of (game && game.fires) || []) {
-      if (f.kind === 'flame' && game.t < f.start) continue;
+      if (game.t < f.start || game.t >= f.until) continue;
       const sp = this.spatial(f.x, f.y);
-      if (f.kind === 'flame') sp.g *= clamp((f.until - game.t) / 4, 0, 1);
+      sp.g *= f.kind === 'flame' ? clamp((f.until - game.t) / 4, 0, 1) : wreckFireIntensityAt(f, game.t);
       if (!fire || sp.g > fire.g) fire = sp;
     }
     this.loop('fire', 'fire', fire ? fire.g : 0, { pan: fire ? fire.pan : 0, cut: fire ? cutoff(fire.D) : 20000 });

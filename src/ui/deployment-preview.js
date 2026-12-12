@@ -1,6 +1,28 @@
 // Run the existing placement rules on a private team and RNG. Only our own troops may affect a preview.
 import { unitObserver } from '../sim/sight.js';
 import { isVehicle } from '../sim/data.js';
+import { dist, distToSeg } from '../util.js';
+
+export function wadiPosts(map, buildings) {
+  return [...map.positions, ...buildings.filter(b => b.capacity && b.state !== 2)];
+}
+
+export function wadiPostAt(posts, x, y, radius) {
+  let closest = null, best = Infinity;
+  for (const post of posts) {
+    const wall = post.kind === 'wall';
+    const d = wall ? distToSeg(x, y, ...post.slots[0], ...post.slots.at(-1)) : dist(x, y, post.x, post.y);
+    if (d > (wall ? Math.max(radius, 8) : radius) || d > best) continue;
+    closest = post;
+    best = d;
+  }
+  return closest;
+}
+
+export function wadiOrderPost(game, x, y, radius) {
+  const bay = game.buildings[game.T.bldAt(x, y)];
+  return game.map.positions[bay?.wallPost] ?? wadiPostAt(game.map.positions, x, y, radius);
+}
 
 export function deploymentPreview(g, drag, side) {
   const u = drag?.u;

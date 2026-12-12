@@ -12,18 +12,19 @@ import { UNITS, VEHICLES, isVehicle, contactLabel, DEFAULT_FORCE, checkMarineFor
 import { stepCombat, stepShells, stepArtillery, callArtillery, throwSmoke, stepSmoke } from './combat.js';
 import { stepMorale } from './morale.js';
 import { stepVehicle, vehicleOrder, vehicleFireError, grenadeVolleyOrder, grenadeVolleyPlan } from './vehicles.js';
-import { loadCheck, loadRifle, unloadPlan, unloadRifle, syncPassengers } from './transport.js';
+import { loadCheck, loadApproachCheck, loadRifle, unloadPlan, unloadRifle, syncPassengers } from './transport.js';
 import { cleanNames, builtinNames } from './names.js';
 import { mortarMission, stepMortar, stepRounds } from './mortar.js';
 import { stepMines } from './mines.js';
 import { battleLOS } from './vehicle-cover.js';
 import { SPECIAL, specialPlan, orderSpecial, stepSpecial, stepFlameFires, detectMines } from './specialists.js';
 import { makeScenarioMap, SCENARIOS } from './scenarios.js';
-import { battleAmbientAt, lightAt } from './light.js';
+import { ambientLightAt, lightAt } from './light.js';
 import { launchFlare, planFlare, resupplyFlares, stepFlares } from './flares.js';
 import { isEmplacement, isResiteOrder, planResite, orderResite, stepResite } from './emplacements.js';
 import { createWadiWaves } from './wadi-waves.js';
 import { createWadiObjective, stepWadiBattle } from './wadi-objective.js';
+import { createWadiPower } from './wadi-power.js';
 
 const GOLD = 2.39996;
 const num = (v) => typeof v === 'number' && Number.isFinite(v);      // null, '' and undefined are not coordinates (+null is 0)
@@ -32,7 +33,7 @@ const SPOT_EVERY = Math.round(RULES.spot.interval / RULES.dt), MORALE_EVERY = 5;
 const movementDestinationError = (flags, vehicle) => flags & F.WATER ? 'deep water: use a crossing'
   : flags & F.ROCK ? 'solid rock: choose clear ground'
   : vehicle && (flags & F.WIRE) ? 'wire blocks vehicles: use the gate'
-  : vehicle && (flags & F.FOOT_ONLY) ? 'infantry crossing: use a road bridge' : null;
+  : vehicle && (flags & F.FOOT_ONLY) ? (flags & F.ROAD ? 'infantry crossing: use a road bridge' : 'infantry only: choose another destination') : null;
 const FOOT_BLOCKED = F.WATER | F.ROCK;
 export const ORDER_TYPES = ['move', 'sneak', 'rush', 'defend', 'fire', 'hold', 'load', 'unload', 'flare', 'illumination', 'resite', ...Object.keys(SPECIAL)];
 
@@ -53,7 +54,7 @@ export class Game {
   // forces: [Blue's, Red's], each a count of every unit kind ({ rifle: 4, commando: 2, ... }); the standard force
   // for the role when not given (data.js). names: a roster for the men, [{ first, last }] or "First Surname"
   // strings, handed out in the order they take the field; the built-in names for whoever it does not reach.
-  constructor({ seed = 1, blueRole = 'attack', forces = null, names = null, scenario = null, marineForce = null } = {}) {
+  constructor({ seed = 1, blueRole = 'attack', forces = null, names = null, scenario = null, marineForce = null, wadiVariants = false } = {}) {
     this.seed = seed; this.rng = makeRng(seed);
     const setup = SCENARIOS.get(scenario);
     this.map = makeScenarioMap(scenario);     // the match seed only drives the dice
@@ -61,8 +62,10 @@ export class Game {
     this.control = setup?.objective === 'control';
     this.matchTime = setup?.matchTime ?? RULES.matchTime;
     this.lighting = setup?.lighting ?? null;
-    this.wave = setup?.waves ? createWadiWaves(setup.waves, seed) : null;
+    this.fixedLights = (this.map.fixedLights ?? []).map(light => ({ ...light, tint: [...light.tint] }));
+    this.wave = setup?.waves ? createWadiWaves(setup.waves, seed, wadiVariants) : null;
     this.wadiObjective = setup?.wadiObjective ? createWadiObjective(setup.wadiObjective) : null;
+    this.wadiPower = setup?.wadiPower ? createWadiPower(setup.wadiPower) : null;
     this.marineForce = setup?.marineForce ?? null;
     this.lullUntil = null;
     this.lightFlashes = [];
@@ -174,14 +177,14 @@ export class Game {
   unit(side, id) { return this.units.find(u => u.side === side && u.id === id) || null; }
   // who speaks for a unit: its senior man still on his feet (they are in order of rank), or a tank's commander
   leaderName(u) { return u.cmdr || (u.men.find(m => m.state === OK) || u.men[0]).name; }
-  say(side, type, text, x, y) { this.log.push({ t: +this.t.toFixed(1), side, type, text, x: x === undefined ? null : Math.round(x), y: y === undefined ? null : Math.round(y) }); }
+  say(side, type, text, x, y, extra = null) { this.log.push({ t: +this.t.toFixed(1), side, type, text, x: x === undefined ? null : Math.round(x), y: y === undefined ? null : Math.round(y), ...(extra || {}) }); }
   ev(e) {
     this.events.push(e);
     if (this.lighting && (e.type === 'shot' || e.type === 'launch')) {
       this.lightFlashes.push({ x: e.x, y: e.y, start: this.t, until: this.t + this.lighting.flash.duration });
     }
   }
-  get ambientLight() { return battleAmbientAt(this.t, this); }
+  get ambientLight() { return ambientLightAt(this.t, this.lighting); }
   resupplyFlares() { resupplyFlares(this); }
   // The wave director opens the lull until a simulation time and clears it if contact resumes early.
   setWadiLull(until = null) {
@@ -265,6 +268,18 @@ export class Game {
     if (!o || !ORDER_TYPES.includes(o.type)) return { ok: false, why: 'unknown order' };
     const refuse = (why) => { u.refused = { why, t: this.t, type: o.type }; return { ok: false, why }; };
     if (u.carrierUid != null) return refuse('unload the squad first');
+    if (o.type === 'load' && u.kind === 'rifle' && o.carrier != null) {
+      const carrier = this.unit(side, o.carrier);
+      const ready = loadCheck(this, carrier, u);
+      if (ready.ok) return loadRifle(this, carrier, u);
+      const approach = loadApproachCheck(this, carrier, u);
+      if (!approach.ok) return refuse(approach.why);
+      const movement = this.order(side, id, { type: 'move', x: carrier.x, y: carrier.y });
+      if (!movement.ok) return refuse(movement.why);
+      u.order.boardCarrierUid = carrier.uid;
+      u.refused = null;
+      return { ok: true, approaching: true, squad: u, carrier };
+    }
     if (isResiteOrder(this, u, o)) {
       const result = orderResite(this, u, o);
       if (!result.ok) return refuse(result.why);
@@ -424,7 +439,18 @@ export class Game {
     if (!o || !ORDER_TYPES.includes(o.type)) return { ok: false, why: 'unknown order' };
     if (u.carrierUid != null) return { ok: false, why: 'unload the squad first' };
     if (isResiteOrder(this, u, o)) return planResite(this, u, o);
-    if (o.type === 'load') return loadCheck(this, u, this.unit(side, o.squad));
+    if (o.type === 'load') {
+      if (u.kind === 'rifle' && o.carrier != null) {
+        const carrier = this.unit(side, o.carrier);
+        const ready = loadCheck(this, carrier, u);
+        if (ready.ok) return ready;
+        const approach = loadApproachCheck(this, carrier, u);
+        if (!approach.ok) return approach;
+        const route = this.plan(side, id, { type: 'move', x: carrier.x, y: carrier.y });
+        return route.ok ? { ...route, approaching: true, carrier } : route;
+      }
+      return loadCheck(this, u, this.unit(side, o.squad));
+    }
     if (o.type === 'unload') return unloadPlan(this, u);
     if (o.type === 'fire' && u.kind === 'humvee') return grenadeVolleyPlan(this, u, 'he', o.x, o.y);
     const fireError = o.type === 'fire' && vehicleFireError(u);
@@ -689,6 +715,13 @@ export class Game {
   arrive(u) {
     u.moving = false; u.settled = false;
     const o = u.order;
+    if (o.boardCarrierUid != null) {
+      const carrier = this.units[o.boardCarrierUid];
+      o.boardCarrierUid = null;
+      const boarded = loadRifle(this, carrier, u);
+      if (!boarded.ok) u.refused = { why: boarded.why, t: this.t, type: 'load' };
+      else return;
+    }
     if (u.fleeing) { u.fleeing = false; o.type = 'hold'; }
     else if (o.type === 'move' || o.type === 'rush' || o.type === 'sneak') { o.type = 'hold'; o.done = true; }
     this.settle(u);
@@ -839,7 +872,7 @@ export class Game {
     }
   }
   held(side) { return this.flags.filter(f => f.owner === side).length; }
-  get deadline() { return this.churchHoldUntil ?? this.wadiObjective?.dawnUntil ?? this.matchTime; }
+  get deadline() { return this.churchHoldUntil ?? this.matchTime; }
   strength(side) { let n = 0; for (const u of this.units) if (u.side === side && u.alive && u.state !== 'broken') n++; return n; }
   checkEnd(dt = 0) {
     if (this.over) return;
@@ -921,7 +954,7 @@ export class Game {
       if (u.resite) stepResite(this, u);
     }
     this.stepFlags(dt);
-    for (let i = this.fires.length - 1; i >= 0; i--) if (this.fires[i].until < this.t) this.fires.splice(i, 1);
+    for (let i = this.fires.length - 1; i >= 0; i--) if (this.fires[i].until <= this.t) this.fires.splice(i, 1);
     // The UI can drain events at any frame rate. Flash lifetime belongs to the fixed simulation clock.
     while (this.lightFlashes.length && this.lightFlashes[0].until <= this.t) this.lightFlashes.shift();
     this.checkEnd(dt);
@@ -940,6 +973,7 @@ export class Game {
       if (u.kind === 'humvee') { mix(u.he); mix(u.smk); }
       if (u.flares !== undefined) mix(u.flares);
       if (u.resite) { mix(u.resite.position); mix(u.resite.readyAt); }
+      if (u.order.boardCarrierUid != null) mix(u.order.boardCarrierUid + 1);
       if (u.withdrawnAt !== undefined) mix(u.withdrawnAt);
     }
     for (const f of this.flags) mix(f.owner);
@@ -950,17 +984,18 @@ export class Game {
     }
     if (this.lullUntil !== null) mix(this.lullUntil);
     if (this.wave) {
-      const { index, current, nextAt, history, flareCalls } = this.wave;
+      const { index, current, nextAt, history, flareCalls, withdrawing } = this.wave;
       mix(index); mix(nextAt); mix(history.length); mix(flareCalls);
       if (current) {
         mix(current.nextArrival); mix(current.firstContactAt ?? -1); mix(Number(current.timedOut));
-        mix(Number(current.contactReported)); mix(Number(current.wireReported));
+        mix(Number(current.cueGiven)); mix(current.contacts.size); mix(current.breaches.size);
         for (const a of current.arrivals) { mix(a.at); mix(a.x); mix(a.y); }
       }
+      for (const { entry } of withdrawing) mix(entry.uid);
     }
     if (this.wadiObjective) {
-      const { overrunLeft, contested, dawnUntil } = this.wadiObjective;
-      mix(overrunLeft ?? -1); mix(Number(contested)); mix(dawnUntil ?? -1);
+      const { overrunLeft, dawnStarted } = this.wadiObjective;
+      mix(overrunLeft ?? -1); mix(Number(dawnStarted));
     }
     return h;
   }

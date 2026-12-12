@@ -8,10 +8,10 @@ export const F = {
   WALL: 4,       // stone wall: low cover, infantry climb it, a tank flattens it
   RUBBLE: 8,     // collapsed building or flattened wall: low cover, slow going
   ROAD: 16,      // road or track surface
-  PREPARED: 32, // dug fighting position: infantry slots, no vehicle or mortar deployment
+  PREPARED: 32, // prepared fighting position: infantry slots, no vehicle or mortar deployment
   WATER: 64,    // deep water: impassable
   WRECK: 128,    // wrecked vehicle: blocks movement, cover for infantry
-  FOOT_ONLY: 256, // ford or footbridge
+  FOOT_ONLY: 256, // infantry-only terrain such as a ford, footbridge or wall walk
   BRIDGE: 512,   // a raised crossing deck
   ROCK: 1024,    // solid rock: impassable
   CANE: 2048,    // crushable vegetation in irrigated plots

@@ -1,0 +1,217 @@
+{
+  "seed": 41,
+  "attackerOnly": {
+    "result": {
+      "winner": 1,
+      "reason": "the TOC was overrun",
+      "t": 1220.199999999438,
+      "flags": [
+        0,
+        1
+      ]
+    },
+    "hash": 207694260,
+    "sectors": {
+      "1": [
+        "north",
+        "south",
+        "east"
+      ],
+      "2": [
+        "east",
+        "north",
+        "west",
+        "south"
+      ],
+      "3": [
+        "south",
+        "north",
+        "east",
+        "west"
+      ],
+      "4": [
+        "east",
+        "north",
+        "west",
+        "south"
+      ],
+      "5": [
+        "west",
+        "north",
+        "south",
+        "east"
+      ]
+    },
+    "launches": 10,
+    "technicalFire": 3,
+    "waves": [
+      {
+        "number": 1,
+        "startsAt": 0,
+        "firstContactAt": 2.5,
+        "clearedAt": 177.55,
+        "timedOut": true,
+        "withdrew": 0,
+        "losses": [
+          2,
+          12
+        ]
+      },
+      {
+        "number": 2,
+        "startsAt": 222.55,
+        "firstContactAt": 224.5,
+        "clearedAt": 412.95,
+        "timedOut": true,
+        "withdrew": 0,
+        "losses": [
+          1,
+          18
+        ]
+      },
+      {
+        "number": 3,
+        "startsAt": 457.95,
+        "firstContactAt": 463,
+        "clearedAt": 638.3,
+        "timedOut": true,
+        "withdrew": 1,
+        "losses": [
+          2,
+          21
+        ]
+      },
+      {
+        "number": 4,
+        "startsAt": 683.3,
+        "firstContactAt": 714.5,
+        "clearedAt": 861.55,
+        "timedOut": true,
+        "withdrew": 0,
+        "losses": [
+          1,
+          31
+        ]
+      },
+      {
+        "number": 5,
+        "startsAt": 906.55,
+        "firstContactAt": 944.5,
+        "clearedAt": 1207.6,
+        "timedOut": true,
+        "withdrew": 4,
+        "losses": [
+          2,
+          27
+        ]
+      }
+    ]
+  },
+  "bothCommanders": {
+    "result": {
+      "winner": 0,
+      "reason": "the Marines held until first light",
+      "t": 1199.9999999994563,
+      "flags": [
+        1,
+        0
+      ]
+    },
+    "hash": 3232245344,
+    "sectors": {
+      "1": [
+        "north",
+        "south",
+        "east"
+      ],
+      "2": [
+        "east",
+        "north",
+        "west",
+        "south"
+      ],
+      "3": [
+        "south",
+        "north",
+        "east",
+        "west"
+      ],
+      "4": [
+        "east",
+        "north",
+        "west",
+        "south"
+      ],
+      "5": [
+        "west",
+        "north",
+        "south",
+        "east"
+      ]
+    },
+    "launches": 6,
+    "technicalFire": 12,
+    "waves": [
+      {
+        "number": 1,
+        "startsAt": 0,
+        "firstContactAt": 2.5,
+        "clearedAt": 177.55,
+        "timedOut": true,
+        "withdrew": 0,
+        "losses": [
+          2,
+          12
+        ]
+      },
+      {
+        "number": 2,
+        "startsAt": 222.55,
+        "firstContactAt": 224.5,
+        "clearedAt": 379,
+        "timedOut": true,
+        "withdrew": 0,
+        "losses": [
+          2,
+          18
+        ]
+      },
+      {
+        "number": 3,
+        "startsAt": 440,
+        "firstContactAt": 445.5,
+        "clearedAt": 643.55,
+        "timedOut": true,
+        "withdrew": 3,
+        "losses": [
+          0,
+          18
+        ]
+      },
+      {
+        "number": 4,
+        "startsAt": 688.55,
+        "firstContactAt": 694,
+        "clearedAt": 840.25,
+        "timedOut": true,
+        "withdrew": 0,
+        "losses": [
+          2,
+          31
+        ]
+      },
+      {
+        "number": 5,
+        "startsAt": 885.25,
+        "firstContactAt": 887.5,
+        "clearedAt": 1082.05,
+        "timedOut": false,
+        "withdrew": 1,
+        "losses": [
+          1,
+          37
+        ]
+      }
+    ]
+  }
+}

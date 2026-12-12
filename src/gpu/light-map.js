@@ -1,5 +1,5 @@
 import { flarePoseAt } from '../sim/flares.js';
-import { fireLightSpec, flashStrengthAt, radialLight } from '../sim/light.js';
+import { fireLightSpec, fixedLightFactorAt, fixedLightStrengthAt, flashStrengthAt, radialLight } from '../sim/light.js';
 
 // World-space texels stay aligned when panning, rotating or resizing the view.
 export class LightMap {
@@ -11,20 +11,33 @@ export class LightMap {
     this.data = new Uint8Array(this.width * this.height * 4);
     this.time = null;
     this.frame = null;
+    this.sourceKey = null;
   }
 
   sample(game) {
     const { t } = game;
-    // The light sources are advanced together by the sim. Pausing or panning needs no new upload.
-    if (t === this.time) return this.frame;
-    this.time = t;
-    this.frame = null;
     const { lighting, fires, lightFlashes, flares, ambientLight } = game;
-    if (!(fires.length || lightFlashes.length || flares.length)) return null;
+    const fixedLights = game.fixedLights ?? [];
+    // Pausing or panning needs no new upload. Source membership changes (a flare
+    // igniting, a fire going out) can still alter the map within one sim tick.
+    const sourceKey = `${fires.length}/${lightFlashes.length}/${flares.length}/${fixedLights.length}`;
+    if (t === this.time && sourceKey === this.sourceKey) return this.frame;
+    this.time = t;
+    this.sourceKey = sourceKey;
+    this.frame = null;
+    const fixedFactor = fixedLightFactorAt(t, game);
+    const hasFixed = fixedFactor > 0 && fixedLights.length > 0;
+    if (!(hasFixed || fires.length || lightFlashes.length || flares.length)) return null;
 
     const palette = lighting.localLight;
     this.data.fill(0);
     let active = false;
+    if (fixedFactor > 0) for (const source of fixedLights) {
+      const strength = fixedLightStrengthAt(source, t, game, fixedFactor);
+      if (strength > ambientLight) {
+        active = this.paint(source, source.radius, strength, 0, ambientLight, source.tint) || active;
+      }
+    }
     for (const fire of fires) {
       const spec = fireLightSpec(fire, t, lighting);
       if (spec) active = this.paint(fire, spec.radius, spec.strength, 0, ambientLight, palette.fire) || active;

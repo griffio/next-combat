@@ -32,6 +32,20 @@ export function stampBuildings(T, definitions) {
 }
 
 // A match may reshape the terrain, destroy buildings and fell trees.
+const copyPoints = points => points?.map(point => [...point]);
+function copyLane(lane) {
+  return {
+    ...lane,
+    spawn: [...lane.spawn], outward: [...lane.outward],
+    waypoints: copyPoints(lane.waypoints), cover: copyPoints(lane.cover),
+    crossing: copyPoints(lane.crossing), approach: copyPoints(lane.approach),
+    withdrawal: copyPoints(lane.withdrawal), objective: copyPoints(lane.objective),
+    vehicleStage: lane.vehicleStage && [...lane.vehicleStage],
+    breach: lane.breach && [...lane.breach], inside: lane.inside && [...lane.inside],
+    gate: lane.gate && [...lane.gate],
+  };
+}
+
 export function copyBattlefield(base) {
   const source = base.terrain;
   const terrain = new Terrain(source.w, source.h, source.cell);
@@ -39,13 +53,16 @@ export function copyBattlefield(base) {
   terrain.water = source.water;
   return {
     ...base, terrain, decals: [],
-    buildings: base.buildings.map(b => ({ ...b })),
+    buildings: base.buildings.map(b => ({
+      ...b, ...(b.parapetBlocks && { parapetBlocks: b.parapetBlocks.map(block => ({ ...block })) }),
+    })),
     trees: base.trees.map(t => ({ ...t })),
     positions: base.positions.map(p => ({ ...p, slots: p.slots.map(s => [...s]) })),
     landmarks: base.landmarks.map(l => ({ ...l })),
     flags: base.flags.map(f => ({ ...f })),
-    ...(base.entryLanes && {
-      entryLanes: base.entryLanes.map(lane => ({ ...lane, spawn: [...lane.spawn], waypoints: lane.waypoints.map(p => [...p]) })),
-    }),
+    ...(base.fixedLights && { fixedLights: base.fixedLights.map(light => ({ ...light, tint: [...light.tint] })) }),
+    ...(base.powerSite && { powerSite: { ...base.powerSite } }),
+    ...(base.entryLanes && { entryLanes: base.entryLanes.map(copyLane) }),
+    ...(base.approachSectors && { approachSectors: base.approachSectors.map(copyLane) }),
   };
 }

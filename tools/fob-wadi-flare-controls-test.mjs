@@ -38,7 +38,7 @@ for (const sign of [1, -1]) {
   draw('illumination', null);
   assert.ok(hasRing(toc.x, toc.y, support.range) && hasRing(toc.x, toc.y, support.minRange), 'both support limits appear as soon as aiming starts');
   draw('illumination', [toc.x, toc.y]);
-  assert.ok(calls.some(c => c[0] === 'fillText' && c[1].includes('must be')));
+  assert.ok(calls.some(c => c[0] === 'fillText' && c[1].includes('from the command post')));
   assert.ok(!hasRing(toc.x, toc.y, support.radius));
   draw('illumination', [toc.x, toc.y + support.minRange + 10]);
   assert.ok(hasRing(toc.x, toc.y + support.minRange + 10, support.radius));

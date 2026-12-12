@@ -1,0 +1,852 @@
+{
+  "configuration": {
+    "scenario": "fob-wadi",
+    "deployment": "standard",
+    "seeds": [
+      41,
+      42,
+      43,
+      44,
+      45,
+      46,
+      47,
+      48,
+      49,
+      50,
+      51,
+      52,
+      53,
+      54,
+      55,
+      56,
+      57,
+      58,
+      59,
+      60,
+      61,
+      62,
+      63,
+      64,
+      65,
+      66,
+      67,
+      68,
+      69,
+      70
+    ],
+    "fixedStep": 0.05,
+    "marineForce": {
+      "rifle": 3,
+      "sniper": 2,
+      "mg": 2
+    },
+    "waves": {
+      "firstLight": 1200,
+      "lull": 45,
+      "arrivalEvery": 20,
+      "arrivalGap": 2,
+      "stagingDepth": 8,
+      "exitRadius": 14,
+      "screenedExitRadius": 8,
+      "rerouteEvery": 4,
+      "schedule": [
+        {
+          "start": 0,
+          "limit": 150,
+          "force": {
+            "fighter": 2,
+            "rpg": 1
+          }
+        },
+        {
+          "start": 220,
+          "limit": 150,
+          "force": {
+            "fighter": 3,
+            "rpg": 1,
+            "technical": 1
+          }
+        },
+        {
+          "start": 440,
+          "limit": 150,
+          "force": {
+            "fighter": 4,
+            "rpg": 2,
+            "technical": 1
+          }
+        },
+        {
+          "start": 660,
+          "limit": 150,
+          "force": {
+            "fighter": 5,
+            "rpg": 2,
+            "technical": 2
+          }
+        },
+        {
+          "start": 880,
+          "limit": 220,
+          "arrivalEvery": 15,
+          "force": {
+            "fighter": 6,
+            "rpg": 3,
+            "technical": 2
+          },
+          "finalRush": true
+        }
+      ]
+    },
+    "script": {
+      "interval": 1,
+      "waypointRadius": 12,
+      "progressDistance": 3,
+      "stalledAfter": 12,
+      "retryAfter": 4,
+      "crossDitchWait": 4,
+      "coverWait": 14,
+      "vehicleWait": 20,
+      "vehicleApproachWait": 6,
+      "vehicleBreachWait": 8,
+      "emplacementWait": 12,
+      "vehiclePushWave": 4,
+      "darkAmbient": 0.32,
+      "exposedLight": 0.3,
+      "darkWait": 5,
+      "darkWaitTotal": 12,
+      "coverBonus": 0.04,
+      "laneChangePenalty": 0.08
+    },
+    "defence": {
+      "interval": 1,
+      "flareInterval": 12,
+      "flareLight": 0.48,
+      "flareSetback": 10,
+      "resiteGain": 24
+    },
+    "lighting": {
+      "ambient": [
+        [
+          0,
+          0.55
+        ],
+        [
+          220,
+          0.4
+        ],
+        [
+          440,
+          0.28
+        ],
+        [
+          660,
+          0.18
+        ],
+        [
+          880,
+          0.1
+        ],
+        [
+          1140,
+          0.04
+        ],
+        [
+          1200,
+          0.55
+        ]
+      ],
+      "fixedLights": {
+        "dawnAt": 1140,
+        "firstLight": 1200,
+        "fade": 60
+      },
+      "flares": {
+        "flare": {
+          "stock": 3,
+          "range": 100,
+          "scatter": 8,
+          "delay": 1.2,
+          "radius": 40,
+          "life": 25
+        },
+        "illumination": {
+          "stock": 4,
+          "cap": 8,
+          "refill": 1,
+          "range": 400,
+          "minRange": 60,
+          "cooldown": 12,
+          "delay": 8,
+          "radius": 85,
+          "life": 45
+        },
+        "strength": 0.74,
+        "brightShare": 0.7,
+        "coreShare": 0.55,
+        "shrink": 0.28,
+        "flicker": 0.035,
+        "flickerHz": 1.6
+      },
+      "spotting": {
+        "darkest": 0.04,
+        "fullLight": 0.7,
+        "darkRange": 40,
+        "darkChance": 0.08,
+        "rangeFade": 0.8,
+        "scopeRelief": 0.5,
+        "cueChance": 0.78,
+        "cueFade": 215,
+        "cueRange": 270,
+        "cueConceal": 0.8
+      }
+    }
+  },
+  "summary": {
+    "matches": 30,
+    "marineWins": 29,
+    "attackerWins": 1,
+    "draws": 0,
+    "marineWinRate": 0.967,
+    "meanTime": 1258.3,
+    "meanWaveReached": 5,
+    "meanAttackerTocSeconds": 1.9,
+    "meanFlares": 19.4,
+    "meanLosses": [
+      7.9,
+      110.3
+    ]
+  },
+  "matches": [
+    {
+      "seed": 41,
+      "deployment": "standard",
+      "winner": "marines",
+      "reason": "the Marines held until first light",
+      "time": 1282,
+      "waves": 5,
+      "waveReached": 5,
+      "losses": [
+        9,
+        109
+      ],
+      "toc": {
+        "attackerSeconds": 0,
+        "defenderSeconds": 1282
+      },
+      "flares": 10,
+      "waveFlares": 10,
+      "withdrew": 6,
+      "hash": 339091632
+    },
+    {
+      "seed": 42,
+      "deployment": "standard",
+      "winner": "marines",
+      "reason": "the Marines held until first light",
+      "time": 1282.25,
+      "waves": 5,
+      "waveReached": 5,
+      "losses": [
+        5,
+        109
+      ],
+      "toc": {
+        "attackerSeconds": 0,
+        "defenderSeconds": 1282.2
+      },
+      "flares": 25,
+      "waveFlares": 25,
+      "withdrew": 7,
+      "hash": 3984101763
+    },
+    {
+      "seed": 43,
+      "deployment": "standard",
+      "winner": "marines",
+      "reason": "the Marines held until first light",
+      "time": 1264.65,
+      "waves": 5,
+      "waveReached": 5,
+      "losses": [
+        10,
+        107
+      ],
+      "toc": {
+        "attackerSeconds": 21.4,
+        "defenderSeconds": 1243.3
+      },
+      "flares": 18,
+      "waveFlares": 18,
+      "withdrew": 7,
+      "hash": 3001697674
+    },
+    {
+      "seed": 44,
+      "deployment": "standard",
+      "winner": "attacker",
+      "reason": "the Marine force broke",
+      "time": 1100.25,
+      "waves": 5,
+      "waveReached": 5,
+      "losses": [
+        19,
+        106
+      ],
+      "toc": {
+        "attackerSeconds": 34.3,
+        "defenderSeconds": 1066
+      },
+      "flares": 17,
+      "waveFlares": 17,
+      "withdrew": 5,
+      "hash": 3937731575
+    },
+    {
+      "seed": 45,
+      "deployment": "standard",
+      "winner": "marines",
+      "reason": "the Marines held until first light",
+      "time": 1242,
+      "waves": 5,
+      "waveReached": 5,
+      "losses": [
+        1,
+        115
+      ],
+      "toc": {
+        "attackerSeconds": 0,
+        "defenderSeconds": 1242
+      },
+      "flares": 27,
+      "waveFlares": 27,
+      "withdrew": 3,
+      "hash": 4182547091
+    },
+    {
+      "seed": 46,
+      "deployment": "standard",
+      "winner": "marines",
+      "reason": "the Marines held until first light",
+      "time": 1262.15,
+      "waves": 5,
+      "waveReached": 5,
+      "losses": [
+        9,
+        112
+      ],
+      "toc": {
+        "attackerSeconds": 0,
+        "defenderSeconds": 1262.1
+      },
+      "flares": 27,
+      "waveFlares": 27,
+      "withdrew": 5,
+      "hash": 3224761646
+    },
+    {
+      "seed": 47,
+      "deployment": "standard",
+      "winner": "marines",
+      "reason": "the Marines held until first light",
+      "time": 1257.9,
+      "waves": 5,
+      "waveReached": 5,
+      "losses": [
+        4,
+        113
+      ],
+      "toc": {
+        "attackerSeconds": 0,
+        "defenderSeconds": 1257.9
+      },
+      "flares": 17,
+      "waveFlares": 17,
+      "withdrew": 7,
+      "hash": 2670534765
+    },
+    {
+      "seed": 48,
+      "deployment": "standard",
+      "winner": "marines",
+      "reason": "the Marines held until first light",
+      "time": 1271.8,
+      "waves": 5,
+      "waveReached": 5,
+      "losses": [
+        9,
+        108
+      ],
+      "toc": {
+        "attackerSeconds": 0,
+        "defenderSeconds": 1271.8
+      },
+      "flares": 9,
+      "waveFlares": 9,
+      "withdrew": 6,
+      "hash": 596297412
+    },
+    {
+      "seed": 49,
+      "deployment": "standard",
+      "winner": "marines",
+      "reason": "the Marines held until first light",
+      "time": 1242.6,
+      "waves": 5,
+      "waveReached": 5,
+      "losses": [
+        6,
+        116
+      ],
+      "toc": {
+        "attackerSeconds": 0,
+        "defenderSeconds": 1242.6
+      },
+      "flares": 28,
+      "waveFlares": 28,
+      "withdrew": 3,
+      "hash": 1481699561
+    },
+    {
+      "seed": 50,
+      "deployment": "standard",
+      "winner": "marines",
+      "reason": "the Marines held until first light",
+      "time": 1306.55,
+      "waves": 5,
+      "waveReached": 5,
+      "losses": [
+        6,
+        107
+      ],
+      "toc": {
+        "attackerSeconds": 0,
+        "defenderSeconds": 1306.5
+      },
+      "flares": 18,
+      "waveFlares": 18,
+      "withdrew": 8,
+      "hash": 2005971931
+    },
+    {
+      "seed": 51,
+      "deployment": "standard",
+      "winner": "marines",
+      "reason": "the Marines held until first light",
+      "time": 1200,
+      "waves": 5,
+      "waveReached": 5,
+      "losses": [
+        9,
+        121
+      ],
+      "toc": {
+        "attackerSeconds": 0,
+        "defenderSeconds": 1200
+      },
+      "flares": 11,
+      "waveFlares": 11,
+      "withdrew": 3,
+      "hash": 495116880
+    },
+    {
+      "seed": 52,
+      "deployment": "standard",
+      "winner": "marines",
+      "reason": "the Marines held until first light",
+      "time": 1261.65,
+      "waves": 5,
+      "waveReached": 5,
+      "losses": [
+        8,
+        112
+      ],
+      "toc": {
+        "attackerSeconds": 0,
+        "defenderSeconds": 1261.6
+      },
+      "flares": 17,
+      "waveFlares": 17,
+      "withdrew": 5,
+      "hash": 2178242754
+    },
+    {
+      "seed": 53,
+      "deployment": "standard",
+      "winner": "marines",
+      "reason": "the Marines held until first light",
+      "time": 1277.25,
+      "waves": 5,
+      "waveReached": 5,
+      "losses": [
+        9,
+        109
+      ],
+      "toc": {
+        "attackerSeconds": 0,
+        "defenderSeconds": 1277.2
+      },
+      "flares": 21,
+      "waveFlares": 21,
+      "withdrew": 6,
+      "hash": 2129153754
+    },
+    {
+      "seed": 54,
+      "deployment": "standard",
+      "winner": "marines",
+      "reason": "the Marines held until first light",
+      "time": 1207.55,
+      "waves": 5,
+      "waveReached": 5,
+      "losses": [
+        9,
+        115
+      ],
+      "toc": {
+        "attackerSeconds": 0,
+        "defenderSeconds": 1207.5
+      },
+      "flares": 13,
+      "waveFlares": 13,
+      "withdrew": 5,
+      "hash": 4047657457
+    },
+    {
+      "seed": 55,
+      "deployment": "standard",
+      "winner": "marines",
+      "reason": "the Marines held until first light",
+      "time": 1339.15,
+      "waves": 5,
+      "waveReached": 5,
+      "losses": [
+        9,
+        98
+      ],
+      "toc": {
+        "attackerSeconds": 0,
+        "defenderSeconds": 1339.1
+      },
+      "flares": 14,
+      "waveFlares": 14,
+      "withdrew": 8,
+      "hash": 2994955190
+    },
+    {
+      "seed": 56,
+      "deployment": "standard",
+      "winner": "marines",
+      "reason": "the Marines held until first light",
+      "time": 1229.55,
+      "waves": 5,
+      "waveReached": 5,
+      "losses": [
+        7,
+        112
+      ],
+      "toc": {
+        "attackerSeconds": 0,
+        "defenderSeconds": 1229.5
+      },
+      "flares": 20,
+      "waveFlares": 20,
+      "withdrew": 7,
+      "hash": 2492725107
+    },
+    {
+      "seed": 57,
+      "deployment": "standard",
+      "winner": "marines",
+      "reason": "the Marines held until first light",
+      "time": 1267.65,
+      "waves": 5,
+      "waveReached": 5,
+      "losses": [
+        8,
+        112
+      ],
+      "toc": {
+        "attackerSeconds": 0,
+        "defenderSeconds": 1267.6
+      },
+      "flares": 30,
+      "waveFlares": 30,
+      "withdrew": 7,
+      "hash": 2923007695
+    },
+    {
+      "seed": 58,
+      "deployment": "standard",
+      "winner": "marines",
+      "reason": "the Marines held until first light",
+      "time": 1237.7,
+      "waves": 5,
+      "waveReached": 5,
+      "losses": [
+        6,
+        118
+      ],
+      "toc": {
+        "attackerSeconds": 0,
+        "defenderSeconds": 1237.7
+      },
+      "flares": 22,
+      "waveFlares": 22,
+      "withdrew": 5,
+      "hash": 523790723
+    },
+    {
+      "seed": 59,
+      "deployment": "standard",
+      "winner": "marines",
+      "reason": "the Marines held until first light",
+      "time": 1244.9,
+      "waves": 5,
+      "waveReached": 5,
+      "losses": [
+        6,
+        107
+      ],
+      "toc": {
+        "attackerSeconds": 0,
+        "defenderSeconds": 1244.9
+      },
+      "flares": 26,
+      "waveFlares": 26,
+      "withdrew": 7,
+      "hash": 3089873373
+    },
+    {
+      "seed": 60,
+      "deployment": "standard",
+      "winner": "marines",
+      "reason": "the Marines held until first light",
+      "time": 1279.55,
+      "waves": 5,
+      "waveReached": 5,
+      "losses": [
+        7,
+        106
+      ],
+      "toc": {
+        "attackerSeconds": 0,
+        "defenderSeconds": 1279.5
+      },
+      "flares": 30,
+      "waveFlares": 30,
+      "withdrew": 5,
+      "hash": 3569226049
+    },
+    {
+      "seed": 61,
+      "deployment": "standard",
+      "winner": "marines",
+      "reason": "the Marines held until first light",
+      "time": 1328.9,
+      "waves": 5,
+      "waveReached": 5,
+      "losses": [
+        8,
+        101
+      ],
+      "toc": {
+        "attackerSeconds": 0,
+        "defenderSeconds": 1328.9
+      },
+      "flares": 11,
+      "waveFlares": 11,
+      "withdrew": 9,
+      "hash": 210889316
+    },
+    {
+      "seed": 62,
+      "deployment": "standard",
+      "winner": "marines",
+      "reason": "the Marines held until first light",
+      "time": 1343.55,
+      "waves": 5,
+      "waveReached": 5,
+      "losses": [
+        8,
+        109
+      ],
+      "toc": {
+        "attackerSeconds": 0,
+        "defenderSeconds": 1343.5
+      },
+      "flares": 19,
+      "waveFlares": 19,
+      "withdrew": 8,
+      "hash": 974842558
+    },
+    {
+      "seed": 63,
+      "deployment": "standard",
+      "winner": "marines",
+      "reason": "the Marines held until first light",
+      "time": 1287.95,
+      "waves": 5,
+      "waveReached": 5,
+      "losses": [
+        7,
+        117
+      ],
+      "toc": {
+        "attackerSeconds": 0,
+        "defenderSeconds": 1287.9
+      },
+      "flares": 29,
+      "waveFlares": 29,
+      "withdrew": 6,
+      "hash": 3587820558
+    },
+    {
+      "seed": 64,
+      "deployment": "standard",
+      "winner": "marines",
+      "reason": "the Marines held until first light",
+      "time": 1200,
+      "waves": 5,
+      "waveReached": 5,
+      "losses": [
+        8,
+        114
+      ],
+      "toc": {
+        "attackerSeconds": 0,
+        "defenderSeconds": 1200
+      },
+      "flares": 20,
+      "waveFlares": 20,
+      "withdrew": 8,
+      "hash": 2269512134
+    },
+    {
+      "seed": 65,
+      "deployment": "standard",
+      "winner": "marines",
+      "reason": "the Marines held until first light",
+      "time": 1297,
+      "waves": 5,
+      "waveReached": 5,
+      "losses": [
+        6,
+        104
+      ],
+      "toc": {
+        "attackerSeconds": 0,
+        "defenderSeconds": 1297
+      },
+      "flares": 19,
+      "waveFlares": 19,
+      "withdrew": 9,
+      "hash": 961336461
+    },
+    {
+      "seed": 66,
+      "deployment": "standard",
+      "winner": "marines",
+      "reason": "the Marines held until first light",
+      "time": 1201.65,
+      "waves": 5,
+      "waveReached": 5,
+      "losses": [
+        8,
+        117
+      ],
+      "toc": {
+        "attackerSeconds": 0,
+        "defenderSeconds": 1201.6
+      },
+      "flares": 10,
+      "waveFlares": 10,
+      "withdrew": 5,
+      "hash": 1425952301
+    },
+    {
+      "seed": 67,
+      "deployment": "standard",
+      "winner": "marines",
+      "reason": "the Marines held until first light",
+      "time": 1276.7,
+      "waves": 5,
+      "waveReached": 5,
+      "losses": [
+        9,
+        110
+      ],
+      "toc": {
+        "attackerSeconds": 0,
+        "defenderSeconds": 1276.7
+      },
+      "flares": 19,
+      "waveFlares": 19,
+      "withdrew": 8,
+      "hash": 1802547465
+    },
+    {
+      "seed": 68,
+      "deployment": "standard",
+      "winner": "marines",
+      "reason": "the Marines held until first light",
+      "time": 1336.2,
+      "waves": 5,
+      "waveReached": 5,
+      "losses": [
+        8,
+        95
+      ],
+      "toc": {
+        "attackerSeconds": 0,
+        "defenderSeconds": 1336.2
+      },
+      "flares": 15,
+      "waveFlares": 15,
+      "withdrew": 12,
+      "hash": 2366055363
+    },
+    {
+      "seed": 69,
+      "deployment": "standard",
+      "winner": "marines",
+      "reason": "the Marines held until first light",
+      "time": 1220.75,
+      "waves": 5,
+      "waveReached": 5,
+      "losses": [
+        9,
+        118
+      ],
+      "toc": {
+        "attackerSeconds": 0,
+        "defenderSeconds": 1220.7
+      },
+      "flares": 16,
+      "waveFlares": 16,
+      "withdrew": 4,
+      "hash": 779248158
+    },
+    {
+      "seed": 70,
+      "deployment": "standard",
+      "winner": "marines",
+      "reason": "the Marines held until first light",
+      "time": 1200,
+      "waves": 5,
+      "waveReached": 5,
+      "losses": [
+        9,
+        112
+      ],
+      "toc": {
+        "attackerSeconds": 0,
+        "defenderSeconds": 1200
+      },
+      "flares": 23,
+      "waveFlares": 23,
+      "withdrew": 6,
+      "hash": 1974906450
+    }
+  ]
+}
