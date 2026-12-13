@@ -17,17 +17,17 @@ export function stampBuildings(T, definitions) {
     T.stampRect(x, y, w, h, rot, k => { T.obj[k] = height; T.flags[k] |= F.BUILDING; T.bld[k] = id; });
     const hp = clamp(Math.round(w * h / 36), 3, 9);
     const slots = [], ca = Math.cos(rot), sa = Math.sin(rot);
-    const put = (lx, ly, ox, oy) => slots.push([x + lx * ca - ly * sa, y + lx * sa + ly * ca, ox * ca - oy * sa, ox * sa + oy * ca]);
+    const slot = (lx, ly, ox, oy) => [x + lx * ca - ly * sa, y + lx * sa + ly * ca, ox * ca - oy * sa, ox * sa + oy * ca];
     const inx = w / 2 - 1.3, iny = h / 2 - 1.3;
     for (let lx = -inx; lx <= inx + 0.01; lx += Math.max(2.6, (2 * inx) / Math.max(1, Math.round(2 * inx / 3)))) {
-      put(lx, -iny, 0, -1);
-      put(lx, iny, 0, 1);
+      slots.push(slot(lx, -iny, 0, -1), slot(lx, iny, 0, 1));
     }
     for (let ly = -iny + 2.6; ly <= iny - 2.59; ly += 2.6) {
-      put(-inx, ly, -1, 0);
-      put(inx, ly, 1, 0);
+      slots.push(slot(-inx, ly, -1, 0), slot(inx, ly, 1, 0));
     }
-    return { id, x, y, w, h, rot, height, kind, name: name || null, hp, hp0: hp, state: 0, slots, r: Math.hypot(w, h) / 2 };
+    // Small towers have side openings as well as the front and rear windows used for default placements.
+    const sideSlots = kind === 'tower' && iny < 2.6 ? [slot(-inx, 0, -1, 0), slot(inx, 0, 1, 0)] : null;
+    return { id, x, y, w, h, rot, height, kind, name: name || null, hp, hp0: hp, state: 0, slots, sideSlots, r: Math.hypot(w, h) / 2 };
   });
 }
 

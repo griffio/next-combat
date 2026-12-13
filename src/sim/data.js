@@ -211,6 +211,7 @@ export const RULES = {
     aim: { direct: [6, 0.03], observed: [10, 0.055], blind: [22, 0.11] }, correct: 0.45, ranged: 7, reg: [50, 3, 0.1],
     warn: 1.2, duck: 22, smokeR: 13, smokeLife: 75 },      // flight: seconds = [0] + range / [1]; duck: men this near the whistle go flat
   ambushRanges: { rifle: 100, commando: 80, sniper: 180, rocket: 90, mg: 220 },
+  ambushRangeLimits: { min: 30, max: 250 },
   ambushArc: Math.PI / 3, // half-angle: 120 degrees in front of the unit
   ambushClose: 15, // immediate visible threats may spring an ambush from any direction
   ambushRange: 60,          // fallback trigger for kinds without a dedicated ambush range

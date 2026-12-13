@@ -66,7 +66,7 @@ export function unitFeedback(g, u) {
   else if (u.fireMode === 'ambush') {
     primary = u.sprung ? ambushState : `Ambush ${u.ambushRange}m`;
     tone = !u.sprung ? 'silent' : u.ambushReport?.forced ? 'warn' : 'engaged';
-    if (!u.sprung) tip = `Waiting for a visible target in its ${u.ambushRange} m sector. Drag a Defend or Ambush order to change facing.`;
+    if (!u.sprung) tip = `Waiting for a visible target in its ${u.ambushRange} m sector. Sweep the facing arrow to turn, or drag it in or out to change the trigger range.`;
     else tip = u.ambushReport?.forced ? 'Engaging normally when able. Restore cover or supporting fire before rearming with Ambush.' : 'Engaging normally. Select Ambush again to rearm it.';
   }
   else if (u.kind === 'rocket' && u.rockets <= 0) { primary = 'Rockets spent'; tone = 'warn'; tip = 'The team still has small arms. Use another launcher or a tank against armour.'; }

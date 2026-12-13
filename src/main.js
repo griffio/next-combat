@@ -5,7 +5,7 @@
 //   ?seed=N      the dice                      ?speed=4              ?reveal=1  show every unit
 import { STANCE_H } from './sim/data.js';
 import { ContactAlerts, contactStopReport } from './ui/contact-alerts.js';
-import { supportsFireControl } from './sim/fire-control.js';
+import { ambushWaiting, supportsFireControl } from './sim/fire-control.js';
 import { viewSignForRole, screenToWorld, anchorCamera, frameContact } from './ui/camera.js';
 import { clamp, dist, lerp, smoothstep } from './util.js';
 import { Game } from './sim/game.js';
@@ -481,6 +481,34 @@ class App {
     this.hud.hint(SPECIAL[this.armed]?.hint ?? (this.armed === 'arty' ? 'Tap the map to call the fire mission: first shell in 25 s, on target if one of your units can see the place, wide if not' : this.armed === 'smoke' ? 'Smoke: inner ring = scatter; outer = full cloud. Drag to aim, release to throw. Conceals both sides.' : this.armed === 'sneak' ? 'Sneak crawls and holds fire. Use File (I) for narrow cover, then tap a destination.' : this.armed === 'defend' || this.armed === 'ambush' ? `Tap the map to ${this.armed} there, or press and drag to choose the way they face` : this.armed ? `Tap the map: ${this.armed}` : ''));
     this.hud.update();
   }
+
+  facingHandleUnit() {
+    if (this.screen !== 'battle' || this.armed || this.mineMode || this.dragUnit || this.hud.actionMenu?.target) return null;
+    const u = this.selectedUnit();
+    return u?.side === this.side && this.game.faceCheck(this.side, u.id).ok ? u : null;
+  }
+  facingHandleAt(x, y, pointerType) {
+    const handle = this.overlay?.facingHandle;
+    if (!handle || dist(x, y, handle.tx, handle.ty) > (pointerType === 'mouse' ? 15 : 22)) return null;
+    return handle.u === this.facingHandleUnit() ? handle : null;
+  }
+  updateTurnDrag(x, y) {
+    const drag = this.turnDrag, handle = this.overlay?.facingHandle;
+    if (!drag || handle?.u !== drag.u) return false;
+    const dx = x - handle.x, dy = y - handle.y, radius = Math.hypot(dx, dy);
+    if (radius < 12) return false;
+    const rangeStep = drag.initialRange != null ? 10 * handle.rangeScale : 0;
+    const radialChange = radius - drag.initialRadius;
+    if (!drag.moved && dist(drag.x, drag.y, x, y) <= 6 && (!rangeStep || Math.abs(radialChange) < rangeStep)) return false;
+    drag.moved = true;
+    drag.angle = Math.atan2(this.viewSign * dy, this.viewSign * dx) + drag.offset;
+    if (rangeStep) {
+      const { min, max } = RULES.ambushRangeLimits;
+      drag.range = clamp(drag.initialRange + 10 * Math.round(radialChange / rangeStep), min, max);
+    }
+    return true;
+  }
+
   // the selected teams take a formation: arrow (wedge), abreast (line) or single file. They keep their orders.
   setForm(form) {
     const g = this.game, us = [...this.selected].map(uid => g.units[uid]).filter(u => u.alive && !isVehicle(u.kind) && u.carrierUid == null);
@@ -716,19 +744,33 @@ class App {
     const aiming = () => ['smoke', 'flare', 'illumination'].includes(this.armed) ||
       (this.armed === 'fire' && [...this.selected].some(uid => this.game.units[uid]?.kind === 'humvee'));
     let gesture = 'none', pinch = null, lp = null, down = null;
+    const endTurnDrag = () => { this.turnDrag = null; el.style.cursor = ''; };
     el.addEventListener('contextmenu', (e) => e.preventDefault());
     el.addEventListener('pointerdown', (e) => {
       if (this.screen !== 'battle' || this.wadiRelief) return;
       try { el.setPointerCapture(e.pointerId); } catch { /* a pointer that cannot be captured still works */ }
-      if (this.hud.actionMenu?.target) { this.hud.actionMenu.close(); gesture = 'consumed'; P.set(e.pointerId, { x: e.clientX, y: e.clientY }); return; }
+      if (this.hud.actionMenu?.target) {
+        if (this.turnDrag) endTurnDrag();
+        this.hud.actionMenu.close(); gesture = 'consumed'; P.set(e.pointerId, { x: e.clientX, y: e.clientY }); return;
+      }
       P.set(e.pointerId, { x: e.clientX, y: e.clientY });
       if (gesture === 'pinch') return;
       if (P.size >= 2) {
         clearTimeout(lp);
+        if (this.turnDrag) endTurnDrag();
         const [a, b] = [...P.values()], cx = (a.x + b.x) / 2, cy = (a.y + b.y) / 2;
         pinch = { d: Math.hypot(a.x - b.x, a.y - b.y), zoom: this.cam.zoom, w: this.s2w(cx, cy) }; gesture = 'pinch'; return;
       }
       down = { x: e.clientX, y: e.clientY, button: e.button, type: e.pointerType, add: e.shiftKey || e.metaKey || e.ctrlKey };
+      const handle = e.button === 0 && !down.add && this.facingHandleAt(down.x, down.y, down.type);
+      if (handle) {
+        const a = Math.atan2(this.viewSign * (down.y - handle.y), this.viewSign * (down.x - handle.x));
+        this.turnDrag = {
+          u: handle.u, angle: handle.angle, initialAngle: handle.angle, offset: handle.angle - a, x: down.x, y: down.y,
+          range: handle.range, initialRange: handle.range, initialRadius: dist(handle.x, handle.y, down.x, down.y),
+        };
+        this.fly = null; gesture = 'turn'; el.style.cursor = 'grabbing'; return;
+      }
       if (aiming()) this.cursor = { x: e.clientX, y: e.clientY };
       if (this.deploying && !this.mineMode && !this.armed && e.button !== 2) { const w = this.s2w(e.clientX, e.clientY); down.unit = this.pick(w[0], w[1], this.side); }      // deploying: a press on a unit may become a drag of it
       gesture = 'pending';
@@ -736,13 +778,18 @@ class App {
     });
     el.addEventListener('pointermove', (e) => {
       const p = P.get(e.pointerId);
-      if (e.pointerType === 'mouse' || this.losTool || aiming()) this.cursor = { x: e.clientX, y: e.clientY };
+      if (gesture !== 'pinch' && (e.pointerType === 'mouse' || this.losTool || aiming())) this.cursor = { x: e.clientX, y: e.clientY };
+      if (e.pointerType === 'mouse' && el.style && !p) el.style.cursor = this.facingHandleAt(e.clientX, e.clientY, e.pointerType) ? 'grab' : '';
       if (!p) return;
       const dx = e.clientX - p.x, dy = e.clientY - p.y; p.x = e.clientX; p.y = e.clientY;
       if (gesture === 'pinch' && P.size >= 2) {       // the ground under the fingers' midpoint stays under it
         const [a, b] = [...P.values()], cx = (a.x + b.x) / 2, cy = (a.y + b.y) / 2;
         this.cam.zoom = clamp(pinch.zoom * Math.hypot(a.x - b.x, a.y - b.y) / Math.max(10, pinch.d), this.minZoom(), 30);
         anchorCamera(this.cam, this.viewW, this.viewH, cx, cy, pinch.w[0], pinch.w[1], this.viewSign); this.fly = null; return;
+      }
+      if (gesture === 'turn') {
+        this.updateTurnDrag(e.clientX, e.clientY);
+        return;
       }
       if (gesture === 'pending' && Math.hypot(e.clientX - down.x, e.clientY - down.y) > 8) {
         clearTimeout(lp);
@@ -772,6 +819,22 @@ class App {
       if (e.pointerType !== 'mouse' && aiming() && !P.size) this.cursor = null;
       if (!p) return;
       if (gesture === 'pinch') { if (!P.size) { gesture = 'none'; if (e.pointerType !== 'mouse') this.cursor = null; } return; }
+      if (gesture === 'turn') {
+        const drag = this.turnDrag;
+        const commit = e.type === 'pointerup' && this.updateTurnDrag(e.clientX, e.clientY);
+        endTurnDrag(); gesture = 'none';
+        if (commit && this.facingHandleUnit() === drag.u) {
+          // A range-only drag leaves the garrison at its current windows.
+          const angle = Math.cos(drag.angle - drag.initialAngle) < 1 - 1e-9 ? drag.angle : null;
+          const range = drag.range !== drag.initialRange && ambushWaiting(drag.u) ? drag.range : null;
+          if (angle !== null || range !== null) {
+            const result = this.game.faceUnit(this.side, drag.u.id, angle, range);
+            if (angle !== null && result.ok) this.visAt = null;
+            this.ui(result.ok ? 'order' : 'deny'); this.hud.update();
+          }
+        }
+        return;
+      }
       if (gesture === 'aim') {
         if (e.type === 'pointerup' && aiming()) this.tap(e.clientX, e.clientY, false);
         if (e.pointerType !== 'mouse') this.cursor = null;
@@ -798,7 +861,12 @@ class App {
       gesture = 'none';
     };
     el.addEventListener('pointerup', up); el.addEventListener('pointercancel', up);
-    el.addEventListener('pointerleave', (e) => { if (e.pointerType === 'mouse') this.cursor = null; });
+    el.addEventListener('lostpointercapture', (e) => { if (gesture === 'turn') up(e); });
+    el.addEventListener('pointerleave', (e) => {
+      if (e.pointerType !== 'mouse') return;
+      this.cursor = null;
+      if (el.style && !this.turnDrag) el.style.cursor = '';
+    });
     el.addEventListener('wheel', (e) => { e.preventDefault(); if (this.screen === 'battle' && !this.wadiRelief && !this.hud.actionMenu?.target) { this.zoomAt(e.clientX, e.clientY, Math.exp(-e.deltaY * (e.ctrlKey ? 0.01 : 0.0015))); this.fly = null; } }, { passive: false });
     for (const t of ['gesturestart', 'gesturechange']) document.addEventListener(t, (e) => e.preventDefault());      // iOS Safari: no page zoom
     const unlock = () => { if (this.sound) this.sound.unlock(); };
@@ -810,6 +878,7 @@ class App {
         return;
       }
       if (this.hud.actionMenu?.target) { this.hud.actionMenu.keydown(e); return; }
+      if (e.code === 'Escape' && this.turnDrag) { endTurnDrag(); return; }
       if (e.target?.closest?.('#terrain-perf')) return;
       if (e.target && e.target.matches && e.target.matches('input, select, textarea')) return;
       if (!e.repeat && (e.code === 'KeyO' || e.code === 'ContextMenu' || (e.shiftKey && e.code === 'F10'))) {
@@ -1033,9 +1102,10 @@ class App {
     if (running !== this.wasRunning) this.resetGpuTiming();
     this.wasRunning = running;
     const cursor = battle && (this.armed || this.losTool || this.mineMode || (this.deploying && g.wave)) ? this.cursor : null;
-    const state = running ? null : [g, this.screen, g.tickN, g.T.revision, this.viewRevision, this.deploying, this.paused,
+    const state = running ? null : [g, this.screen, g.tickN, g.T.revision, this.viewRevision, this.deploying, this.paused, this.armed,
       this.cam.x, this.cam.y, this.cam.zoom, cursor?.x, cursor?.y, this.dragUnit?.u.uid, this.dragUnit?.x, this.dragUnit?.y, this.deploymentPost,
-      this.faceDrag?.to[0], this.faceDrag?.to[1], this.hud.actionMenu.kind, this.hud.actionMenu.target, this.lanesOn, this.sightTarget];
+      this.faceDrag?.to[0], this.faceDrag?.to[1], this.turnDrag?.angle, this.turnDrag?.range,
+      this.hud.actionMenu.kind, this.hud.actionMenu.target, this.lanesOn, this.sightTarget];
     const dirty = !!state && (!this.staticView || state.some((value, i) => value !== this.staticView[i]));
     if (running) this.staticView = null;
     const pulse = battle && this.contactAlerts.pulses.length > 0; // includes the last draw that clears an expired pulse

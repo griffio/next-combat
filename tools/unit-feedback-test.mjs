@@ -68,6 +68,8 @@ class Element {
 const ids = [...fs.readFileSync(new URL('../index.html', import.meta.url), 'utf8').matchAll(/\bid="([^"]+)"/g)].map(m => m[1]);
 const elements = new Map(ids.map(id => [id, new Element()]));
 globalThis.document = { getElementById: id => { assert.ok(elements.has(id), `HUD refers to missing element ${id}`); return elements.get(id); } };
+const trigger = elements.get('ambush-range'), current = trigger.querySelector('[data-current-range]');
+trigger.options = [{ value: '' }, { value: '100' }, current];
 for (const [group, key, values] of [['speed', 'speed', ['0', '1', '2', '4']], ['fire-control', 'fire', ['free', 'ambush', 'hold']]]) {
   elements.get(group).buttons = values.map(value => { const e = new Element(); e.dataset[key] = value; return e; });
 }
@@ -90,6 +92,15 @@ assert.ok(elements.get('field-guide').querySelector('span').textContent.includes
 real.setFireMode(0, focus.id, 'ambush'); hud.update();
 assert.equal(hud.cards.get(focus.uid).st.textContent, 'Ambush 100m');
 assert.ok(!elements.get('field-guide').querySelector('span').textContent.includes('a casualty'));
+assert.ok(real.faceUnit(0, focus.id, null, 140).ok);
+hud.update();
+assert.equal(trigger.value, '140', 'a range picked with the arrow appears in the selector');
+assert.equal(current.textContent, '140 m');
+assert.equal(current.hidden, false);
+real.setFireMode(0, focus.id, 'ambush', 100);
+hud.update();
+assert.equal(trigger.value, '100');
+assert.equal(current.hidden, true);
 hud.app.lanesOn = true; hud.app.lanes = { teams: 2 }; hud.update();
 assert.equal(elements.get('btn-lanes').attrs['aria-pressed'], 'true');
 assert.ok(!elements.get('lanes-key').classList.contains('hidden'));

@@ -13,7 +13,7 @@ import { countWadiCasualties, wadiLullReport, wadiWaveSummaries } from '../sim/w
 import { canRestoreWadiPower, wadiPowerPhase } from '../sim/wadi-power.js';
 import { rosterHtml } from './roster.js';
 import { showBattleReview } from './debrief-map.js';
-import { ActionMenu } from './action-menu.js';
+import { ActionMenu, syncAmbushRange } from './action-menu.js';
 
 const $ = (id) => document.getElementById(id);
 const esc = (s) => String(s).replace(/[&<>"]/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;' }[c]));
@@ -460,8 +460,10 @@ export class Hud {
       b.disabled = !controlled.length; b.classList.toggle('on', !!controlled.length && controlled.every(u => u.fireMode === b.dataset.fire));
       b.setAttribute('aria-pressed', String(!!controlled.length && controlled.every(u => u.fireMode === b.dataset.fire)));
     }
-    $('ambush-range').disabled = !controlled.length;
-    $('ambush-range').value = controlled.length && controlled.every(u => u.ambushRange === controlled[0].ambushRange) ? String(controlled[0].ambushRange) : '';
+    const trigger = $('ambush-range');
+    trigger.disabled = !controlled.length;
+    const range = controlled.length && controlled.every(u => u.ambushRange === controlled[0].ambushRange) ? String(controlled[0].ambushRange) : '';
+    syncAmbushRange(trigger, range);
     if (this.rosterUid != null) this.drawRoster();
     const s = g.sides[app.side].arty;
     $('arty-n').textContent = s.left + (s.left && g.t < s.readyAt ? ` · ${Math.ceil(s.readyAt - g.t)}s` : '');

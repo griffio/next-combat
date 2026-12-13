@@ -8,6 +8,7 @@ import { F } from '../world/terrain.js';
 import { RULES, UNITS, VEHICLES, isVehicle, OK, W } from '../sim/data.js';
 import { sightLine } from './viewshed.js';
 import { artilleryAim } from '../sim/combat.js';
+import { ambushWaiting } from '../sim/fire-control.js';
 import { mortarAim } from '../sim/mortar.js';
 import { smokeThrowPlan } from '../sim/smoke.js';
 import { incomingFire } from '../sim/incoming-fire.js';
@@ -130,9 +131,15 @@ export class Overlay {
   resize(w, h, dpr) {
     this.w = w; this.h = h; this.dpr = dpr;
     const width = Math.round(w * dpr), height = Math.round(h * dpr);
-    if (this.c.width !== width || this.c.height !== height) { this.c.width = width; this.c.height = height; }
+    if (this.c.width !== width || this.c.height !== height) {
+      this.c.width = width; this.c.height = height; this.facingHandle = null;
+    }
   }
-  clear() { this.ctx.setTransform(1, 0, 0, 1, 0, 0); this.ctx.clearRect(0, 0, this.c.width, this.c.height); }
+  clear() {
+    this.facingHandle = null;
+    this.ctx.setTransform(1, 0, 0, 1, 0, 0);
+    this.ctx.clearRect(0, 0, this.c.width, this.c.height);
+  }
 
   draw(app) {
     const g = app.game, ctx = this.ctx, cam = app.cam, z = cam.zoom, k = app.k, me = app.side;
@@ -280,12 +287,15 @@ export class Overlay {
     }
 
     // units
+    const handleUnit = app.facingHandleUnit?.();
+    const turn = app.turnDrag?.u === handleUnit ? app.turnDrag : null;
     for (const u of g.units) {
       const own = u.side === me, seen = own || app.reveal || u.visT > t;
       if (!u.alive || !seen || u.carrierUid != null) continue;
       const x = X(ux(u)), y = Y(uy(u)), sel = app.selected.has(u.uid), c = COL[u.side];
       if (sel) {
-        this.orderMarks(app, u, X, Y, x, y);      // (the rings under its men are drawn with the men: gpu/scene.js)
+        const hasHandle = u === handleUnit;
+        this.orderMarks(app, u, X, Y, x, y, hasHandle ? turn : null, hasHandle);      // (the rings under its men are drawn with the men: gpu/scene.js)
         this.drawIncomingFire(app, u, x, y);
         const gun = u.kind === 'mortar' ? W.mortar : u.kind === 'humvee' ? W.mk19 : null;
         if (gun && (app.armed === 'fire' || app.armed === 'smoke')) {
@@ -364,6 +374,11 @@ export class Overlay {
         ctx.fillStyle = 'rgba(20,23,15,0.85)'; ctx.beginPath(); ctx.roundRect(x1 - w / 2, y1 - 30, w, 18, 3); ctx.fill();
         ctx.fillStyle = L.state === 'clear' ? '#9fc77a' : L.state === 'blocked' ? '#e8705a' : AMBER; ctx.fillText(txt, x1, y1 - 21);
       }
+    }
+    if (handleUnit) {
+      const u = handleUnit, facing = turn?.angle ?? u.heldFacing ?? (isVehicle(u.kind) ? u.dir : u.facing);
+      const range = ambushWaiting(u) ? turn?.range ?? u.ambushRange : null;
+      this.facingArrow(app, X(ux(u)), Y(uy(u)), facing, !!turn, u, range);
     }
   }
 
@@ -764,22 +779,65 @@ export class Overlay {
     ctx.globalAlpha = 1;
   }
 
-  ambushSector(app, u, x, y, facing) {
-    const ctx = this.ctx, angle = facing + (app.viewSign === -1 ? Math.PI : 0), r = u.ambushRange * app.cam.zoom;
-    ctx.save(); ctx.strokeStyle = AMBER; ctx.fillStyle = 'rgba(230,180,85,.045)'; ctx.lineWidth = 1.5; ctx.setLineDash([5, 6]);
-    ctx.beginPath(); ctx.moveTo(x, y); ctx.arc(x, y, r, angle - RULES.ambushArc, angle + RULES.ambushArc); ctx.closePath(); ctx.fill(); ctx.stroke();
-    ctx.setLineDash([]); ctx.font = '600 11px sans-serif'; ctx.fillStyle = AMBER;
-    const tx = x + Math.cos(angle) * r, ty = y + Math.sin(angle) * r;
-    ctx.strokeStyle = '#10170f'; ctx.lineWidth = 3;
-    ctx.strokeText(`TRIGGER LIMIT ${u.ambushRange} m`, tx, ty - 10); ctx.fillText(`TRIGGER LIMIT ${u.ambushRange} m`, tx, ty - 10); ctx.restore();
+  ambushSector(app, u, x, y, facing, { range = u.ambushRange, label = true, active = true } = {}) {
+    const ctx = this.ctx, angle = facing + (app.viewSign === -1 ? Math.PI : 0), r = range * app.cam.zoom;
+    ctx.save(); ctx.strokeStyle = active ? AMBER : INK; ctx.lineWidth = 1.5; ctx.setLineDash([5, 6]);
+    if (!active) ctx.globalAlpha = 0.5;
+    ctx.beginPath(); ctx.moveTo(x, y); ctx.arc(x, y, r, angle - RULES.ambushArc, angle + RULES.ambushArc); ctx.closePath();
+    if (active) { ctx.fillStyle = 'rgba(230,180,85,.045)'; ctx.fill(); }
+    ctx.stroke();
+    if (label) {
+      ctx.setLineDash([]); ctx.font = '600 11px sans-serif'; ctx.fillStyle = AMBER;
+      const tx = x + Math.cos(angle) * r, ty = y + Math.sin(angle) * r;
+      ctx.strokeStyle = '#10170f'; ctx.lineWidth = 3;
+      ctx.strokeText(`TRIGGER LIMIT ${range} m`, tx, ty - 10); ctx.fillText(`TRIGGER LIMIT ${range} m`, tx, ty - 10);
+    }
+    ctx.restore();
+  }
+
+  ambushRangeLabel(u, range, x, y, tx = null, ty = null) {
+    if (x < 0 || x > this.w || y < 0 || y > this.h) return;
+    const atTip = tx != null && tx >= 0 && tx <= this.w && ty >= 0 && ty <= this.h;
+    const state = u.sprung ? (u.ambushReport?.forced ? ' · Disrupted' : ' · Sprung') : '';
+    this.aimLabel([`Trigger ${range} m${state}`], atTip ? tx : x, atTip ? ty - 35 : y + 16, u.sprung ? INK : AMBER);
+  }
+
+  facingArrow(app, x, y, facing, preview, u = null, range = null) {
+    const ctx = this.ctx, angle = facing + (app.viewSign === -1 ? Math.PI : 0);
+    const dx = Math.cos(angle), dy = Math.sin(angle);
+    // Keep the drag handle near the unit at any zoom. The wedge shows the actual map distance.
+    const rangeScale = range == null ? 0 : 0.4;
+    const base = u ? Math.max(60, ((VEHICLES[u.kind]?.hullLength ?? 5.2) / 2) * app.cam.zoom + 25) : 35;
+    const r = range == null ? base : 60 + (range - RULES.ambushRangeLimits.min) * rangeScale;
+    const tx = x + r * dx, ty = y + r * dy;
+    const colour = preview ? '#fff' : range == null ? '#cfe6f7' : AMBER;
+    const tipX = u ? tx + 5 * dx : tx, tipY = u ? ty + 5 * dy : ty;
+    if (u) {
+      this.facingHandle = { u, x, y, tx, ty, angle: facing, range, rangeScale };
+      ctx.beginPath(); ctx.arc(tx, ty, 12, 0, 2 * Math.PI);
+      ctx.fillStyle = '#161b13'; ctx.fill();
+      ctx.strokeStyle = colour; ctx.lineWidth = 1.5; ctx.stroke();
+    }
+    ctx.beginPath(); ctx.moveTo(x + 18 * dx, y + 18 * dy); ctx.lineTo(tipX, tipY);
+    ctx.moveTo(tipX - 10 * dx + 5 * dy, tipY - 10 * dy - 5 * dx); ctx.lineTo(tipX, tipY);
+    ctx.lineTo(tipX - 10 * dx - 5 * dy, tipY - 10 * dy + 5 * dx);
+    ctx.strokeStyle = '#161b13'; ctx.lineWidth = 5; ctx.stroke();
+    ctx.strokeStyle = colour; ctx.lineWidth = 2; ctx.stroke();
+    if (u?.fireMode === 'ambush') this.ambushRangeLabel(u, range ?? u.ambushRange, x, y, tx, ty);
   }
 
   // a selected unit's order: the way it is going, what it fires on, what it faces
-  orderMarks(app, u, X, Y, x, y) {
+  orderMarks(app, u, X, Y, x, y, turn = null, hasHandle = false) {
     const ctx = this.ctx, o = u.order;
     if (app.deploying && app.dragUnit?.u.uid === u.uid) return;
     const aimingFlare = app.armed === 'flare' || app.armed === 'illumination' || app.hud?.actionMenu?.kind === 'flare';
-    if (!aimingFlare && u.fireMode === 'ambush' && !u.sprung && !u.fleeing && u.state !== 'broken') this.ambushSector(app, u, x, y, u.facing);
+    if (u.fireMode === 'ambush') {
+      const range = turn?.range ?? u.ambushRange;
+      if (!aimingFlare && !u.fleeing && u.state !== 'broken') {
+        this.ambushSector(app, u, x, y, turn?.angle ?? u.facing, { range, label: false, active: ambushWaiting(u) });
+      }
+      if (!hasHandle) this.ambushRangeLabel(u, range, x, y);
+    }
     if (u.path) {
       ctx.strokeStyle = o.type === 'rush' ? AMBER : o.type === 'sneak' ? '#9fc77a' : '#cfe6f7'; ctx.lineWidth = 1.5; ctx.setLineDash([5, 6]); ctx.globalAlpha = 0.85;
       ctx.beginPath(); ctx.moveTo(x, y); for (let i = u.pathI; i < u.path.length; i++) ctx.lineTo(X(u.path[i][0]), Y(u.path[i][1])); ctx.stroke(); ctx.setLineDash([]);
@@ -788,8 +846,9 @@ export class Overlay {
     if (o.type === 'fire' && o.fx !== null) {
       ctx.strokeStyle = '#e8705a'; ctx.lineWidth = 1.5; ctx.setLineDash([2, 6]); ctx.beginPath(); ctx.moveTo(x, y); ctx.lineTo(X(o.fx), Y(o.fy)); ctx.stroke(); ctx.setLineDash([]);
       ctx.beginPath(); ctx.arc(X(o.fx), Y(o.fy), 7, 0, 6.2832); ctx.stroke();
-    } else if (!u.path && !isVehicle(u.kind) && (o.type === 'defend' || o.type === 'hold')) {
+    } else if (!hasHandle && u.heldFacing == null && !u.path && !isVehicle(u.kind) && (o.type === 'defend' || o.type === 'hold')) {
       ctx.strokeStyle = 'rgba(207,230,247,0.7)'; ctx.lineWidth = 2; ctx.beginPath(); ctx.arc(x, y, 26, u.facing + (app.viewSign === -1 ? Math.PI : 0) - 0.7, u.facing + (app.viewSign === -1 ? Math.PI : 0) + 0.7); ctx.stroke();
     }
+    if (!hasHandle && u.heldFacing != null && !u.path) this.facingArrow(app, x, y, u.heldFacing, false);
   }
 }

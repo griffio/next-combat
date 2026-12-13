@@ -72,6 +72,17 @@ function place(bounds, width, height, x, y, from, obstacles, sheet, touchPoint) 
   return bestAbove ?? best;
 }
 
+export function syncAmbushRange(select, value) {
+  const current = select.querySelector('[data-current-range]');
+  const custom = value !== '' && !Array.from(select.options).some(option => option !== current && option.value === value);
+  current.hidden = current.disabled = !custom;
+  if (custom && current.value !== value) {
+    current.value = value;
+    current.textContent = `${value} m`;
+  }
+  if (select.value !== value) select.value = value;
+}
+
 export class ActionMenu {
   constructor(app) {
     this.app = app;
@@ -296,7 +307,7 @@ export class ActionMenu {
       for (const action of actions) this.syncAction(action, context);
       section.hidden = actions.every(({ button }) => button.hidden);
     }
-    if (this.range.value !== this.sourceRange.value) this.range.value = this.sourceRange.value;
+    syncAmbushRange(this.range, this.sourceRange.value);
     this.range.disabled = this.sourceRange.disabled;
     const active = document.activeElement;
     if (!this.panel.contains(active) || active.disabled || !active.getClientRects().length) this.cancel.focus({ preventScroll: true });

@@ -4,7 +4,7 @@
 import { makeRng, clamp, dist, lerp, smoothstep } from '../util.js';
 import { TacticalRoutes } from './routing.js';
 import { manObserver } from './sight.js';
-import { FIRE_MODES, supportsFireControl } from './fire-control.js';
+import { ambushWaiting, FIRE_MODES, supportsFireControl } from './fire-control.js';
 import { firingPositionTargets, firingPositionQuality } from './firing-position.js';
 import { F } from '../world/terrain.js';
 import { Nav, MC, vehicleNavClass } from './nav.js';
@@ -28,6 +28,8 @@ import { createWadiPower } from './wadi-power.js';
 
 const GOLD = 2.39996;
 const num = (v) => typeof v === 'number' && Number.isFinite(v);      // null, '' and undefined are not coordinates (+null is 0)
+const validAmbushRange = range => num(range) && range >= RULES.ambushRangeLimits.min && range <= RULES.ambushRangeLimits.max;
+const ambushRangeError = `ambush range must be ${RULES.ambushRangeLimits.min}–${RULES.ambushRangeLimits.max} m`;
 const STOOD = 12;      // a unit seen within this many metres of where it was first seen standing has not moved (contacts' still)
 const SPOT_EVERY = Math.round(RULES.spot.interval / RULES.dt), MORALE_EVERY = 5;      // in ticks: an accumulated float drifts a tick late
 const movementDestinationError = (flags, vehicle) => flags & F.WATER ? 'deep water: use a crossing'
@@ -245,11 +247,62 @@ export class Game {
     if (u.carrierUid != null) return { ok: false, why: 'unload the squad first' };
     if (!supportsFireControl(u)) return { ok: false, why: 'fire discipline is for infantry teams' };
     if (!FIRE_MODES.includes(mode)) return { ok: false, why: 'unknown fire discipline' };
-    if (range !== null && (!num(range) || range < 30 || range > 250)) return { ok: false, why: 'ambush range must be 30–250 m' };
+    if (range !== null && !validAmbushRange(range)) return { ok: false, why: ambushRangeError };
     u.fireMode = mode; u.sprung = false; u.ambushReport = null; u.order.ambush = mode === 'ambush';
     if (range !== null) u.ambushRange = range;
     for (const m of u.men) { m.target = null; m.pickT = 0; }
     return { ok: true };
+  }
+
+  faceCheck(side, id) {
+    const u = this.unit(side, id);
+    if (!u?.alive) return { ok: false, why: 'no such unit' };
+    if (this.over) return { ok: false, why: 'the battle has ended' };
+    if (u.carrierUid != null) return { ok: false, why: 'unload the squad first' };
+    if (u.state === 'broken' || u.fleeing) return { ok: false, why: 'broken: takes no orders until it rallies' };
+    if (u.immob) return { ok: false, why: 'immobilised: cannot turn' };
+    if (u.path || u.speed > 0.02 || u.resite) return { ok: false, why: 'stop the unit before turning' };
+    return { ok: true };
+  }
+
+  // Change direction and/or the waiting ambush's trigger range, keeping the order and fire discipline.
+  faceUnit(side, id, angle, range = null) {
+    const check = this.faceCheck(side, id);
+    if (!check.ok) return check;
+    if (!num(angle) && (angle !== null || range === null)) return { ok: false, why: 'choose a direction to face' };
+    const u = this.unit(side, id);
+    if (range !== null) {
+      if (!ambushWaiting(u)) return { ok: false, why: 'the unit is not waiting in ambush' };
+      if (!validAmbushRange(range)) return { ok: false, why: ambushRangeError };
+      u.ambushRange = range;
+    }
+    u.refused = null;
+    const deploying = !this.started && !this.tickN;
+    const fit = u.men.filter(m => m.state === OK);
+    if (!deploying && ambushWaiting(u)) for (const m of fit) { m.target = null; m.pickT = 0; }
+    if (angle === null) return check;
+    const facing = Math.atan2(Math.sin(angle), Math.cos(angle));
+    u.heldFacing = u.facing = facing;
+    if (isVehicle(u.kind)) {
+      if (deploying) {
+        u.dir = u.pdir = u.tdir = u.ptdir = facing;
+        syncPassengers(this, u);
+      }
+      return check;
+    }
+    const b = this.buildings[u.bld];
+    if (b && b.state < 2) {
+      const dx = Math.cos(facing), dy = Math.sin(facing);
+      this.takeWindows(u, b, fit, s => s[2] * dx + s[3] * dy);
+    }
+    for (const m of fit) {
+      if (b) m.crossingPath = null;
+      if (deploying) {
+        m.x = m.px = m.sx; m.y = m.py = m.sy; m.dir = facing;
+        m.inB = u.bld >= 0 && this.T.bldAt(m.x, m.y) === u.bld;
+      }
+    }
+    return check;
   }
 
   // ---- orders ------------------------------------------------------------------------------------------------
@@ -341,6 +394,7 @@ export class Game {
       u.path = null;
       if (ord.type !== 'fire') { u.settled = false; ord.x = u.x; ord.y = u.y; if (ord.type !== 'defend') ord.type = 'hold'; }
     }
+    if (goes || ord.type === 'defend') u.heldFacing = null;
     const mode = ord.type === 'fire' ? 'free' : o.type === 'sneak' ? 'hold' : o.ambush ? 'ambush' : u.fireMode;
     u.order = ord; u.refused = null; u.special = null;
     if (u.resite) u.resite = null;
@@ -391,8 +445,8 @@ export class Game {
       if (o === u || o.side !== side || !o.alive || o.carrierUid != null || (b && o.bld === b.id) || (prepared && o.position === prepared.position)) continue;
       if (dist(o.x, o.y, x, y) < (vehicle || isVehicle(o.kind) ? 9 : 5)) return { ok: false, why: `too close to ${o.id}` };
     }
-    const th = this.defaultThreat(side), out = { ok: true, bld: -1, places: [], facing: Math.atan2(th.y - y, th.x - x) };
-    if (prepared) return { ...out, ...prepared };
+    const th = this.defaultThreat(side), out = { ok: true, bld: -1, places: [], facing: u.heldFacing ?? Math.atan2(th.y - y, th.x - x) };
+    if (prepared) return { ...out, ...prepared, facing: u.heldFacing ?? prepared.facing };
     if (vehicle) return out;
     if (b) {
       if (b.capacity && !this.roomIn(b, u)) return { ok: false, why: `${b.name}: not enough places free` };
@@ -411,12 +465,13 @@ export class Game {
     if (!c.ok) return c;
     const u = this.unit(side, id);
     u.home = { x, y };
-    this.placeUnit(u, x, y, c.facing);
+    this.placeUnit(u, x, y, c.facing, u.heldFacing);
     return { ok: true };
   }
 
-  placeUnit(u, x, y, facing) {
+  placeUnit(u, x, y, facing, heldFacing = null) {
     u.x = u.px = x; u.y = u.py = y; u.path = null; u.facing = facing;
+    u.heldFacing = heldFacing;
     u.order = this.startOrder(u);
     if (isVehicle(u.kind)) {
       u.dir = u.pdir = u.tdir = u.ptdir = facing;
@@ -570,39 +625,46 @@ export class Game {
   }
 
   // ---- taking cover ------------------------------------------------------------------------------------------
+  takeWindows(u, b, fit, score) {
+    const T = this.T, key = (x, y) => Math.round(x) + ',' + Math.round(y), taken = new Set();
+    for (const m of this.men) if (m.state === OK && m.unit !== u && m.unit.bld === b.id) taken.add(key(m.sx, m.sy));
+    const windows = u.heldFacing != null && b.sideSlots ? [...b.slots, ...b.sideSlots] : b.slots;
+    const slots = windows.filter(s => !(T.flagsAt(s[0], s[1]) & F.ROCK) && !taken.has(key(s[0], s[1])))
+      .map(s => ({ s, v: score(s) })).sort((a, c) => c.v - a.v);
+    if (slots.length * 2 < fit.length || slots.length < Math.min(4, fit.length)) return false;
+    u.bld = b.id;
+    fit.forEach((m, i) => {
+      const s = slots[i % slots.length].s, back = i < slots.length ? 0 : 1.3, x = s[0] - s[2] * back, y = s[1] - s[3] * back;
+      [m.sx, m.sy] = (T.flagsAt(x, y) & F.ROCK) ? [s[0], s[1]] : [x, y];
+    });
+    return true;
+  }
+
   // The team stops here: in or beside a standing building its men take the windows that face the threat; anywhere
   // else each man picks the best cover within a few metres (Tarawa's findCover: golden-angle samples, scored by
   // what stands between the spot and the threat, the hollow it sits in, and the vegetation).
   settle(u) {
     const T = this.T, o = u.order;
-    const th = (o.fx !== null && o.type !== 'fire') ? { x: o.fx, y: o.fy } : (u.threat || this.defaultThreat(u.side));
+    const aiming = u.heldFacing != null;
+    const th = aiming ? { x: u.x + 400 * Math.cos(u.heldFacing), y: u.y + 400 * Math.sin(u.heldFacing) }
+      : (o.fx !== null && o.type !== 'fire') ? { x: o.fx, y: o.fy } : (u.threat || this.defaultThreat(u.side));
     const fit = u.men.filter(m => m.state === OK);
-    u.settled = true; u.position = -1; u.facing = Math.atan2(th.y - u.y, th.x - u.x);
+    u.settled = true; u.position = -1; u.facing = u.heldFacing ?? Math.atan2(th.y - u.y, th.x - u.x);
     const prepared = this.positionPlan(u, u.x, u.y, true);
     if (prepared && prepared.ok) {
       u.position = prepared.position; u.bld = -1;
       // Face may be changed deliberately; the earth bank stays in its built direction.
-      if (o.fx === null) u.facing = prepared.facing;
+      if (!aiming && o.fx === null) u.facing = prepared.facing;
       fit.forEach((m, i) => { [m.sx, m.sy] = prepared.places[i]; });
       return;
     }
     const firingTargets = firingPositionTargets(T, u, th);
     const b = this.buildingNear(u.x, u.y, o.type === 'defend' || o.type === 'hold' ? 6 : 0);
     if (b && (!b.capacity || this.roomIn(b, u))) {
-      const taken = new Set();
-      for (const m of this.men) if (m.state === OK && m.unit !== u && m.unit.bld === b.id) taken.add(Math.round(m.sx) + ',' + Math.round(m.sy));
       const dx = th.x - b.x, dy = th.y - b.y, dl = Math.hypot(dx, dy) || 1;
-      const slots = b.slots.filter(s => !(T.flagsAt(s[0], s[1]) & F.ROCK) && !taken.has(Math.round(s[0]) + ',' + Math.round(s[1]))).map(s => ({ s,
-        v: (s[2] * dx + s[3] * dy) / dl + this.rng() * 0.3 + (fit.length ? RULES.firingPosition.window * firingPositionQuality(T, fit[0], s[0], s[1], firingTargets, true) : 0) })).sort((a, c) => c.v - a.v);
       // a window each while they last; the rest of a big squad stand a pace behind a window, inside, as its reserve
-      if (slots.length * 2 >= fit.length && slots.length >= Math.min(4, fit.length)) {
-        u.bld = b.id;
-        fit.forEach((m, i) => {
-          const s = slots[i % slots.length].s, back = i < slots.length ? 0 : 1.3, x = s[0] - s[2] * back, y = s[1] - s[3] * back;
-          [m.sx, m.sy] = (T.flagsAt(x, y) & F.ROCK) ? [s[0], s[1]] : [x, y];
-        });
-        return;
-      }
+      if (this.takeWindows(u, b, fit, s => (s[2] * dx + s[3] * dy) / dl
+        + (aiming ? 0 : this.rng() * 0.3 + (fit.length ? RULES.firingPosition.window * firingPositionQuality(T, fit[0], s[0], s[1], firingTargets, true) : 0)))) return;
     }
     u.bld = -1;
     // In the open the team keeps its formation, facing the threat: each man takes the place nearest him, and the
@@ -695,7 +757,7 @@ export class Game {
           m.crossingPath = this.nav.find(MC.INF, m.x, m.y, blocked ? u.x : m.sx, blocked ? u.y : m.sy);
           m.moving = false;
         }
-      } else if (!m.target && this.t - m.firedT > 2 && u.bld < 0) {      // halted with nothing to shoot at, he turns to face the way his team faces
+      } else if (!m.target && this.t - m.firedT > 2 && (u.bld < 0 || u.heldFacing != null)) {      // halted with nothing to shoot at, he turns with his team
         const turn = Math.atan2(Math.sin(u.facing - m.dir), Math.cos(u.facing - m.dir));
         m.dir += clamp(turn, -3 * dt, 3 * dt);
       }

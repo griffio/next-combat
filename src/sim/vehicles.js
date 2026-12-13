@@ -27,6 +27,7 @@ export function vehicleOrder(g, u, ord, refuse) {
     const end = path[path.length - 1]; ord.x = end[0]; ord.y = end[1];
     u.path = path; u.pathI = 1;
   } else { u.path = null; if (ord.type !== 'fire') { ord.x = u.x; ord.y = u.y; } }
+  if (goes || ord.type === 'defend' || ord.type === 'fire') u.heldFacing = null;
   u.order = ord; u.refused = null; u.volley = null;
   return { ok: true };
 }
@@ -158,7 +159,8 @@ function stepTank(g, u, dt) {
   if ((!u.path || duel) && !u.immob && u.speed < 0.3) {
     const tk = g.units.find(e => e.side !== u.side && e.kind === 'tank' && e.alive && e.visT > g.t);
     const to = tk || (o.fx !== null && o.fx !== undefined ? { x: o.fx, y: o.fy } : null);
-    if (to && dist(u.x, u.y, to.x, to.y) > 5) u.dir = turnToward(u.dir, Math.atan2(to.y - u.y, to.x - u.x), TANK.turn * dt);
+    const facing = u.heldFacing ?? (to && dist(u.x, u.y, to.x, to.y) > 5 ? Math.atan2(to.y - u.y, to.x - u.x) : null);
+    if (facing != null) u.dir = turnToward(u.dir, facing, TANK.turn * dt);
   }
 
   // lay and fire
@@ -231,6 +233,7 @@ export function stepVehicle(g, u, dt) {
   if (u.kind === 'tank') { stepTank(g, u, dt); return; }
   const spec = VEHICLES[u.kind];
   drive(g, u, spec, dt);
+  if (!u.path && !u.immob && u.speed <= 0.02 && u.heldFacing != null) u.dir = turnToward(u.dir, u.heldFacing, spec.turn * dt);
   if (u.crew) { stepTechnical(g, u, spec, dt); return; }
   if (u.kind !== 'humvee') return;
   u.cdMain = Math.max(0, u.cdMain - dt);

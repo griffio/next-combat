@@ -52,7 +52,7 @@ export function loadRifle(g, carrier, squad) {
   if (!check.ok) return check;
   carrier.passengerUid = squad.uid; squad.carrierUid = carrier.uid;
   Object.assign(squad, { fit: check.fit.length, path: null, bld: -1, position: -1, moving: false, haltUntil: 0, low: false,
-    settled: false, visT: -1, glimpseAt: null, refused: null, threat: null });
+    settled: false, heldFacing: null, visT: -1, glimpseAt: null, refused: null, threat: null });
   for (const m of check.fit) Object.assign(m, { inB: false, moving: false, target: null, crossingPath: null, visT: -1, glimpseAt: null, pickT: 0, aimT: 0 });
   syncPassengers(g, carrier);
   squad.order = g.startOrder(squad);

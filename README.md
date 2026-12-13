@@ -200,7 +200,7 @@ It burns for 16 seconds. Infantry on either side are suppressed while inside and
 if they stay in the fire for several seconds.
 
 Tap a unit or its card, then tap the ground (or an enemy) and pick an order. The player, the scripted commander and
-the LLM all give the same orders.
+the LLM share the movement and combat orders.
 
 | Order | Key | What the team does |
 |---|---|---|
@@ -606,6 +606,10 @@ right are along the line from the tube to the target); the words are `VOICE` in 
   in the top bar when a mission is available. Right-click is Move, or Fire on an enemy.
   Keys for direct orders are M move, N sneak, R rush, D defend, A set ambush, F fire, S smoke, H stop,
   G artillery, and V B I formation.
+- **Facing:** select a stopped unit, drag the circled tip of its arrow, and release. A garrison takes available
+  windows facing the new direction. For a unit waiting in ambush, drag the tip in or out to change the trigger
+  range in 10 m steps. The wedge previews the range and direction as you drag. This also works during deployment.
+  A sprung or disrupted ambush shows its configured range in a muted outline when selected.
 - **View:** drag to pan, scroll or pinch to zoom; tap a flag's name at the top to go to it. The minimap (bottom
   right; the Map button or Z hides it) shows the flags in their owners' colours, your units, the enemy units your
   men see or saw lately, fire missions and the outline of the main view; press or drag on it to move the view.
