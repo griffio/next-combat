@@ -2,6 +2,7 @@
 """Pre-render the game's top-down sprites (soldiers, tanks, trees) with a tiny 2.5-D software renderer.
 
   python3 tools/render_sprites.py          # writes assets/atlas/{atlas_a.webp, atlas_n.webp, manifest.json}
+  python3 tools/render_sprites.py --wadi-only  # rebuilds just the Wadi strip and its manifest entries
 
 Everything is modelled procedurally from simple solids (tubes, bevelled prisms, ellipsoids) composited into a
 height buffer seen from straight above, 2x supersampled. Outputs, per sprite:
@@ -1059,13 +1060,32 @@ def trees():
 
 
 # --------------------------------------------------------------------------------------------- Wadi variants
+def load_pixelcore(S):
+    # The checked-in bake is sufficient to rebuild the atlas.
+    S.half = (S.wm / 2, S.hm / 2)
+    S.meta['localRelief'] = True
+    for channel in ('a', 'n'):
+        file = os.path.join(OUT, 'pixelcore', f'{S.name}_{channel}.png')
+        with Image.open(file) as source:
+            if source.size != (S.W // SS, S.H // SS) or source.mode != 'RGBA':
+                raise ValueError(f'{file} does not match the RGBA sprite slot')
+            setattr(S, f'img_{channel}', source.copy())
+    return S
+
+
 def wadi_soldiers():
     sprites = []
     for i, (side, weapons) in enumerate(WADI_WEAPONS.items()):
         seed = 2100 + 100 * i
         for j, stance in enumerate(SOL_STANCES):
-            sprites += [soldier_body(f'wadi_sol_{side}_{stance}_{weapon}', side, stance, weapon, seed + 10*j + k)
-                        for k, weapon in enumerate(weapons)]
+            for k, weapon in enumerate(weapons):
+                name = f'wadi_sol_{side}_{stance}_{weapon}'
+                if side == 'marine' and weapon == 'rifle':
+                    S = _sol_sprite(name, stance)
+                    S.meta = dict(kind='soldier', unit=SOL_UNIT_PRONE if stance == 'prone' else SOL_UNIT)
+                    sprites.append(load_pixelcore(S))
+                else:
+                    sprites.append(soldier_body(name, side, stance, weapon, seed + 10*j + k))
             sprites += [soldier_legs(f'wadi_legs_{side}_{stance}_{f}', side, stance, f, seed + 10*j + 4 + f)
                         for f in range(3)]
         sprites += [soldier_down(f'wadi_sol_{side}_down_{v}', side, v, seed + 35 + v) for v in range(2)]
@@ -1074,36 +1094,11 @@ def wadi_soldiers():
 
 def wadi_pickup():
     length, width = 4.9, 2.38
-    S = Sprite('wadi_technical_hull', length, width, 44, pad=0.22)
-    steel, tyre, bed = (0.27, 0.25, 0.22), (0.13, 0.125, 0.115), (0.32, 0.27, 0.22)
-    body = paint((0.73, 0.68, 0.52), None, 2401, 0.36)
-    for side in (-1, 1):
-        for x in (-1.48, 1.51):
-            S.box(x, side * 0.99, 0.44, 0.19, 0, 0.82, 0.10, tyre)
-            S.box(x, side * 0.82, 0.57, 0.21, 0, 1.02, 0.08, body)
-        S.box(-1.48, side * 0.77, 0.79, 0.105, 0, 1.09, 0.042, body)
-        S.box(1.99, side * 0.54, 0.17, 0.15, 0, 1.18, 0.04, (0.82, 0.75, 0.53))
-        S.box(-2.20, side * 0.66, 0.08, 0.12, 0, 1.10, 0.024, (0.43, 0.17, 0.12))
-        S.box(0.82, side * 0.96, 0.11, 0.13, 0, 1.33, 0.025, steel)
-    S.box(-0.03, 0, 2.20, 0.83, 0, 0.68, 0.09, steel)
-    S.box(-1.49, 0, 0.75, 0.68, 0, 0.76, 0.035, bed)
-    for y in (-0.48, -0.24, 0, 0.24, 0.48):
-        S.box(-1.44, y, 0.64, 0.017, 0, 0.78, 0.006, steel)
-    S.box(-2.22, 0, 0.10, 0.72, 0, 1.09, 0.04, body)
-    S.box(1.54, 0, 0.72, 0.78, 0, 1.15, 0.10, body)
-    S.box(2.26, 0, 0.06, 0.45, 0, 1.1, 0.018, steel)
-    S.box(0.54, 0, 0.68, 0.80, 0, 1.39, 0.095, (0.20, 0.27, 0.28))
-    S.box(0.36, 0, 0.49, 0.75, 0, 1.58, 0.10, body)
-    S.disk(-1.27, 0, 0.23, 0, 0.88, 0.04, steel)
-    S.meta = dict(kind='hull', len=length, wid=width, pivot=[-1.27, 0])
-
-    gun = Sprite('wadi_technical_turret', 2.55, 1.08, 50, pad=0.12)
-    gun.disk(0, 0, 0.21, 0, 1.35, 0.052, steel)
-    gun.box(0.12, 0, 0.41, 0.13, 0, 1.78, 0.034, (0.15, 0.16, 0.15))
-    gun.box(0.06, -0.19, 0.23, 0.13, 0, 1.68, 0.024, (0.41, 0.39, 0.28))
-    gun.tube((0.43, 0), (1.15, 0), 0.059, 0.034, 1.73, 1.73, steel)
-    gun.meta = dict(kind='turret')
-    return [S.finish(0.07, 2401), gun.finish(0.04, 2402)]
+    hull = Sprite('wadi_technical_hull', length, width, 44, pad=0.22)
+    hull.meta = dict(kind='hull', len=length, wid=width, pivot=[-1.27, 0])
+    turret = Sprite('wadi_technical_turret', 2.55, 1.08, 50, pad=0.12)
+    turret.meta = dict(kind='turret')
+    return [load_pixelcore(hull), load_pixelcore(turret)]
 
 
 def wadi_scenery():
@@ -1116,6 +1111,11 @@ def wadi_scenery():
         draw(S)
         S.meta = dict(kind='prop', len=w, wid=h)
         sprites.append(S.finish(0.07, len(sprites) + 2450))
+
+    def pixelcore_prop(name, w, h, ppm):
+        S = Sprite('wadi_' + name, w, h, ppm, pad=0.12)
+        S.meta = dict(kind='prop', len=w, wid=h)
+        return load_pixelcore(S)
 
     def bastion(S):
         for i in range(8):
@@ -1161,15 +1161,6 @@ def wadi_scenery():
         for j in range(7):
             S.box(0.91, (j - 3) * 0.265 - 0.79, 0.96, 0.028, 0, 2.115, 0.016, steel)
 
-    def containers(S):
-        for side, colour in [(-1, (0.51, 0.38, 0.25)), (1, (0.45, 0.48, 0.38))]:
-            y = side * 1.21
-            S.box(0, y, 4.75, 1.13, 0, 1.68, 0.065, colour)
-            for i in range(26):
-                S.box((i - 12.5) * 0.345, y, 0.077, 0.94, 0, 1.71, 0.024, scale(colour, 0.85 + (i % 5)*0.055))
-            for end in (-1, 1):
-                S.box(end * 4.67, y, 0.10, 1.08, 0, 1.72, 0.025, scale(colour, 0.7))
-
     def wire(S):
         for y in (-0.51, 0.51):
             S.tube((-3.22, y), (3.22, y), 0.024, 0.024, 0.34, 0.34, steel)
@@ -1188,7 +1179,7 @@ def wadi_scenery():
     prop('barrier', 8.4, 1.7, barrier)
     prop('tower', 5.3, 5.3, tower)
     prop('hut', 7.7, 4.5, hut)
-    prop('container', 9.5, 4.7, containers)
+    sprites.append(pixelcore_prop('container', 9.5, 4.7, 25))
     prop('wire', 6.5, 1.65, wire, 32)
     for v in range(2):
         rng = random.Random(2470 + v)
@@ -1203,6 +1194,9 @@ def wadi_scenery():
                     ex, ey = x + reach * math.cos(a), y + reach * math.sin(a)
                     S.tube((x, y), (ex, ey), 0.05, 0.014, z - j * 0.07, z - 0.24, leaf)
         prop(f'cane_{v}', 2.9, 2.0, cane, 32)
+    sprites.extend([pixelcore_prop('bunker', 16, 11, 12),
+                    pixelcore_prop('gate_bastion', 12.6, 5, 15),
+                    pixelcore_prop('floodlight', 3.4, 2.8, 15)])
     return sprites
 
 
@@ -1219,7 +1213,8 @@ def expected_names():
         n += [f'wadi_sol_{side}_{stance}_{weapon}' for stance in SOL_STANCES for weapon in weapons]
         n += [f'wadi_legs_{side}_{stance}_{f}' for stance in SOL_STANCES for f in range(3)]
         n += [f'wadi_sol_{side}_down_{v}' for v in range(2)]
-    n += ['wadi_' + name for name in ('technical_hull', 'technical_turret', 'bastion', 'sandbags', 'barrier', 'tower', 'hut', 'container', 'wire', 'cane_0', 'cane_1')]
+    n += ['wadi_' + name for name in ('technical_hull', 'technical_turret', 'bastion', 'gate_bastion', 'bunker', 'floodlight',
+                                     'sandbags', 'barrier', 'tower', 'hut', 'container', 'wire', 'cane_0', 'cane_1')]
     return n
 
 
@@ -1267,14 +1262,20 @@ def write_wadi_strip(manifest):
     bottom = max(round((s['uv'][1] + s['uv'][3]) * h) for s in manifest['sprites'].values())
     top = (bottom + 12 + 15) // 16 * 16
     height = h - top
-    sprites = sorted(wadi_soldiers() + wadi_pickup() + wadi_scenery(), key=lambda s: -s.img_a.height)
-    positions, _ = _shelves(sprites, w)
+    sprites = sorted(wadi_soldiers() + wadi_pickup() + wadi_scenery(),
+                     key=lambda s: -(s.img_a.width * s.img_a.height))
+    gutter = 6
+    skyline = np.zeros(w, np.int32)
     albedo = Image.new('RGBA', (w, height), (96, 104, 76, 0))
     normal = Image.new('RGBA', (w, height), (128, 128, 0, 255))
     for sprite in sprites:
-        x, y = positions[sprite.name]
         sw, sh = sprite.img_a.size
-        if y + sh > height: raise SystemExit('Wadi sprites do not fit the free atlas rows')
+        span = sw + gutter
+        levels = np.lib.stride_tricks.sliding_window_view(skyline, span).max(axis=1)
+        left = int(levels.argmin())
+        x, y = left + gutter // 2, int(levels[left]) + gutter // 2
+        if y + sh + gutter // 2 > height: raise SystemExit('Wadi sprites do not fit the free atlas rows')
+        skyline[left:left + span] = y + sh + gutter // 2
         albedo.paste(sprite.img_a, (x, y))
         normal.paste(sprite.img_n, (x, y))
         manifest['sprites'][sprite.name] = {'uv': [x / w, (top + y) / h, sw / w, sh / h],
@@ -1286,6 +1287,17 @@ def write_wadi_strip(manifest):
 
 def main():
     os.makedirs(OUT, exist_ok=True)
+    manifest_file = os.path.join(OUT, 'manifest.json')
+    if sys.argv[1:] == ['--wadi-only']:
+        with open(manifest_file) as file:
+            manifest = json.load(file)
+        manifest['sprites'] = {name: entry for name, entry in manifest['sprites'].items()
+                               if not name.startswith('wadi_')}
+        write_wadi_strip(manifest)
+        with open(manifest_file, 'w') as file:
+            json.dump(manifest, file, indent=1)
+        print('Wadi sprites done')
+        return
     sp = trees(); print('trees', len(sp))
     sp += tanks(); print('tanks done')
     sp += soldiers(); print('soldiers done')
@@ -1299,7 +1311,7 @@ def main():
     print('repaints', apply_saved(A, man))
     A.save(os.path.join(OUT, 'atlas_a.webp'), quality=90, method=6, exact=True)    # exact: keep the colour bled under alpha 0
     N.save(os.path.join(OUT, 'atlas_n.webp'), lossless=True, method=4)
-    with open(os.path.join(OUT, 'manifest.json'), 'w') as f: json.dump(man, f, indent=1)
+    with open(manifest_file, 'w') as f: json.dump(man, f, indent=1)
     print('atlas', man['size'], 'sprites', len(man['sprites']))
 
 

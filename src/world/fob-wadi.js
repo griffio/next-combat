@@ -217,9 +217,13 @@ function buildCompound(T, oldQalat) {
   for (const [x, y] of TOWERS) {
     T.stampCircle(x, y, 8, (k, d) => { T.ground[k] += WADI_FOB.towerPlatform * (1 - smoothstep(0.83, 1, d)); });
   }
-  const wallSections = WALL_RUNS.flatMap((wall, i) => wallBays(wall).map(definition => ({
-    definition, post: positions[NESTS.length + i].id,
-  })));
+  const wallSections = WALL_RUNS.flatMap((wall, i) => {
+    const bays = wallBays(wall);
+    const gateEnd = wall.y < TOC.y ? bays.length - 1 : 0;
+    return bays.map((definition, bay) => ({
+      definition, post: positions[NESTS.length + i].id, eastGate: wall.dx > 0 && bay === gateEnd,
+    }));
+  });
   const buildings = stampBuildings(T, [
     ...oldQalat, ...COMPOUND,
     ...TOWERS.map(([x, y, name]) => [x, y, 6, 6, 0, 2.1, 'tower', name]),
@@ -237,7 +241,9 @@ function buildCompound(T, oldQalat) {
       T.stampRect(b.x, b.y, b.w, b.h, b.rot, k => { T.flags[k] |= F.ROCK; });
       if (b.kind === 'bastion') {
         b.hp = b.hp0 = WADI_FOB.wallHP;
-        b.wallPost = wallSections[b.id - firstWall].post;
+        const section = wallSections[b.id - firstWall];
+        b.wallPost = section.post;
+        if (section.eastGate) b.art = 'gate_bastion';
         crenellate(T, b);
       }
     }

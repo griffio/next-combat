@@ -4,7 +4,7 @@ import { InstanceList, IFLOATS } from './renderer.js';
 import { COVER_COLORS, COVER_TILE, groundCover, SCENERY_SHAPE } from './ground-detail.js';
 import { FX } from './fx.js';
 import { K } from '../kinds.js';
-import { DEAD, DOWN, VEHICLES, W, STANCE_H, RULES } from '../sim/data.js';
+import { DEAD, DOWN, VEHICLES, W, STANCE_H, RULES, WADI_POWER } from '../sim/data.js';
 import { flarePoseAt } from '../sim/flares.js';
 import { fixedLightFactorAt, fixedLightStrengthAt, wreckFireIntensityAt } from '../sim/light.js';
 import { normAngle, clamp, smoothstep, makeRng } from '../util.js';
@@ -18,7 +18,7 @@ const PROP_SPRITES = { crates: 'prop_farm_crates', barrels: 'prop_farm_barrels',
 const VEHICLE_PARTS = { tank: ['hull', 'turret'], apc: ['hull'], humvee: ['hull', 'turret'] };
 const WADI_WEAPONS = { marine: ['rifle', 'sniper', null, 'hmg'], fighter: ['rifle', null, 'rocket'] };
 const WADI_SIDES = Object.keys(WADI_WEAPONS);
-const WADI_ART = ['bastion', 'sandbags', 'barrier', 'tower', 'hut', 'container', 'wire', 'cane_0', 'cane_1'];
+const WADI_ART = ['bastion', 'gate_bastion', 'bunker', 'floodlight', 'sandbags', 'barrier', 'tower', 'hut', 'container', 'wire', 'cane_0', 'cane_1'];
 // Match the wheeled vehicles to the tank's current rendered length, then give the tank a 20% visual increase.
 const VEHICLE_RENDER_SCALE = { tank: 1.2, apc: 9.1 / 6.8, humvee: 9.1 / 4.9, technical: 9.1 / 4.9 };
 // every sprite name this renderer asks the atlas for
@@ -82,9 +82,10 @@ const ROOFS = {
 const NAMED = { Farmhouse: ['roof_thatch', 0.95, 1, 1 | 2 | 8 | THATCH], Cottage: ['roof_thatch', 0.92, 0, 1 | THATCH], Barn: ['roof_tin', 0.55, 0, 0], 'South Barn': ['roof_tile', 0.60, 0, 8] };
 const frac = (v) => v - Math.floor(v);
 const hash = (a, b) => frac(Math.sin(a * 12.9898 + b * 78.233) * 43758.5453);
+const atlasKind = sprite => sprite.localRelief ? K.LIT_ATLAS : K.ATLAS;
 
 function drawArt(list, sprite, x, y, w, h, rot, alpha, wear = 0, crown = 0) {
-  list.push(x, y, sprite.hx * w / sprite.len, sprite.hy * h / sprite.wid, rot, K.ATLAS,
+  list.push(x, y, sprite.hx * w / sprite.len, sprite.hy * h / sprite.wid, rot, atlasKind(sprite),
     -wear, crown, 1, 1, 1, alpha, ...sprite.uv);
 }
 
@@ -152,7 +153,7 @@ export class Scene {
       if (!raw) { missing.push(name); return null; }
       // hull: len = modelled length (m), pivot = turret ring ahead of the sprite centre; tree: R = crown radius
       return { uv: raw.uv, hx: raw.half[0], hy: raw.half[1], unit: raw.unit || 0, len: raw.len || raw.half[0] * 1.76, wid: raw.wid || raw.half[1] * 2, shift: raw.shift || 0,
-        pivot: Array.isArray(raw.pivot) ? raw.pivot[0] : 0, R: raw.r || raw.half[0] * 0.9 };
+        pivot: Array.isArray(raw.pivot) ? raw.pivot[0] : 0, R: raw.r || raw.half[0] * 0.9, localRelief: raw.localRelief };
     };
     const infantry = (sides, prefix, weaponsFor) => ({
       body: sides.map(s => STANCES.map(st => weaponsFor(s).map(w => w ? get(`${prefix}sol_${s}_${st}_${w}`) : null))),
@@ -314,6 +315,12 @@ export class Scene {
       }
     }
 
+    const gateLamp = wadiArt?.floodlight && g.fixedLights?.find(source => source.id === WADI_POWER.lamp);
+    if (gateLamp && inView(gateLamp.x, gateLamp.y, 3)) {
+      const fixture = wadiArt.floodlight;
+      drawArt(A, fixture, gateLamp.x, gateLamp.y, fixture.len, fixture.wid, 0, 1);
+    }
+
     // ---- shadow casters: trees, props, and buildings
     { const d = this.shadowStatic.data;
       for (let i = 0; i < this.shadowStatic.n; i++) {
@@ -376,10 +383,10 @@ export class Scene {
       const damage = vehicleDamage(u), finish = wreck ? 1 : -damage.wear;
       if (hull) {
         const k = spec.hullLength / hull.len * vs, ox = -hull.shift * k;
-        A.push(x + ca * ox, y + sa * ox, hull.hx * k, hull.hy * k, dir, K.ATLAS, finish, -2 + damage.track * 0.25, 1, 1, 1, 1, ...hull.uv);
+        A.push(x + ca * ox, y + sa * ox, hull.hx * k, hull.hy * k, dir, atlasKind(hull), finish, -2 + damage.track * 0.25, 1, 1, 1, 1, ...hull.uv);
         if (tur) {
           const off = hull.pivot * k, back = (u.recoil || 0) * 0.45 * k;
-          A.push(x + ca * off - Math.cos(tdir) * back, y + sa * off - Math.sin(tdir) * back, tur.hx * k, tur.hy * k, tdir, K.ATLAS, finish, -2, 1, 1, 1, 1, ...tur.uv);
+          A.push(x + ca * off - Math.cos(tdir) * back, y + sa * off - Math.sin(tdir) * back, tur.hx * k, tur.hy * k, tdir, atlasKind(tur), finish, -2, 1, 1, 1, 1, ...tur.uv);
         }
       }
       if (!wreck) xr1 = A.n;
@@ -444,7 +451,7 @@ export class Scene {
       const body = uniforms.body[m.side][st][WI[m.w] ?? 0] || uniforms.body[m.side][st][0], c = soldierTint[m.side], lc = m.w === 'lmg' ? COMMANDO_TINT : c;
       const ph = m.moving ? Math.sin(m.anim * 3.0) : 0, legs = uniforms.legs[m.side][st][Math.abs(ph) < 0.35 ? 0 : ph > 0 ? 1 : 2];
       if (legs) { const k = legs.unit ? size * (st === 2 ? 1.25 : 1) / legs.unit : size * SOL_LIFE; A.push(x, y, legs.hx * k, legs.hy * k, m.dir, K.ATLAS, 2, 0, lc[0], lc[1], lc[2], 1, legs.uv[0], legs.uv[1], legs.uv[2], legs.uv[3]); }
-      if (body) { const k = body.unit ? size * (st === 2 ? 1.25 : 1) / body.unit : size * SOL_LIFE; A.push(x, y, body.hx * k, body.hy * k, m.dir, K.ATLAS, 2, 0, c[0], c[1], c[2], 1, body.uv[0], body.uv[1], body.uv[2], body.uv[3]); }
+      if (body) { const k = body.unit ? size * (st === 2 ? 1.25 : 1) / body.unit : size * SOL_LIFE; A.push(x, y, body.hx * k, body.hy * k, m.dir, atlasKind(body), 2, 0, c[0], c[1], c[2], 1, body.uv[0], body.uv[1], body.uv[2], body.uv[3]); }
     }
     const xs1 = A.n;
 
@@ -466,7 +473,7 @@ export class Scene {
       if (a !== target) this.roofFading = true;
       const R = this.roofs[b.id], h1 = hash(b.id, 1.3), h2 = hash(b.id, 5.9), v = 0.9 + h1 * 0.2;
       const damage = b.state === 1 ? clamp(1 - b.hp / b.hp0, 0.5, 1) : 0;
-      const art = wadiArt?.[b.kind];
+      const art = wadiArt?.[b.art ?? b.kind] ?? wadiArt?.[b.kind];
       if (art) {
         drawArt(A, art, b.x, b.y, b.w, b.h, b.rot, a, damage);
         if (b.parapetBlocks && wadiArt.sandbags) for (const { x, y, w, h } of b.parapetBlocks) {
@@ -573,6 +580,10 @@ export class Scene {
       const size = Math.max(fixedRules.glowRadius, fixedRules.glowPixels * pxm);
       if (inView(source.x, source.y, size)) {
         D.push(source.x, source.y, size, size, 0, K.GLOW, 0, 0, ...source.tint, fixedRules.alpha * strength / source.strength);
+        if (source === gateLamp) {
+          const lens = Math.max(0.9, 3 * pxm);
+          D.push(source.x, source.y, lens, lens, 0, K.GLOW, 0, 0, ...source.tint, 0.75 * strength / source.strength);
+        }
       }
     }
 

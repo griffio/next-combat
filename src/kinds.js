@@ -6,6 +6,7 @@ export const K = {
   RING: 13,                                                                     // alpha pass: a selection ring on the ground
   MATERIAL_SPRITE: 15,                                                          // alpha pass: standalone prop in the material array
   GROUND_DETAIL: 16, SCENERY_PROP: 17,                                          // alpha pass: procedural ground cover and props
+  LIT_ATLAS: 18,                                                                 // alpha pass: atlas with directional local lighting
 };
 // Decal kinds (drawn once into the persistent ground decal texture)
 export const DK = { CRATER: 0, SCORCH: 1, TRACK: 2, DUST: 3 };

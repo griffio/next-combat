@@ -33,13 +33,13 @@ function webpSize(buffer) {
   throw new Error(`unknown WebP chunk ${type}`);
 }
 
-assert.equal(MAT_LAYERS, 24);
-assert.equal(MAT_FALLBACK.length, 24, 'the fallback material array has the same layer count');
-assert.deepEqual(WADI_LAYERS, { alluvium: 20, scree: 21, gravel: 22, track: 23 });
+assert.equal(MAT_LAYERS, 25);
+assert.equal(MAT_FALLBACK.length, MAT_LAYERS, 'the fallback material array has the same layer count');
+assert.deepEqual(WADI_LAYERS, { alluvium: 20, scree: 21, gravel: 22, track: 23, gateGrit: 24 });
 assert.equal(manifest.size, 512);
-assert.equal(manifest.materials.length, 24);
+assert.equal(manifest.materials.length, MAT_LAYERS);
 assert.deepEqual(manifest.materials.slice(0, 20).map(m => m.name), first20, 'existing layer indices are unchanged');
-assert.deepEqual(manifest.materials.slice(20).map(m => m.name), wadi, 'Wadi materials occupy the four appended layers');
+assert.deepEqual(manifest.materials.slice(20).map(m => m.name), [...wadi, 'wadi_gate_grit'], 'Wadi materials retain their original indices');
 
 for (const [i, name] of wadi.entries()) {
   const entry = manifest.materials[20 + i];
@@ -55,9 +55,18 @@ for (const [i, name] of wadi.entries()) {
     assert.deepEqual(webpSize(data), [512, 512], `${file} is 512 px`);
   }
 }
+const gate = manifest.materials[WADI_LAYERS.gateGrit];
+assert.equal(gate.generator, 'tools/render_wadi_approach.mjs');
+assert.equal(gate.tile, 3.8);
+assert.match(gate.source, /Pixelcore/);
+for (const suffix of ['d', 'n']) {
+  const pixels = read(`../assets/tex/${gate.name}_${suffix}.webp`);
+  assert.ok(pixels.length > 1000);
+  assert.deepEqual(webpSize(pixels), [512, 512]);
+}
 
 const wadiShader = TERRAIN_WGSL.slice(TERRAIN_WGSL.indexOf('fn wadiGround'), TERRAIN_WGSL.indexOf('struct GroundSurface'));
-for (const layer of Object.values(WADI_LAYERS)) assert.ok(wadiShader.includes(`WADI_${Object.keys(WADI_LAYERS).find(key => WADI_LAYERS[key] === layer).toUpperCase()}`));
+for (const name of ['ALLUVIUM', 'SCREE', 'GRAVEL', 'TRACK', 'GATE_GRIT']) assert.ok(wadiShader.includes(`WADI_${name}`));
 assert.ok(wadiShader.includes('MPX, 13,') && wadiShader.includes('MPX, 3,'),
   'Wadi blends Mill Crossing gravel and shared road dirt with local materials');
 assert.ok(!wadiShader.includes('bedding ='), 'the repetitive procedural rock-bedding overlay is gone');
@@ -65,4 +74,4 @@ assert.ok(TERRAIN_WGSL.includes('fn wadiMaterial'), 'Wadi materials use the anti
 assert.ok(TERRAIN_WGSL.includes('let far = smoothstep(0.08, 0.35, MPX)'), 'anti-repetition is limited to tactical/wide views');
 assert.ok(TERRAIN_WGSL.includes('p * 0.73 + offset'), 'the second sample breaks single-scale repetition');
 
-console.log('Wadi materials passed: four 512 px albedo/normal pairs, 24 stable layers, tuned scales, provenance and shader assignments.');
+console.log('Wadi materials passed: five 512 px albedo/normal pairs, stable layer indices, local gate art and provenance.');

@@ -1,15 +1,18 @@
 // WGSL shaders: textured terrain with relief shading, atlas sprites, shader-drawn roofs, effects, cast shadows,
 // ground decals. Layouts match renderer.js (one bind group, one 16-float instance format).
 import { ROAD_TILE, ROAD_SEGMENT_WORDS } from './road-index.js';
+import { K } from '../kinds.js';
 
 export const MAX_ROADS = 56;
-export const MAT_LAYERS = 24;
-export const WADI_LAYERS = { alluvium: 20, scree: 21, gravel: 22, track: 23 };
+export const MAT_LAYERS = 25;
+export const MAT_TILE_SLOTS = Math.ceil(MAT_LAYERS / 4) * 4;
+export const WADI_LAYERS = { alluvium: 20, scree: 21, gravel: 22, track: 23, gateGrit: 24 };
 const COMMON = /* wgsl */`
 const WADI_ALLUVIUM: i32 = ${WADI_LAYERS.alluvium};
 const WADI_SCREE: i32 = ${WADI_LAYERS.scree};
 const WADI_GRAVEL: i32 = ${WADI_LAYERS.gravel};
 const WADI_TRACK: i32 = ${WADI_LAYERS.track};
+const WADI_GATE_GRIT: i32 = ${WADI_LAYERS.gateGrit};
 struct U {
   cam: vec4f,    // cx, cy, zoom (device px per m), time
   view: vec4f,   // w, h, 1/w, 1/h (device px)
@@ -17,7 +20,7 @@ struct U {
   amb: vec4f,    // tint rgb, ambient
   misc: vec4f,   // contour strength 0..1, nLights, viewshed on, number of road segments
   sun: vec4f,    // sun dir xyz, shadow strength
-  tiles: array<vec4f, ${MAT_LAYERS / 4}>,    // metres per repeat of each material layer (assets/tex/manifest.json)
+  tiles: array<vec4f, ${MAT_TILE_SLOTS / 4}>,    // metres per repeat of each material layer, padded to whole vec4s
   lights: array<vec4f, 12>,  // 6 lights: (x, y, radius, intensity), (r, g, b, unused)
   roads: array<vec4f, ${MAX_ROADS}>,   // road centre lines, a segment each: (ax, ay, bx, by)
   roadW: array<vec4f, ${MAX_ROADS / 4}>,    // each segment's half width (m)
@@ -49,6 +52,7 @@ struct U {
 @group(0) @binding(15) var visTex: texture_2d<f32>;    // selected observer: visible body fraction (r), transmission through concealment (g)
 @group(0) @binding(16) var previousVisTex: texture_2d<f32>;
 @group(0) @binding(20) var localLightTex: texture_2d<f32>;
+@group(0) @binding(21) var localLightDirectionTex: texture_2d<f32>;
 
 fn surfaceMaterial(p: vec2f, metresPerPixel: f32, layer: i32, fallback: vec3f, sun: vec2f) -> vec3f {
   if (textureNumLayers(matAlb) <= u32(layer)) { return fallback; }
@@ -99,7 +103,7 @@ fn cloudAt(p: vec2f) -> f32 {
   let edge = mix(0.74, 0.30, u.sky.x);
   return smoothstep(edge - 0.09, edge + 0.09, n);
 }
-fn lightingWithCloud(p: vec2f, base: vec3f, emissive: f32, cloud: f32) -> vec3f {
+fn lightingWithCloud(p: vec2f, base: vec3f, emissive: f32, cloud: f32, relief: f32) -> vec3f {
   let ambient = u.amb.rgb * u.amb.w * mix(vec3f(1.0), vec3f(0.96, 0.985, 1.05) * (1.0 - u.sky.y), cloud);    // a cloud's shadow is dimmer and a little cooler
   var l = ambient;
   let n = i32(u.misc.y);
@@ -118,12 +122,12 @@ fn lightingWithCloud(p: vec2f, base: vec3f, emissive: f32, cloud: f32) -> vec3f 
     colour += (vec3f(grey) - base) * u.wadi.y * ambient;
   }
   if (u.wadi.z > 0.0 && all(p >= vec2f(0.0)) && all(p <= u.map.xy)) {
-    colour += base * textureSampleLevel(localLightTex, samp, p / u.map.xy, 0.0).rgb;
+    colour += base * textureSampleLevel(localLightTex, samp, p / u.map.xy, 0.0).rgb * relief;
   }
   return colour;
 }
 fn lighting(p: vec2f, base: vec3f, emissive: f32) -> vec3f {
-  return lightingWithCloud(p, base, emissive, cloudAt(p));
+  return lightingWithCloud(p, base, emissive, cloudAt(p), 1.0);
 }
 // ground the selected unit cannot see, soft-edged by the bilinear lookup
 fn visDim(c: vec3f, p: vec2f) -> vec3f {
@@ -735,6 +739,19 @@ fn wadiGround(p: vec2f, h: f32, slope: f32, heightPerPixel: f32, weights: vec4f,
     surface = mix(surface, traffic * (1.0 - 0.10 * tread), track);
   }
 
+  let gateArea = smoothstep(560.0, 573.0, p.x) * (1.0 - smoothstep(610.0, 635.0, p.x)) *
+    (1.0 - smoothstep(7.0, 13.0, abs(p.y - 500.0)));
+  if (detail && gateArea > 0.004 && u.surface.w > 0.0) {
+    let road = indexedRoadAt(p, 0u);
+    let across = road.shape.x + (flecks - 0.5) * 0.42;
+    let shoulder = smoothstep(1.55, 3.5, across) * (1.0 - smoothstep(5.5, 10.0, across));
+    let scatter = 0.09 * track + shoulder * (0.58 + 0.32 * flecks);
+    let stones = wadiMaterial(p, WADI_GATE_GRIT, vec3f(0.56, 0.50, 0.40), sun, vec2f(8.7, 3.4)) * vec3f(1.12, 1.10, 1.07);
+    surface = mix(surface, stones, gateArea * scatter);
+    let ruts = surfaceStroke(abs(across - 1.28), 0.52, MPX) * track;
+    surface *= 1.0 - 0.21 * gateArea * ruts * (0.72 + 0.28 * deposit);
+  }
+
   if (rubble > 0.004) {
     let debris = surfaceMaterial(p, MPX, 6, vec3f(0.54, 0.47, 0.42), sun);
     surface = mix(surface, debris, rubble);
@@ -1198,7 +1215,7 @@ fn temperateGround(p: vec2f, warp: vec2f, sp: vec4f, sr: vec4f, veg: f32, rubW: 
   }
   col = visDim(col, p);
   col = mix(col, vec3f(0.085, 0.10, 0.07), 0.82 * smoothstep(0.0, 14.0, outside));   // beyond the map edge
-  return vec4f(lightingWithCloud(p, col, 0.0, cloud), 1.0);
+  return vec4f(lightingWithCloud(p, col, 0.0, cloud, 1.0), 1.0);
 }
 `;
 
@@ -1225,7 +1242,9 @@ struct VO {
   @location(6) extra: vec2f,   // p4, p5
   @location(7) @interpolate(flat) rot: f32,
 };
-// tree crowns (atlas sprites with p1 = 1) sway a little: a slow turn and drift, phase by position
+fn isAtlasCrown(mode: f32) -> bool { return mode > 0.5 && mode < 1.5; }
+
+// Foliage sways a little: a slow turn and drift, phased by position.
 fn sway(ctr: vec2f) -> vec3f {
   let ph = u.cam.w * 0.8 + ctr.x * 0.37 + ctr.y * 0.23;
   return vec3f(sin(ph * 0.7 + 1.3) * 0.14, cos(ph * 0.53) * 0.1, sin(ph) * 0.035);
@@ -1238,7 +1257,7 @@ fn sway(ctr: vec2f) -> vec3f {
   let kind = i32(inst.b.y + 0.5);
   var r = inst.b.x;
   var ctr = inst.a.xy;
-  if (kind == 1 && inst.b.w > 0.5) { let s = sway(ctr); ctr += s.xy; r += s.z; }
+  if (kind == ${K.ATLAS} && isAtlasCrown(inst.b.w)) { let s = sway(ctr); ctr += s.xy; r += s.z; }
   let cs = cos(r); let sn = sin(r);
   let w = ctr + vec2f(q.x * cs - q.y * sn, q.x * sn + q.y * cs);
   let clip = (w - u.cam.xy) * u.cam.z * 2.0 * u.view.zw;
@@ -1591,7 +1610,7 @@ fn sceneryProp(in: VO) -> vec4f {
       let a = clamp(0.5 - d / max(min(hs.x, hs.y) * 0.5, AA), 0.0, 1.0) * col.a;
       return vec4f(0.0, 0.0, 0.0, a * 0.4);
     }
-    case 1: { // atlas sprite: p0 = negative tank wear, 1 wreck or 2 soldier; p1 = -2 plus tank track side, or 1 for a crown
+    case ${K.ATLAS}, ${K.LIT_ATLAS}: { // p0 is wear/role, p1 is track damage (< -1.5) or crown (1)
       let rect = vec4f(prm.z, prm.w, in.extra.x, in.extra.y);
       let vehicle = prm.y < -1.5;
       let trackDamage = prm.y + 2.0;
@@ -1617,7 +1636,7 @@ fn sceneryProp(in: VO) -> vec4f {
       let nw = vec3f(nl.x * cs - nl.y * sn, nl.x * sn + nl.y * cs, sqrt(max(0.0, 1.0 - dot(nl, nl))));
       var diff = max(dot(nw, normalize(u.sun.xyz)), 0.0);
       let soldier = prm.x > 1.5;
-      let crown = prm.y > 0.5;
+      let crown = isAtlasCrown(prm.y);
       if (crown && u.surface.y > 0.5) {
         let projected = 2.0 * min(hs.x, hs.y) * u.cam.z;
         diff = mix(0.71, diff, smoothstep(7.0, 24.0, projected));
@@ -1646,7 +1665,14 @@ fn sceneryProp(in: VO) -> vec4f {
       c = c * shade * shadowTint(sh);
       if (crown) { c = visDim(c, in.wp); }
       let a = A.a * col.a * (1.0 - gap);
-      return vec4f(lighting(in.wp, c, 0.0) * a, a);
+      var relief = 1.0;
+      if (k == ${K.LIT_ATLAS} && u.wadi.z > 0.0) {
+        let packed = textureSampleLevel(localLightDirectionTex, samp, in.wp / u.map.xy, 0.0);
+        let direction = vec3f(packed.xy * 2.0 - packed.aa, packed.z);
+        // Scale the light already present in the map. Flat faces keep their original brightness.
+        relief = clamp(1.0 + dot(nw - vec3f(0.0, 0.0, 1.0), direction) * 1.25, 0.22, 1.75);
+      }
+      return vec4f(lightingWithCloud(in.wp, c, 0.0, cloudAt(in.wp), relief) * a, a);
     }
     case 2: { return roof(q, hs, prm, col, in.extra, in.rot, in.wp, dqx, dqy, in.pos.xy); }
     case 16: { return groundSprite(in); }

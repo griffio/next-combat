@@ -20,6 +20,19 @@ const g = new Game({ seed: 2 }), map = g.map;
 const readJSON = p => JSON.parse(readFileSync(new URL(p, import.meta.url), 'utf8'));
 const spriteMan = readJSON('../assets/atlas/manifest.json');
 assert.ok(spriteNames().every(name => spriteMan.sprites[name]), 'all renderer sprites are packed');
+function atlasArt(scene, name) {
+  const { n, data } = scene.alpha;
+  const sprite = spriteMan.sprites[name], uv = sprite.uv.map(Math.fround);
+  const kind = sprite.localRelief ? K.LIT_ATLAS : K.ATLAS;
+  const instances = [];
+  for (let i = 0; i < n; i++) {
+    const start = i * IFLOATS;
+    if (data[start + 5] === kind && uv.every((coordinate, j) => data[start + 12 + j] === coordinate)) {
+      instances.push(data.subarray(start, start + IFLOATS));
+    }
+  }
+  return instances;
+}
 
 assert.equal(map.props.filter(p => p.kind === 'grave').length, 9);
 assert.equal(map.props.filter(p => p.kind === 'fruit').length, 3);
@@ -185,9 +198,27 @@ renderer.makeBindGroups = () => {};
 // Fixed-only light map: no flares, fires or flashes exist in this fixture.
 const fixedWadi = new Game({ scenario: 'fob-wadi', seed: 41 });
 const fixedMap = new LightMap(fixedWadi.map, fixedWadi.lighting.localLight.cell);
-const fixedPacked = (x, y) => fixedMap.data.subarray(
-  4 * (Math.floor(y / fixedMap.dy) * fixedMap.width + Math.floor(x / fixedMap.dx)),
-  4 * (Math.floor(y / fixedMap.dy) * fixedMap.width + Math.floor(x / fixedMap.dx)) + 4);
+const fixedTexel = (x, y) => 4 * (Math.floor(y / fixedMap.dy) * fixedMap.width + Math.floor(x / fixedMap.dx));
+const fixedPacked = (x, y) => fixedMap.data.subarray(fixedTexel(x, y), fixedTexel(x, y) + 4);
+const fixedDirection = (x, y) => fixedMap.direction.subarray(fixedTexel(x, y), fixedTexel(x, y) + 4);
+const gateEnds = fixedWadi.buildings.filter(b => b.art === 'gate_bastion');
+assert.equal(gateEnds.length, 2);
+assert.ok(gateEnds.every(b => b.x === 575 && Math.abs(b.y - 500) < 20 && b.kind === 'bastion'));
+assert.ok(['wadi_bunker', 'wadi_gate_bastion', 'wadi_floodlight'].every(name => spriteMan.sprites[name].localRelief));
+const unitArt = new Game({ scenario: 'fob-wadi', seed: 41, marineForce: { rifle: 1 } });
+const marine = unitArt.units.find(u => u.kind === 'rifle');
+unitArt.placeUnit(marine, 566, 504, 0);
+unitArt.spawn(unitArt.attacker, 'T0', 'technical', 585, 500, Math.PI);
+const unitArtScene = new Scene(r);
+unitArtScene.setMap(unitArt.map);
+for (const [stance, name] of ['stand', 'crouch', 'prone'].entries()) {
+  for (const man of marine.men) man.stance = stance;
+  unitArtScene.build(unitArt, { cam: { x: 575, y: 500, zoom: 17 }, reveal: true }, [540, 470, 610, 530]);
+  for (const part of [`sol_marine_${name}_rifle`, 'technical_hull', 'technical_turret']) {
+    const key = `wadi_${part}`;
+    assert.ok(spriteMan.sprites[key].localRelief && atlasArt(unitArtScene, key).length > 0, `${part} uses the lit atlas`);
+  }
+}
 const expectFixedTexel = (x, y) => {
   const tx = (Math.floor(x / fixedMap.dx) + 0.5) * fixedMap.dx;
   const ty = (Math.floor(y / fixedMap.dy) + 0.5) * fixedMap.dy;
@@ -209,11 +240,14 @@ expectFixedTexel(500, 500);
 expectFixedTexel(500, 610);
 const gatePixel = fixedPacked(575, 500);
 assert.ok(gatePixel[0] > gatePixel[1] && gatePixel[1] > gatePixel[2], 'perimeter lights retain a warm tint');
+assert.ok(fixedDirection(575, 500)[0] < 128 && fixedDirection(555, 500)[0] > 128,
+  'the two sides of the gate lamp receive opposite horizontal light directions');
 fixedWadi.wadiPower.warningAt = fixedWadi.t;
 fixedWadi.t += fixedWadi.wadiPower.rules.flickerTime;
 assert.ok(fixedMap.sample(fixedWadi));
 expectFixedTexel(575, 500);
 assert.equal(fixedPacked(575, 500)[3], 0, 'the blackout removes the east light from the rendered map');
+assert.deepEqual([...fixedDirection(575, 500)], [0, 0, 0, 0], 'the blackout clears directional illumination');
 assert.ok(fixedPacked(425, 500)[3] > 0, 'the west gate stays lit');
 fixedWadi.wadiPower.restoredAt = ++fixedWadi.t;
 assert.ok(fixedMap.sample(fixedWadi));
@@ -297,13 +331,16 @@ for (const { x, y } of fires) {
 expectLight(14, 602); // a source near the edge still lights adjacent terrain
 expectLight(446, 406); // flare wins over the overlapping fire
 assert.equal(packed(446, 406)[1], Math.round(packed(446, 406)[3] * wadi.lighting.localLight.flare[1]));
+assert.equal(frame.direction[texel(446, 406) + 3], 255, 'the winning flare supplies a direction');
 expectLight(602, 606); // muzzle flash wins over the overlapping fire
 assert.equal(packed(602, 606)[1], Math.round(packed(602, 606)[3] * wadi.lighting.localLight.flash[1]));
+assert.equal(frame.direction[texel(602, 606) + 3], 0, 'the flash keeps its original nondirectional shading');
 expectLight(902, 902);
 renderer.uploadLightMap(frame);
 renderer.uploadLightMap(frame);
-assert.equal(uploads, 1, 'the texture is uploaded once per sampled state');
+assert.equal(uploads, 2, 'both textures are uploaded once per sampled state');
 assert.deepEqual(renderer.lightTex.pixels, frame.data);
+assert.deepEqual(renderer.lightDirectionTex.pixels, frame.direction);
 wadi.t = wadi.lightFlashes[0].until;
 assert.notEqual(lightMap.sample(wadi), frame);
 expectLight(602, 606);
@@ -432,16 +469,7 @@ const technical = night.spawn(night.attacker, 'V1', 'technical', 500, 415, -Math
 night.spawn(night.attacker, 'K1', 'rpg', 507, 406, -Math.PI / 2);
 const wadiScene = nightGfx.scene, wadiView = { cam: { x: 500, y: 500, zoom: 8 }, reveal: true };
 const wadiRect = [280, 280, 720, 720];
-const countArt = name => {
-  const { n, data } = wadiScene.alpha;
-  const uv = spriteMan.sprites[name].uv.map(Math.fround);
-  let count = 0;
-  for (let i = 0; i < n; i++) {
-    const start = i * IFLOATS;
-    if (data[start + 5] === K.ATLAS && uv.every((coordinate, j) => data[start + 12 + j] === coordinate)) count++;
-  }
-  return count;
-};
+const countArt = name => atlasArt(wadiScene, name).length;
 const caneCount = () => countArt('wadi_cane_0') + countArt('wadi_cane_1');
 wadiScene.build(night, wadiView, wadiRect);
 for (const name of ['technical_hull', 'technical_turret', 'sol_marine_crouch_rifle', 'sol_fighter_crouch_rocket',

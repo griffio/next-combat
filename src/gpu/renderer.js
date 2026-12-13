@@ -1,6 +1,6 @@
 // WebGPU renderer: one fullscreen terrain pass over the heightfield texture, a persistent decal layer, a half-res
 // cast-shadow mask, and instanced sprites (alpha pass, then additive pass). Knows nothing about the game.
-import { MAT_LAYERS, MAX_ROADS, TERRAIN_WGSL, SPRITE_WGSL, DECAL_WGSL, MIP_WGSL } from './shaders.js';
+import { MAT_LAYERS, MAT_TILE_SLOTS, MAX_ROADS, TERRAIN_WGSL, SPRITE_WGSL, DECAL_WGSL, MIP_WGSL } from './shaders.js';
 import { f16 } from '../util.js';
 import { F } from '../world/terrain.js';
 import { buildRoadIndex, tramSections } from './road-index.js';
@@ -13,8 +13,8 @@ export const MAX_LIGHTS = 6;      // each light costs a loop iteration per pixel
 export const MAT_FALLBACK = [[0.36, 0.42, 0.22], [0.66, 0.60, 0.42], [0.42, 0.33, 0.24], [0.60, 0.53, 0.42], [0.55, 0.54, 0.52],
   [0.28, 0.26, 0.17], [0.56, 0.53, 0.48], [0.20, 0.18, 0.16], [0.62, 0.36, 0.26], [0.34, 0.36, 0.40], [0.57, 0.49, 0.32], [0.45, 0.47, 0.47], [0.56, 0.53, 0.46],
   [0.57, 0.54, 0.48], [0.45, 0.36, 0.27], [0.37, 0.39, 0.38], [0.46, 0.47, 0.45], [0.62, 0.58, 0.49],
-  [0.56, 0.39, 0.33], [0.46, 0.51, 0.47], [0.59, 0.51, 0.38], [0.54, 0.50, 0.43], [0.56, 0.50, 0.40], [0.58, 0.50, 0.38]];
-const ROADS_AT = 24 + MAT_LAYERS + MAX_LIGHTS * 8;
+  [0.56, 0.39, 0.33], [0.46, 0.51, 0.47], [0.59, 0.51, 0.38], [0.54, 0.50, 0.43], [0.56, 0.50, 0.40], [0.58, 0.50, 0.38], [0.56, 0.50, 0.40]];
+const ROADS_AT = 24 + MAT_TILE_SLOTS + MAX_LIGHTS * 8;
 const SKY_AT = ROADS_AT + MAX_ROADS * 4 + MAX_ROADS;      // then the sky: cloud cover, cloud shade, mist, viewshed blend; wind x, y (m/s), cloud size (m), water height
 const CROSSINGS_AT = SKY_AT + 8;
 const SURFACE_AT = CROSSINGS_AT + 8;
@@ -106,6 +106,7 @@ export class Renderer {
       tex(18),                // per-plot field tones
       tex(19),                // interpolated river banks and railway
       tex(20),                // local battlefield light
+      tex(21),                // direction of the strongest local light
     ] });
     const tiny = (format, bytes) => {
       const t = device.createTexture({ size: [1, 1], format, usage: GPUTextureUsage.TEXTURE_BINDING | GPUTextureUsage.COPY_DST });
@@ -274,7 +275,8 @@ export class Renderer {
     const T = map.terrain, d = this.device;
     this.map = map;
     this.lightTex?.destroy();
-    this.lightTex = this.uploadedLightMap = null;
+    this.lightDirectionTex?.destroy();
+    this.lightTex = this.lightDirectionTex = this.uploadedLightMap = null;
     for (const resource of [this.terrTex, this.splatTex, this.decalTex, this.fieldTex, this.riverTex, this.roadBuf]) resource?.destroy();
     this.roadBuf = d.createBuffer({ size: roadTiles.byteLength + (tramTiles?.byteLength || 0), usage: GPUBufferUsage.STORAGE | GPUBufferUsage.COPY_DST, label: 'road and tram tiles' });
     d.queue.writeBuffer(this.roadBuf, 0, roadTiles);
@@ -338,6 +340,7 @@ export class Renderer {
       { binding: 18, resource: this.fieldTex.createView() },
       { binding: 19, resource: this.riverTex.createView() },
       { binding: 20, resource: (this.lightTex || this.blankTex).createView() },
+      { binding: 21, resource: (this.lightDirectionTex || this.blankTex).createView() },
     ] });
     const blank = this.blankTex.createView();
     this.shadowPassBG = mk(blank);
@@ -427,13 +430,18 @@ export class Renderer {
 
   uploadLightMap(lightMap) {
     if (!lightMap || lightMap === this.uploadedLightMap) return;
-    const { width, height, data } = lightMap;
+    const { width, height, data, direction } = lightMap;
+    const size = [width, height];
     if (!this.lightTex) {
-      this.lightTex = this.device.createTexture({ size: [width, height], format: 'rgba8unorm',
-        usage: GPUTextureUsage.TEXTURE_BINDING | GPUTextureUsage.COPY_DST, label: 'local light map' });
+      const makeTexture = label => this.device.createTexture({ size, format: 'rgba8unorm',
+        usage: GPUTextureUsage.TEXTURE_BINDING | GPUTextureUsage.COPY_DST, label });
+      this.lightTex = makeTexture('local light map');
+      this.lightDirectionTex = makeTexture('local light direction');
       this.makeBindGroups();
     }
-    this.device.queue.writeTexture({ texture: this.lightTex }, data, { bytesPerRow: width * 4 }, [width, height]);
+    const layout = { bytesPerRow: width * 4 };
+    this.device.queue.writeTexture({ texture: this.lightTex }, data, layout, size);
+    this.device.queue.writeTexture({ texture: this.lightDirectionTex }, direction, layout, size);
     this.uploadedLightMap = lightMap;
   }
 
@@ -557,7 +565,7 @@ export class Renderer {
     U[SURFACE_AT + 2] = this.map.scenery?.fields?.length || this.map.scenery?.courtTones?.length ? 1 : 0;
     U[SURFACE_AT + 3] = this.roadCount || 0;
     for (let i = 0; i < nl; i++) {
-      const l = env.lights[i], o = 24 + MAT_LAYERS + i * 8;
+      const l = env.lights[i], o = 24 + MAT_TILE_SLOTS + i * 8;
       U[o] = l.x; U[o + 1] = l.y; U[o + 2] = l.r; U[o + 3] = l.i;
       U[o + 4] = l.c[0]; U[o + 5] = l.c[1]; U[o + 6] = l.c[2]; U[o + 7] = 0;
     }
