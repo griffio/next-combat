@@ -300,15 +300,19 @@ export class Scene {
         if (a <= 0) continue;
         const sprite = wadiArt?.[p.kind];
         if (inView(p.x, p.y, Math.hypot(hw, hh) + 0.2)) {
-          if (sprite && p.kind === 'wire') {
-            const count = Math.ceil(p.w / sprite.len), width = p.w / count;
-            for (let i = 0; i < count; i++) {
-              const offset = (i + 0.5) * width - hw, x = p.x + Math.cos(p.rot) * offset, y = p.y + Math.sin(p.rot) * offset;
-              if (inView(x, y, width)) drawArt(A, sprite, x, y, width, p.h, p.rot, a);
-            }
-          } else if (sprite) {
+          if (sprite) {
             const vertical = p.h > p.w;
-            drawArt(A, sprite, p.x, p.y, Math.max(p.w, p.h), Math.min(p.w, p.h), p.rot + (vertical ? Math.PI / 2 : 0), a);
+            const length = vertical ? p.h : p.w, thickness = vertical ? p.w : p.h;
+            const rot = p.rot + (vertical ? Math.PI / 2 : 0);
+            if (p.kind === 'wire') {
+              const count = Math.ceil(length / sprite.len), segment = length / count;
+              const dx = Math.cos(rot), dy = Math.sin(rot);
+              for (let i = 0; i < count; i++) {
+                const offset = (i + 0.5) * segment - length / 2;
+                const x = p.x + dx * offset, y = p.y + dy * offset;
+                if (inView(x, y, segment)) drawArt(A, sprite, x, y, segment, thickness, rot, a);
+              }
+            } else drawArt(A, sprite, p.x, p.y, length, thickness, rot, a);
           } else A.push(p.x, p.y, hw, hh, p.rot, K.SCENERY_PROP, SCENERY_SHAPE[p.kind], hash(p.x, p.y), 1, 1, 1, a);
         }
         if (p.height > 0 && shadowInView(p.x, p.y, hw, hh, p.height)) SW.push(p.x, p.y, hw, hh, p.rot, 1, p.height, a * 0.67, 0, 0, 1, 0.12);

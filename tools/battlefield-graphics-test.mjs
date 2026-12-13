@@ -14,7 +14,7 @@ import { Game } from '../src/sim/game.js';
 import { lightAt } from '../src/sim/light.js';
 import { MINES } from '../src/sim/mines.js';
 import { F } from '../src/world/terrain.js';
-import { TANK, WRECK_FIRE } from '../src/sim/data.js';
+import { TANK, WADI_WIRE, WRECK_FIRE } from '../src/sim/data.js';
 
 const g = new Game({ seed: 2 }), map = g.map;
 const readJSON = p => JSON.parse(readFileSync(new URL(p, import.meta.url), 'utf8'));
@@ -475,6 +475,27 @@ wadiScene.build(night, wadiView, wadiRect);
 for (const name of ['technical_hull', 'technical_turret', 'sol_marine_crouch_rifle', 'sol_fighter_crouch_rocket',
   'bastion', 'sandbags', 'wire', 'barrier', 'tower', 'hut', 'container']) {
   assert.ok(countArt('wadi_' + name) > 0, `${name} uses the Wadi art`);
+}
+const wireSprite = spriteMan.sprites.wadi_wire, wireTiles = atlasArt(wadiScene, 'wadi_wire');
+const { width: wireWidth, halfOpening } = WADI_WIRE;
+for (const { id, axis, at, from, to, gate } of WADI_WIRE.sectors) {
+  const across = axis === 'x' ? 0 : 1, along = 1 - across;
+  const rotation = Math.fround(axis === 'x' ? Math.PI / 2 : 0);
+  const tiles = wireTiles.filter(tile => tile[across] === at);
+  let expectedCount = 0;
+  for (const [start, end] of [[from, gate - halfOpening], [gate + halfOpening, to]]) {
+    const count = Math.ceil((end - start) / wireSprite.len), length = (end - start) / count;
+    const run = tiles.filter(tile => tile[along] > start && tile[along] < end);
+    expectedCount += count;
+    assert.equal(run.length, count, `${id} wire tiles cover the full span`);
+    for (const [i, tile] of run.entries()) {
+      assert.equal(tile[4], rotation, `${id} wire tile follows the belt axis`);
+      assert.ok(Math.abs(tile[along] - (start + (i + 0.5) * length)) < 1e-4, `${id} wire tiles stay evenly spaced`);
+      assert.ok(Math.abs(tile[2] - (wireSprite.half[0] * length / wireSprite.len)) < 1e-4);
+      assert.ok(Math.abs(tile[3] - (wireSprite.half[1] * wireWidth / wireSprite.wid)) < 1e-4);
+    }
+  }
+  assert.equal(tiles.length, expectedCount, `${id} wire leaves the gate opening clear`);
 }
 const bastion = night.buildings.find(b => b.kind === 'bastion');
 const sandbags = countArt('wadi_sandbags');
