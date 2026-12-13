@@ -124,6 +124,24 @@ assert.equal(qalatBuilding?.name, 'Old Qalat', 'the simulation recognizes Old Qa
 assert.equal(qalatBuilding.state, 1, 'Old Qalat starts damaged');
 assert.ok(qalatBuilding.slots.length > 0 && nav.passable(MC.INF, ...qalat), 'Old Qalat remains enterable');
 
+for (const name of ['Rations container', 'Engineering stores', 'North yard barrier', 'Motor pool sandbags', 'West yard Humvee']) {
+  const b = game.buildings.find(b => b.name === name);
+  assert.ok(b?.solid && b.slots.length === 0, `${name} is solid cover`);
+  assert.ok(Object.values(MC).every(cls => !nav.passable(cls, b.x, b.y)), `${name} blocks movement through it`);
+  const across = d => [b.x - Math.sin(b.rot) * d, b.y + Math.cos(b.rot) * d];
+  for (const side of [-1, 1]) {
+    const near = across(side * (b.h / 2 + 2.5));
+    const threat = across(-side * (b.h / 2 + 8));
+    const rear = across(side * (b.h / 2 + 8));
+    const path = nav.find(MC.INF, toc.x, toc.y, ...near);
+    assert.ok(nav.passable(MC.INF, ...near) && path?.length && !path.partial, `${name} has reachable ground beside it`);
+    assert.ok(T.coverToward(...near, ...threat) > T.coverToward(...near, ...rear) + 0.5, `${name} gives directional cover`);
+    const ground = T.groundAt(...near), eye = T.groundAt(...threat) + STANCE_H[0];
+    const targetHeight = b.kind === 'container' ? STANCE_H[0] : STANCE_H[PRONE];
+    assert.equal(T.los(...threat, eye, ...near, ground, ground + targetHeight).frac, 0, `${name} blocks sight to sheltered infantry`);
+  }
+}
+
 const expectedDefenders = forceUnits(WADI_MARINES.force);
 assert.equal(game.units.length, expectedDefenders.length);
 assert.equal(game.men.length, expectedDefenders.reduce((sum, [, kind]) => sum + UNITS[kind].men.length, 0));

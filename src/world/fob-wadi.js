@@ -125,6 +125,11 @@ const COMPOUND = [
   [528, 533, 5, 3, -0.12, 1.8, 'parked-humvee', 'Parked Humvee'],
   [546, 548, 15, 4, 0, 2.1, 'barrier', 'Motor pool screen'],
   [460, 528, 14, 4, Math.PI / 2, 2.1, 'barrier', 'West yard screen'],
+  [552, 449, 11, 5, Math.PI / 2, 2.7, 'container', 'Rations container'],
+  [477, 546, 12, 5, 0, 2.7, 'container', 'Engineering stores'],
+  [518, 450, 10, 3, 0, 1.35, 'barrier', 'North yard barrier'],
+  [522, 550, 10, 3, 0, 1.15, 'sandbags', 'Motor pool sandbags'],
+  [450, 518, 5, 3, Math.PI / 2, 1.8, 'parked-humvee', 'West yard Humvee'],
 ];
 const HELIPAD = { x: 410, y: 590, w: 21, h: 21 };
 
@@ -226,7 +231,7 @@ function buildCompound(T, oldQalat) {
       b.capacity = b.kind === 'tower' ? WADI_FOB.towerCapacity : WADI_FOB.tocCapacity;
       if (b.kind === 'tower') b.hp = b.hp0 = WADI_FOB.towerHP;
     }
-    if (['bastion', 'barrier', 'container', 'bladder', 'net', 'parked-humvee'].includes(b.kind)) {
+    if (['bastion', 'barrier', 'container', 'bladder', 'net', 'parked-humvee', 'sandbags'].includes(b.kind)) {
       b.solid = true;
       b.slots = [];
       T.stampRect(b.x, b.y, b.w, b.h, b.rot, k => { T.flags[k] |= F.ROCK; });
